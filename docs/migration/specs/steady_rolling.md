@@ -1,6 +1,6 @@
 # 规格：稳态滚动 SteadyGS（切向阶段第二、三步：Carter 与三维稳态滚动）
 
-- 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C7）
+- 版本：v1.1，2026-12-06。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C7）；v1.1 为验收后的附录，见文末
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
   - `m_solvpt.f90:2326-2755`（`stdygs`），`:2779-3308`（`plstrc`），`:2759-2775`（`elmtrc`）。下文不带文件名的行号都指 m_solvpt.f90
   - `m_stang.f90:28-517`：求解器选择 :153-184，松弛参数 :191-217，TANG 循环 :369-517
@@ -386,3 +386,24 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 | T-R3 | 独立的库仑条件：测试中另写一份按 dp 定义的滑移计算 | 滑移区 \|\|q\|−μpn\| ≤ 8ε·μpn；粘着区 \|q\| ≤ μpn·(1+8ε)；滑移方向和粘着区残差不劣于 Fortran 解在同一方法下的值（2 倍加 1e-12 的下限） |
 | T-R4 | 解析参照：Carter（二维）、Kalker 线性理论 C11、C22、C23（ν=0.25 的圆形接触） | 偏离解析值不超过 Fortran 的偏离 + 100·eps；Carter 偏离随网格加密不增；C11 在 48×48 上比 24×24 更接近表值 |
 | T-R5 | 错误路径 | G1 返回 TrailingEdgeContact；χ = 1 返回 InvalidRollingDirection；K≠0 返回 CouplingNotSupported |
+
+## 附录 v1.1（2026-12-06，C7 验收后）
+
+本附录不改变第 3 节的兼容语义，只修订 T-R2 的判据。
+
+**修订前**：法向差 ≤ 100·eps·pmax，面力差 ≤ 100·eps·qmax。
+
+**修订后**：
+- 法向差 |Δpn| ≤ 1000·eps·pmax；
+- 面力差 |Δq| ≤ 100·eps·qmax + 2·μ·max|Δpn|。
+
+**依据**【运行】：
+- 端到端时，库的法向求解从 eldiv0 的估计出发，`solve_normal(initial: None)` 从 NormCG 自己的初值出发（L-034），两者停在 eps 处的压力不同。
+- C7 报告中，Codex 用 Fortran 直调 normcg 从空集冷启动。它与 Rust 只差 ≤ 5e-14·pmax；而它与库接口的结果，在三种 Carter 条带上相差 1.0e-10 至 1.3e-10·pmax（eps=1e-12）。三维网格上的同类差值不超过 1.2e-11·pmax。
+- 1000·eps 相对 Fortran 自身的这一差值留约 8 倍余量。
+- 滑移单元 q = μ·pn·方向，法向差按 μ 直接传入面力；粘着区也会随之重新分配，所以取 2 倍。
+- 实测 |Δq|/(μ·max|Δpn|) 在 0.54 至 1.00 之间，最多占限值的 34%。
+
+**隔离验证**：
+- 给定同一份法向压力时（T-R1 和 Codex 的 held_pressure 核查），面力差不超过 2.9e-13·qmax；
+- 把 eldiv0 的掩码作为初值传入 Rust 后，C2/r2 的差从 1.05e-10 降到 2.9e-14·qmax。
