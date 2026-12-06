@@ -1,0 +1,8 @@
+[package]
+name = "contact-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Wheel–rail contact mechanics in Rust"
+license = "Apache-2.0"
+repository = "https://github.com/wenquantongxin/CONTACT-rs"
+publish = false
