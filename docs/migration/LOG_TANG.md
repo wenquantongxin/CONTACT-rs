@@ -1,0 +1,15 @@
+# 切向阶段时间线
+
+时间为本机 PST，格式与 [LOG_LAYER_C](LOG_LAYER_C.md) 相同。阶段目标见 D-019：依次做 Cattaneo 平移、Carter 二维稳态滚动、三维稳态滚动，工作在本地分支 `layer-c-tang` 上进行。
+
+| 时间 | 角色 | 事件 |
+|---|---|---|
+| 2026-12-06 11:28 前 | 用户 | 同意进入切向阶段，按 Cattaneo → Carter → 三维稳态滚动的顺序推进（D-019） |
+| 2026-12-06 11:28–11:36 | Claude | 建立 module 3 的库接口基线 `tools/fortran_ref/cntc_module3.py`，每个算例在独立子进程中运行。上游 python_intfc 有两处缺陷（L-030），其中 setundeformeddistc 会静默丢弃二维数组，是读回 fld_h 时发现的。首个 Cattaneo 序列与 Mindlin 解相差约 0.05% |
+| 2026-12-06 11:36–11:50 | Claude | 通读 TangCG、TANG 循环、stang_rhs、set_tang_rhs、panprc 和输出层。确认 G=0、T=1 的路径是先 NormCG，再在 TANG 循环中调用 TangCG，TangCG 对 x、y 块使用 FFT 预条件器。发现三处默认单精度（facnel、0.01、1e-8，L-031），以及输出层的舍入处理（L-032）和 g=0 时的除零（L-033） |
+| 2026-12-06 11:40–11:52 | Claude | 基线脚本增加迭代日志（flow=6）、刚体平移场 wx/wy 和组合材料常数。生成器 `gen_tang_golden.py` 覆盖 14 个算例、6 个法向问题，每例两次运行（eps=1e-8 和 1e-12），共 9 秒。核对结果：日志级别不影响结果（逐位相同）；刚体平移与公式逐位相同；同一法向问题在各算例中的压力逐位相同；接触区不触及网格边界。1 ulp 扰动实验中，Fortran 自身的解最多变化 4.5e-8·qmax（r1，S4）和 3.5e-12·qmax（r2），单元状态从未改变。据此沿用 C4 的规则：状态相同，差值 ≤ 100·eps |
+| 2026-12-06 11:55 | Claude → 用户线程 | 提交规格 `specs/tangential_shift.md`、黄金数据、Mindlin 参照，投递任务 C6。验收测试在 contact_Assist 起草 |
+| 2026-12-06 11:55–12:12 | Codex（用户线程） | C6 完成，用时 17 分钟，状态 partial。实现 `src/tangential/`，含 6 项单元测试，并新增 `fft_preconditioner_tangential`；法向预条件器的结果逐位不变（76,680 个系数）。它自行对照全部 16 次存场运行，单元状态、迭代次数和 299 步粘滑计数全部相同。另做了几项诊断：用 ifx 单独编译不带 MKL 分支的原 TangCG，与 Rust 的 None 路径对照；查明 S14 端到端差异来自 eldiv0；用 Fortran 自身的扰动说明 S4/r2 的后期 dif 不稳定。之所以标 partial，是因为我在规格第 6 节写的三条判据过严，它逐条给出了证据。它还指出 maxin 的缺省值是 20 而不是 100 |
+| 2026-12-06 12:12–12:15 | Claude | 检查改动范围：只改了 src/ 下 8 个文件，Fortran 仓库未动。逐段审阅 cg.rs、operators.rs、solve.rs，与规格第 3 节一致：单精度常数、atan2/cos/sin、两种拉回的结合顺序、约束检查顺序、残差刷新条件、预条件器关闭规则、T5/T7 的容差、AijPj1 的空行规则。验收测试首轮即全部通过，只修了测试文件里的两处 clippy 提示。随后按 Codex 的证据，把 history 的 dif 比较限定在更新量 ≥ 1e-6·\|Pt\| 的迭代上。全套检查在 pipefail 下通过：fmt、clippy、52 项单元测试、26 项集成测试、doc |
+| 2026-12-06 12:15–12:16 | Claude | 提交实现与验收测试。规格升为 v1.1，附录写明 maxin 勘误和三条判据的修订；登记 L-034（eldiv0 初值） |
+| 2026-12-06 12:16 | Claude → 用户线程 | 投递 C6b：把 maxin 的缺省值改为 20 |
