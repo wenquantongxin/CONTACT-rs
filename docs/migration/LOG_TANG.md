@@ -15,3 +15,6 @@
 | 2026-12-06 12:16 | Claude → 用户线程 | 投递 C6b：把 maxin 的缺省值改为 20 |
 | 2026-12-06 12:16–12:19 | Codex（用户线程） | C6b 完成，状态 done：maxin 的缺省值改为 20，rustdoc 注明四个缺省值的 Fortran 出处，相应单元测试同步修改 |
 | 2026-12-06 12:20 | Claude | 复核 diff，与附录 v1.1 第 1 条一致；全套检查重跑通过，78 项测试。提交，切向阶段第一步（Cattaneo）完成 |
+| 2026-12-06 12:20–12:27 | Claude | 研究稳态滚动：sgencr（cs、cv、csv 的构造）、SteadyGS、plstrc、sxbnd、check_roll_stepsize。结论如下。SteadyGS 只用 cs 和面力差 dp，dq 强制为 dx，接触单元的 facdt 都是 1。M=0 时 plstrc 的塑性分支总是违反约束，且没有残留作用。CONTACT 内嵌了 Kalker 表 E.3，但验收采用文献表值（ν=0.25，圆形，无需插值），不用 CONTACT 的插值代码。二维与三维走同一条 SteadyGS 路径，于是合为一个任务（D-020） |
+| 2026-12-06 12:20–12:30 | Claude | 基线脚本增加 χ、dq 和 SteadyGS 的迭代计数。生成器 `gen_roll_golden.py` 覆盖 23 个算例，含 Carter 条带的三种网格、四档松弛参数、Kalker 线性区、χ=π、未收敛和触及尾缘的算例，共 18 秒。核对结果：刚体滑移与公式逐位相同（包括 χ=π）；日志级别不影响结果；1 ulp 扰动下 Fortran 自身的变化 ≤ 2.3e-13·qmax。Carter 力比随网格加密依次为 0.6480、0.6423、0.6421，解析值 0.6400，剩余的 0.3% 来自有限长条带。C11 依次为 4.29、4.18，表值 4.12。首轮有三处几何不当：两个 dx/dy 算例触及 y 向边界，k≤25 的算例触及尾缘，已调整 |
+| 2026-12-06 12:30 | Claude → 用户线程 | 提交规格 `specs/steady_rolling.md`、黄金数据和 Carter、Kalker 参照，投递任务 C7。验收测试在 contact_Assist 起草 |
