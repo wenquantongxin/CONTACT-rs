@@ -244,6 +244,7 @@ fn normcg_vs_fortran() {
 /// - 接触单元：|h+u−pen| ≤ 1e-6·|pen|，且 p ≥ 0；
 /// - 外部单元：h+u−pen ≥ −1e-6·|pen|，且 p = 0；
 /// - 力控制：|dx·dy·Σp − Fn| ≤ 1e-9·Fn。
+///
 /// 依据：eps=1e-8 时，不用预条件器的 NormCG 残差底约为 1e-8·pen（L-027 中 Fortran 实测 6.3e-8）。
 #[test]
 fn converged_solutions_satisfy_complementarity() {
