@@ -1,4 +1,4 @@
-use super::{ElasticParams, GridSpec, InfluenceError, InfluenceMatrix};
+use super::{try_filled, ElasticParams, GridSpec, InfluenceError, InfluenceMatrix};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Default)]
@@ -10,14 +10,6 @@ struct Corner {
     uz: f64,
     vz: f64,
     ylx2x1: f64,
-}
-
-fn try_filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, InfluenceError> {
-    let mut data = Vec::new();
-    data.try_reserve_exact(len)
-        .map_err(|_| InfluenceError::GridTooLarge)?;
-    data.resize(len, value);
-    Ok(data)
 }
 
 fn coordinate(index: isize, spacing: f64, shift: f64) -> f64 {

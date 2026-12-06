@@ -1,5 +1,5 @@
 //! 无摩擦法向接触的 NormCG 求解器。采用有效集共轭梯度法与直接卷积，
-//! 对应 `m_solvpn.f90:25–470` 的单斑、无预条件器路径及 `m_snorm.f90:129–138,215`。
+//! 对应 `m_solvpn.f90:25–470` 的单斑路径及 `m_snorm.f90:129–138,215`。
 
 use crate::influence::InfluenceMatrix;
 use std::fmt;
@@ -30,13 +30,36 @@ pub enum NormalControl {
     Force(f64),
 }
 
-/// 共轭梯度迭代上限和压力更新停止判据（`m_solvpn.f90:185–197`）。
+/// NormCG 的残差预条件方式（`m_solvpn.f90:204–214`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preconditioner {
+    /// 直接使用残差（`m_solvpn.f90:208–210`）。
+    None,
+    /// 对残差应用 FFT 构造的法向逆核（`m_aijpj.f90:457–708`）。
+    #[default]
+    Fft,
+}
+
+/// 共轭梯度迭代上限、压力更新停止判据和预条件器（`m_solvpn.f90:185–214`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolverParams {
     /// 共轭梯度迭代的最大次数（`m_solvpn.f90:197`）。
     pub maxcg: usize,
     /// 压力更新均方根相对压力均方根的容差（`m_solvpn.f90:195–197,276–287`）。
     pub eps: f64,
+    /// 残差预条件器，默认与带 MKL 的 CONTACT 一样启用 FFT 逆核（`m_snorm.f90:70–79`）。
+    pub preconditioner: Preconditioner,
+}
+
+impl Default for SolverParams {
+    /// 采用 CONTACT 的 maxgs=999、eps=1e−5（`m_hierarch_data.f90:1781–1786`）和 FFT 预条件器。
+    fn default() -> Self {
+        Self {
+            maxcg: 999,
+            eps: 1e-5,
+            preconditioner: Preconditioner::default(),
+        }
+    }
 }
 
 /// 继承的单元划分和压力估计（`m_snorm.f90:129–138`）。
@@ -100,7 +123,7 @@ pub enum NormalError {
     InfluenceGridTooSmall,
     /// 组合剪切模量须为正（`m_aijpj.f90:235–237`）。
     NonPositiveModulus,
-    /// 迭代上限为零或相对容差不在开区间 (0,1)（`m_solvpn.f90:185–197`）。
+    /// 迭代参数无效，或选定的预条件器无可表示的逆核（`m_solvpn.f90:185–207`）。
     InvalidSolverParams,
     /// 力控需要正的法向力（`m_solvpn.f90:156–171`）。
     NonPositiveForce,
@@ -123,7 +146,7 @@ impl fmt::Display for NormalError {
             Self::InvalidGrid => "网格尺寸或间距无效，或与影响系数的间距不一致",
             Self::InfluenceGridTooSmall => "影响系数矩阵小于计算网格",
             Self::NonPositiveModulus => "组合剪切模量须为正",
-            Self::InvalidSolverParams => "迭代上限须为正且容差须在 (0,1) 内",
+            Self::InvalidSolverParams => "迭代上限或容差无效，或无法构造所选预条件器",
             Self::NonPositiveForce => "力控的总法向力须为正",
             Self::Diverged { iterations, rms_upd, rms_xk } => {
                 return write!(f, "法向求解在第 {iterations} 次迭代发散，更新均方根 {rms_upd}，压力均方根 {rms_xk}");

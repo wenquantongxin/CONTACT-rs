@@ -66,8 +66,7 @@ impl<'a> NormalConvolution<'a> {
         let matrix = problem.influence;
         let grid = problem.grid;
         let stride = 2 * matrix.mx();
-        let plane_len = stride * (2 * matrix.my());
-        let coefficients = &matrix.as_fortran_slice()[8 * plane_len..]; // (3,3)
+        let coefficients = matrix.normal_block();
         let center = matrix.mx() + stride * matrix.my();
         // 只检验当前计算网格能访问的法向偏移。切向耦合的原点奇异与本问题无关。
         let left = matrix.mx() - (grid.mx - 1);
@@ -97,6 +96,17 @@ impl<'a> NormalConvolution<'a> {
         input: &[f64],
         output: &mut [f64],
     ) {
+        self.apply_block(self.coefficients, targets, input, output);
+    }
+
+    // 预条件矩阵与原矩阵网格相同，共用偏移表、直接卷积及 1/G 缩放。
+    pub(super) fn apply_block(
+        &self,
+        coefficients: &[f64],
+        targets: impl Iterator<Item = usize> + Clone,
+        input: &[f64],
+        output: &mut [f64],
+    ) {
         for i in targets.clone() {
             output[i] = 0.0;
         }
@@ -105,7 +115,7 @@ impl<'a> NormalConvolution<'a> {
             if value != 0.0 {
                 let base = self.center - source;
                 for i in targets.clone() {
-                    output[i] += self.coefficients[base + self.offsets[i]] * value;
+                    output[i] += coefficients[base + self.offsets[i]] * value;
                 }
             }
         }

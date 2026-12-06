@@ -10,7 +10,8 @@
 use contact_rs::hertz::{self, Geometry, Hertz3dInput, NormalLoad};
 use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
 use contact_rs::normal::{
-    solve_normal, NormalControl, NormalProblem, NormalSolution, SolverParams, UniformGrid,
+    solve_normal, NormalControl, NormalProblem, NormalSolution, Preconditioner, SolverParams,
+    UniformGrid,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -102,6 +103,7 @@ fn build_cases(t: &Table) -> Vec<Case> {
                 solver: SolverParams {
                     maxcg: t.u(r, "maxcg"),
                     eps: t.f(r, "eps"),
+                    preconditioner: Preconditioner::None,
                 },
                 row: r.clone(),
             }
@@ -125,13 +127,17 @@ fn influence(c: &Case) -> InfluenceMatrix {
 }
 
 fn solve(c: &Case, cf: &InfluenceMatrix) -> NormalSolution {
+    solve_with(c, cf, c.solver)
+}
+
+fn solve_with(c: &Case, cf: &InfluenceMatrix, solver: SolverParams) -> NormalSolution {
     solve_normal(&NormalProblem {
         grid: c.grid,
         h: &c.h,
         influence: cf,
         shear_modulus: G,
         control: c.control,
-        solver: c.solver,
+        solver,
         initial: None,
     })
     .unwrap_or_else(|e| panic!("{}: {e:?}", c.name))
@@ -313,4 +319,135 @@ fn circle_cases_converge_to_hertz() {
     }
     assert_eq!(errs.len(), 3);
     assert!(errs.iter().all(|&e| e < 1e-3), "离散误差过大：{errs:?}");
+}
+
+/// T-N3：带 FFT 预条件器时，对照 Fortran 生产路径（iprec=1）。
+/// - eps=1e-8（f1_*）：接触单元数相同，迭代次数相差不超过 1，pen 相对差 ≤ 100·eps；
+/// - eps=1e-12（f2_* 与 fields_tight.csv）：接触集逐单元相同，|Δp| ≤ 100·eps·pmax，
+///   迭代次数相差不超过 1，pen 相对差 ≤ 100·eps。
+///
+/// 依据：两边的预条件器与矩阵向量乘只在舍入上不同（自写 FFT 对 MKL FFT、直接求和对 FFT 卷积），
+/// 在 eps 处停止的解对舍入的敏感度按 T-N1 的扰动实验取 100·eps。
+#[test]
+fn preconditioned_vs_fortran_production() {
+    let t = Table::read("cases.csv");
+    let tight = Table::read("fields_tight.csv");
+    let mut f2: HashMap<String, Vec<(f64, bool)>> = HashMap::new();
+    for r in &tight.rows {
+        f2.entry(tight.s(r, "case").to_string())
+            .or_default()
+            .push((tight.f(r, "p"), tight.s(r, "contact") == "1"));
+    }
+    let mut fails = Vec::new();
+    for c in build_cases(&t) {
+        let cf = influence(&c);
+        let fft8 = SolverParams {
+            preconditioner: Preconditioner::Fft,
+            ..c.solver
+        };
+        let s8 = solve_with(&c, &cf, fft8);
+        if c.solver.maxcg <= 10 {
+            assert!(!s8.converged, "{}: maxcg 封顶时不应报告收敛", c.name);
+            continue;
+        }
+        let (pen1, it1, ncon1) = (
+            t.f(&c.row, "f1_pen"),
+            t.u(&c.row, "f1_itcg"),
+            t.u(&c.row, "f1_ncon"),
+        );
+        let rel = |a: f64, b: f64| {
+            if b == 0.0 {
+                a.abs()
+            } else {
+                (a / b - 1.0).abs()
+            }
+        };
+        let ncon8 = s8.in_contact.iter().filter(|&&b| b).count();
+        if ncon8 != ncon1 || s8.iterations.abs_diff(it1) > 1 || rel(s8.pen, pen1) > 100.0 * 1e-8 {
+            fails.push(format!(
+                "{} eps=1e-8: 接触数 {ncon8}/{ncon1}，迭代 {}/{it1}，pen {:.2e}",
+                c.name,
+                s8.iterations,
+                rel(s8.pen, pen1)
+            ));
+        }
+        let fft12 = SolverParams {
+            eps: 1e-12,
+            maxcg: 999,
+            preconditioner: Preconditioner::Fft,
+        };
+        let s12 = solve_with(&c, &cf, fft12);
+        let reference = &f2[&c.name];
+        let pmax = reference
+            .iter()
+            .map(|x| x.0)
+            .fold(0.0, f64::max)
+            .max(1e-300);
+        let dp = s12
+            .pressure
+            .iter()
+            .zip(reference)
+            .map(|(a, b)| (a - b.0).abs())
+            .fold(0.0, f64::max);
+        let same_set = s12.in_contact.iter().zip(reference).all(|(a, b)| *a == b.1);
+        let (pen2, it2) = (t.f(&c.row, "f2_pen"), t.u(&c.row, "f2_itcg"));
+        println!("{}: eps=1e-8 迭代 Rust {} / F1 {it1}；eps=1e-12 迭代 Rust {} / F2 {it2}，max|Δp|/pmax {:.2e}，pen {:.2e}",
+            c.name, s8.iterations, s12.iterations, dp / pmax, rel(s12.pen, pen2));
+        if !same_set
+            || dp > 1e-10 * pmax
+            || s12.iterations.abs_diff(it2) > 1
+            || rel(s12.pen, pen2) > 1e-10
+        {
+            fails.push(format!(
+                "{} eps=1e-12: 接触集相同 {same_set}，Δp {:.2e}，迭代 {}/{it2}，pen {:.2e}",
+                c.name,
+                dp / pmax,
+                s12.iterations,
+                rel(s12.pen, pen2)
+            ));
+        }
+        assert!(s12.converged, "{}: eps=1e-12 应收敛", c.name);
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+/// 独立检查（不依赖 Fortran）：带预条件器、eps=1e-12 时，接触区 |h+u−pen| ≤ 1e-11·pen，
+/// 外部区间隙 ≥ −1e-11·pen。
+///
+/// 依据：Fortran 生产路径实测为 4e-14·pen（L-027 的对照），这里留 250 倍余量。
+#[test]
+fn preconditioned_solutions_reach_machine_precision() {
+    let t = Table::read("cases.csv");
+    for c in build_cases(&t) {
+        if c.solver.maxcg <= 10 {
+            continue;
+        }
+        let cf = influence(&c);
+        let s = solve_with(
+            &c,
+            &cf,
+            SolverParams {
+                eps: 1e-12,
+                maxcg: 999,
+                preconditioner: Preconditioner::Fft,
+            },
+        );
+        let u = displacement(&c, &cf, &s.pressure);
+        let tol = 1e-11 * s.pen.abs().max(1e-12);
+        let mut worst = 0.0f64;
+        for i in 0..c.h.len() {
+            let gap = c.h[i] + u[i] - s.pen;
+            if s.in_contact[i] {
+                worst = worst.max(gap.abs());
+                assert!(gap.abs() <= tol, "{} i={i}: 接触区间隙 {gap:e}", c.name);
+            } else {
+                assert!(gap >= -tol, "{} i={i}: 外部贯入 {gap:e}", c.name);
+            }
+        }
+        println!(
+            "{}: 接触区最大 |gap|/pen = {:.2e}",
+            c.name,
+            worst / s.pen.abs().max(1e-300)
+        );
+    }
 }

@@ -41,6 +41,7 @@ fn problem<'a>(
         solver: SolverParams {
             maxcg: 150,
             eps: 1e-9,
+            preconditioner: Preconditioner::None,
         },
         initial: None,
     }
@@ -135,32 +136,79 @@ fn force_and_penetration_recover_a_prescribed_complementary_solution() {
         .zip(known)
         .map(|(u, p)| pen - u + if p == 0.0 { 0.25 } else { 0.0 })
         .collect();
-    let p = problem(GRID, &m, &h, NormalControl::Force(force));
-    let force_solution = solve_normal(&p).unwrap();
-    let pen_solution = solve_normal(&NormalProblem {
-        control: NormalControl::Penetration(force_solution.pen),
-        ..p
-    })
-    .unwrap();
-    let tol = 8.0 * p.solver.eps;
-    for s in [&force_solution, &pen_solution] {
-        assert!(s.converged);
-        assert!((s.pen - pen).abs() <= tol);
-        assert!((s.fn_total - force).abs() <= tol);
-        assert!((GRID.dx * GRID.dy * s.pressure.iter().sum::<f64>() - force).abs() <= tol);
-        let u = displacements(GRID, &m, p.shear_modulus, &s.pressure);
-        for i in 0..known.len() {
-            let gap = h[i] + u[i] - s.pen;
-            assert_eq!(s.in_contact[i], known[i] > 0.0);
-            assert!((s.pressure[i] - known[i]).abs() <= tol);
-            if s.in_contact[i] {
-                assert!(gap.abs() <= tol && s.pressure[i] >= 0.0);
-            } else {
-                assert!(gap >= 0.0 && s.pressure[i] == 0.0);
+    for method in [Preconditioner::None, Preconditioner::Fft] {
+        let mut p = problem(GRID, &m, &h, NormalControl::Force(force));
+        p.solver.preconditioner = method;
+        let force_solution = solve_normal(&p).unwrap();
+        let pen_solution = solve_normal(&NormalProblem {
+            control: NormalControl::Penetration(force_solution.pen),
+            ..p
+        })
+        .unwrap();
+        let tol = 8.0 * p.solver.eps;
+        for s in [&force_solution, &pen_solution] {
+            assert!(s.converged);
+            assert!((s.pen - pen).abs() <= tol);
+            assert!((s.fn_total - force).abs() <= tol);
+            assert!((GRID.dx * GRID.dy * s.pressure.iter().sum::<f64>() - force).abs() <= tol);
+            let u = displacements(GRID, &m, p.shear_modulus, &s.pressure);
+            for i in 0..known.len() {
+                let gap = h[i] + u[i] - s.pen;
+                assert_eq!(s.in_contact[i], known[i] > 0.0);
+                assert!((s.pressure[i] - known[i]).abs() <= tol);
+                if s.in_contact[i] {
+                    assert!(gap.abs() <= tol && s.pressure[i] >= 0.0);
+                } else {
+                    assert!(gap >= 0.0 && s.pressure[i] == 0.0);
+                }
+                assert!((force_solution.pressure[i] - pen_solution.pressure[i]).abs() <= tol);
             }
-            assert!((force_solution.pressure[i] - pen_solution.pressure[i]).abs() <= tol);
         }
     }
+}
+
+#[test]
+fn fft_default_changes_the_first_pressure_step() {
+    let m = matrix(GRID, 0.0, 0.0);
+    let h: Vec<_> = (0..12).map(|i| -0.3 - (i % 4) as f64 * 0.015).collect();
+    let mut p = problem(GRID, &m, &h, NormalControl::Penetration(0.0));
+    p.solver = SolverParams {
+        maxcg: 1,
+        ..SolverParams::default()
+    };
+    assert_eq!(p.solver.preconditioner, Preconditioner::Fft);
+    p.initial = Some(InitialState {
+        in_contact: &[true; 12],
+        pressure: &[0.0; 12],
+    });
+    let fft = solve_normal(&p).unwrap();
+    p.solver.preconditioner = Preconditioner::None;
+    let plain = solve_normal(&p).unwrap();
+    assert_eq!((fft.iterations, plain.iterations), (1, 1));
+    assert!(fft
+        .pressure
+        .iter()
+        .zip(plain.pressure)
+        .any(|(left, right)| (left - right).abs() > 1e-6));
+}
+
+#[test]
+fn singular_fft_preconditioner_is_reported_before_iteration() {
+    let m = elastic_piecewise_constant(
+        ElasticParams { nu: 1.0, ak: 0.0 },
+        GridSpec {
+            mx: GRID.mx,
+            my: GRID.my,
+            dx: GRID.dx,
+            dy: GRID.dy,
+            xshift: 0.0,
+            yshift: 0.0,
+        },
+    )
+    .unwrap();
+    let mut p = problem(GRID, &m, &[0.0; 12], NormalControl::Penetration(0.1));
+    p.solver.preconditioner = Preconditioner::Fft;
+    assert_eq!(solve_normal(&p), Err(NormalError::InvalidSolverParams));
 }
 
 #[test]

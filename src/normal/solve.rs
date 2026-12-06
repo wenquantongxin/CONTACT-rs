@@ -1,5 +1,6 @@
 use super::operators::{dot, project_mean, rms, validate, NormalConvolution};
-use super::{NormalControl, NormalError, NormalProblem, NormalSolution};
+use super::{NormalControl, NormalError, NormalProblem, NormalSolution, Preconditioner};
+use crate::influence::{fft_preconditioner, InfluenceError};
 
 // m_globals.f90:36
 const TINY: f64 = 1e-20;
@@ -158,7 +159,9 @@ fn rescale_after_removal(active: &[usize], pressure: &mut [f64], force: f64, are
     }
 }
 
-/// 用无预条件器的 NormCG 求解单斑无摩擦接触（`m_solvpn.f90:25–470`）。
+/// 用 NormCG 求解单斑无摩擦接触（`m_solvpn.f90:25–470`）。
+/// FFT 预条件器每次求解构造一次，两种路径的矩阵向量乘均为直接卷积。
+/// 若 FFT 逆核奇异或计算产生非有限值，返回 [`NormalError::InvalidSolverParams`]。
 /// 外部初始压力清零，压入控制的总力取全网格压力积分（`m_snorm.f90:129–138,215`）。
 /// 达到迭代上限时返回当前解和收敛标志，满足发散判据时返回 [`NormalError::Diverged`]。
 /// 若初始阈值舍入后等于最小距离，力控从空集开始时可能以零压力满足更新停止判据
@@ -166,6 +169,23 @@ fn rescale_after_removal(active: &[usize], pressure: &mut [f64], force: f64, are
 pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, NormalError> {
     validate(problem)?;
     let kernel = NormalConvolution::new(problem)?;
+    let preconditioner = match problem.solver.preconditioner {
+        Preconditioner::None => None,
+        Preconditioner::Fft => Some(
+            fft_preconditioner(problem.influence, problem.shear_modulus).map_err(
+                |err| match err {
+                    InfluenceError::NonFiniteInput => NormalError::NonFiniteInput,
+                    InfluenceError::NonPositiveModulus => NormalError::NonPositiveModulus,
+                    InfluenceError::SingularSpectrum | InfluenceError::NonFinitePreconditioner => {
+                        NormalError::InvalidSolverParams
+                    }
+                    InfluenceError::GridTooLarge
+                    | InfluenceError::EmptyGrid
+                    | InfluenceError::NonPositiveSpacing => NormalError::InvalidGrid,
+                },
+            )?,
+        ),
+    };
     let min_h = problem.h.iter().copied().fold(f64::INFINITY, f64::min);
     let n = problem.h.len();
     let pen = match problem.control {
@@ -214,7 +234,17 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
         iterations += 1;
         inner += 1;
         let active = &state.active;
-        z.copy_from_slice(&state.residual);
+        if let Some(m) = &preconditioner {
+            z.fill(0.0);
+            kernel.apply_block(
+                m.normal_block(),
+                active.iter().copied(),
+                &state.residual,
+                &mut z,
+            );
+        } else {
+            z.copy_from_slice(&state.residual);
+        }
         if force_control {
             project_mean(active, &mut z);
         }

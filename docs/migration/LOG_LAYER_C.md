@@ -19,3 +19,5 @@
 | 2026-12-06 10:40 | Claude | 提交 C4 时，检查管道把 clippy 的退出码交给了 tail，导致测试文件里的一处 lint 漏检就提交了。随后修正 lint，单独提交一次；此后所有检查管道都加 `set -o pipefail`（流程失误，未造成功能影响） |
 | 2026-12-06 10:42 | 用户 | 同意自写 FFT（D-017） |
 | 2026-12-06 10:45 | Claude → 用户线程 | 提交规格 `specs/fft_precond.md`，投递 C5。另补跑了 eps=1e-12 的 Fortran 生产路径作为参照（fields_tight.csv），C5 的验收测试已在 contact_Assist 起草 |
+| 2026-12-06 10:35–10:51 | Codex（用户线程） | C5 完成，用时 16 分钟，状态 done。实现了 `src/fft/`（混合基 FFT）和 `influence/preconditioner.rs`，NormCG 默认开启 Fft 预条件。它自行做了两项检查：FFT 对 70 位精度的 DFT 自检 66 组，误差约为限值的 5%；对 Fortran 生产路径跑了 16 次，迭代次数全部相同，压力差 ≤ 6.5e-14 |
+| 2026-12-06 10:52–10:58 | Claude | 检查改动范围：只改了 src/ 下 12 个文件。审阅预条件器：布局、取倒数、缩放都与 fft_makePrec 一致。验收：FFT 对我独立编写的补偿 DFT，最大用到容差的 7.5%；T-N3 的迭代次数全部相同；eps=1e-12 时互补条件残差 ≤ 1.27e-12·pen，L-027 已解决。全套检查在 pipefail 下通过 |

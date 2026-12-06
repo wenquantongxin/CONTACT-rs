@@ -127,7 +127,11 @@ fn validates_grid_fields_influence_and_solver_before_early_return() {
     for (maxcg, eps) in [(0, 1e-9), (1, 0.0), (1, -0.1), (1, 1.0), (1, 2.0)] {
         assert_eq!(
             solve_normal(&NormalProblem {
-                solver: SolverParams { maxcg, eps },
+                solver: SolverParams {
+                    maxcg,
+                    eps,
+                    ..p.solver
+                },
                 ..p
             }),
             Err(NormalError::InvalidSolverParams)

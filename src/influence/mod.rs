@@ -1,10 +1,13 @@
 //! 分片常数面力的弹性影响系数，对应 `m_visc.f90:431–604` 的 `elascf_pcwcns`。
 //! 系数乘以面力再除以组合剪切模量，即得两体的相对位移。
+//! 法向求解可用 [`fft_preconditioner`] 从 (3,3) 分量构造周期逆核。
 
 use std::fmt;
 
 mod elastic;
+mod preconditioner;
 pub use elastic::elastic_piecewise_constant;
+pub use preconditioner::fft_preconditioner;
 
 /// 两个接触体的组合弹性参数（`m_visc.f90:431–443,453–455,507`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,12 +88,16 @@ impl InfluenceMatrix {
     pub fn as_fortran_slice(&self) -> &[f64] {
         &self.cf
     }
+
+    pub(crate) fn normal_block(&self) -> &[f64] {
+        &self.cf[8 * (self.cf.len() / 9)..]
+    }
 }
 
 /// 弹性参数、网格或分配错误（对应 `m_visc.f90:442–451,453–458` 的计算前提）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum InfluenceError {
-    /// 材料参数、间距或平移量含无穷或 NaN（`m_visc.f90:443`）。
+    /// 输入的材料参数、间距、平移量或法向系数含无穷或 NaN。
     NonFiniteInput,
     /// 至少一个方向的单元数为零（`m_visc.f90:442,464–465`）。
     EmptyGrid,
@@ -98,20 +105,37 @@ pub enum InfluenceError {
     NonPositiveSpacing,
     /// 矩阵或角点缓冲区过大，或内存分配失败（`m_visc.f90:450–451,462–470,508`）。
     GridTooLarge,
+    /// 预条件器的组合剪切模量须为正（`m_aijpj.f90:697–701`）。
+    NonPositiveModulus,
+    /// 法向影响系数存在恰好为零的频率，无法取倒数（`m_aijpj.f90:673–675`）。
+    SingularSpectrum,
+    /// 频域倒数、变换或缩放的结果超出可表示范围（`m_aijpj.f90:673–700`）。
+    NonFinitePreconditioner,
 }
 
 impl fmt::Display for InfluenceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NonFiniteInput => "材料参数、网格间距和平移量须为有限值",
+            Self::NonFiniteInput => "材料参数、网格间距、平移量和输入的法向系数须为有限值",
             Self::EmptyGrid => "两个方向的单元数均须大于零",
             Self::NonPositiveSpacing => "两个方向的网格间距均须为正",
             Self::GridTooLarge => "网格过大或无法分配影响系数所需的内存",
+            Self::NonPositiveModulus => "组合剪切模量须为正",
+            Self::SingularSpectrum => "法向影响系数的频谱含有零值",
+            Self::NonFinitePreconditioner => "预条件器计算产生了非有限值",
         })
     }
 }
 
 impl std::error::Error for InfluenceError {}
+
+fn try_filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, InfluenceError> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| InfluenceError::GridTooLarge)?;
+    data.resize(len, value);
+    Ok(data)
+}
 
 #[cfg(test)]
 mod tests;
