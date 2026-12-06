@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Run module-3 (basic contact) problems through CONTACT's library API at full precision.
+
+The upstream Python interface CONTACT/python_intfc (Apache-2.0) is used read-only. Run Python
+with -B so that no __pycache__ is written into the Fortran repository, and with LD_LIBRARY_PATH
+pointing at the Intel Fortran runtime. The library keeps module-level state and writes its log
+files into the working directory, so each case runs in a separate child process in a scratch
+directory (run_isolated).
+
+A case is a dict:
+  mx, my, xc1, yc1, dx, dy   explicit grid (ipotcn=3: centre of element (1,1) + spacings)
+  h                          undeformed distance per element, list of mx*my values, x fastest
+  g, nu                      shear modulus and Poisson ratio of both bodies (K = 0)
+  fstat, fkin                Coulomb friction (L=0)
+  norm, fn / pen             N-digit (1: force, 0: penetration)
+  tang                       T-digit (1 shift, 2 transient rolling, 3 steady rolling)
+  force                      F-digit (0: creepages / shifts prescribed)
+  cksi, ceta, cphi           shifts [mm, mm, rad] (T=1) or creepages (T=2,3)
+  veloc                      rolling velocity [mm/s] (T=2,3)
+  g_digit, maxgs, maxin, maxnr, maxout, eps   solver flags
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+CONTACT_DIR = os.environ.get("CONTACT_DIR", "/home/yaoyao/Documents/myProjects/CONTACT")
+RUNTIME = "/home/yaoyao/anaconda3/envs/contact-oneapi/lib"
+
+
+def _run_in_process(case: dict) -> dict:
+    import numpy as np
+    from ctypes import c_int
+
+    sys.path.insert(0, CONTACT_DIR)
+    import python_intfc as cntc  # noqa: E402
+
+    wrk = os.getcwd()
+    CNTC, _ifcver, ierror = cntc.initlibrary(wrk, wrk, "case", 0)
+    if ierror:
+        raise RuntimeError(f"initlibrary ierror={ierror}")
+    cntc.setglobalflags(np.array([CNTC["if_idebug"]], dtype=c_int), np.array([0], dtype=c_int))
+    iwhe, icp = 1, 1
+    cntc.initialize(iwhe, 3, wrk, 0)
+    names = ["if_units", "if_wrtinp", "ic_matfil", "ic_output", "ic_flow", "ic_norm", "ic_tang",
+             "ic_pvtime", "ic_force"]
+    vals = [CNTC["un_cntc"], 0, 0, 0, 0, case["norm"], case["tang"], 2, case.get("force", 0)]
+    cntc.setflags(iwhe, icp, np.array([CNTC[n] for n in names], dtype=c_int), np.array(vals, dtype=c_int))
+    mx, my = case["mx"], case["my"]
+    cntc.setpotcontact(iwhe, icp, 3, [mx, my, case["xc1"], case["yc1"], case["dx"], case["dy"]])
+    # Pass a flat array: python_intfc.cntc_setundeformeddistc takes nparam = len(prmudf), which is
+    # only the row count for a (my, mx) array, so the library rejects the call and keeps its
+    # default undeformed distance (upstream defect, LEDGER L-030).
+    cntc.setundeformeddistc(iwhe, icp, 9, np.array(case["h"], dtype=float))
+    cntc.setmaterialparameters(iwhe, icp, 0, [case["nu"], case["nu"], case["g"], case["g"]])
+    cntc.setfrictionmethod(iwhe, icp, 0, [case["fstat"], case["fkin"]])
+    if case["tang"] in (2, 3):
+        from python_intfc import setreferencevelocity  # type: ignore
+        setreferencevelocity(iwhe, icp, case.get("veloc", 1.0))
+    if case["norm"] == 1:
+        cntc.setnormalforce(iwhe, icp, case["fn"])
+    else:
+        from python_intfc import setpenetration  # type: ignore
+        setpenetration(iwhe, icp, case["pen"])
+    cntc.setcreepages(iwhe, icp, case.get("cksi", 0.0), case.get("ceta", 0.0), case.get("cphi", 0.0))
+    cntc.setsolverflags(iwhe, icp, case.get("g_digit", 0),
+                        [case.get("maxgs", 999), case.get("maxin", 100), case.get("maxnr", 30),
+                         case.get("maxout", 1)], [case.get("eps", 1e-8)])
+    ierr = cntc.calculate(iwhe, icp)
+    out = {"ierror": int(ierr)}
+    fn, fx, fy, mz = cntc.getcontactforces(iwhe, icp)
+    out.update(fn=float(fn), fx=float(fx), fy=float(fy), mz=float(mz))
+    out["pen"] = float(cntc.getpenetration(iwhe, icp))
+    # python_intfc.cntc_getfielddata uses attribute access on the magic-number dict and fails
+    # (upstream defect, see LEDGER L-030); call the library function directly instead.
+    from ctypes import POINTER, c_double
+    for key in ("h", "pn", "px", "py", "sx", "sy"):
+        val = np.zeros(mx * my, dtype=c_double)
+        cntc.cntc_dll.cntc_getfielddata(c_int(iwhe), c_int(icp), c_int(CNTC["fld_" + key]), c_int(mx * my),
+                                        val.ctypes.data_as(POINTER(c_double)))
+        out[key] = [float(v) for v in val]
+    out["eldiv"] = [int(v) for v in np.asarray(cntc.getelementdivision(iwhe, icp)).reshape(-1)]
+    cntc.finalize(iwhe)
+    return out
+
+
+def run_isolated(case: dict, timeout: float = 600.0) -> dict:
+    """Run one case in a child process inside a fresh scratch directory."""
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = RUNTIME
+    env["OMP_NUM_THREADS"] = "1"
+    env["MKL_NUM_THREADS"] = "1"
+    with tempfile.TemporaryDirectory() as td:
+        fin, fout = os.path.join(td, "case.json"), os.path.join(td, "result.json")
+        with open(fin, "w") as fh:
+            json.dump(case, fh)
+        p = subprocess.run([sys.executable, "-I", "-B", os.path.abspath(__file__), "--child", fin, fout],
+                           capture_output=True, text=True, timeout=timeout, env=env, cwd=td)
+        if p.returncode != 0 or not os.path.exists(fout):
+            raise RuntimeError(f"child failed rc={p.returncode}: {p.stdout[-500:]} {p.stderr[-500:]}")
+        with open(fout) as fh:
+            return json.load(fh)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--child":
+        with open(sys.argv[2]) as fh:
+            res = _run_in_process(json.load(fh))
+        with open(sys.argv[3], "w") as fh:
+            json.dump(res, fh)
+    else:
+        print(__doc__)
