@@ -1,7 +1,7 @@
 use super::cg;
 use super::operators::{length, scalar, validate, ContactData, Kernel};
 use super::{ElementState, Pair, ShiftProblem, TangentialError, TangentialSolution};
-use crate::influence::{fft_preconditioner_tangential, InfluenceError};
+use crate::influence::{fft_preconditioner_tangential, Convolution, InfluenceError};
 use crate::normal::Preconditioner;
 use std::f64::consts::SQRT_2;
 
@@ -87,7 +87,7 @@ pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, Tangentia
     if !p.in_contact.iter().any(|&c| c) {
         return Ok(sol);
     }
-    let kernel = Kernel::new(&data)?;
+    let mut kernel = Kernel::new(&data)?;
     let prec = match p.solver.preconditioner {
         Preconditioner::None => None,
         Preconditioner::Fft => Some(
@@ -103,13 +103,19 @@ pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, Tangentia
             })?,
         ),
     };
+    if p.solver.convolution == Convolution::Fft {
+        kernel.fft = Some(
+            super::spectral::ShiftFft::new(p, &kernel.sites, prec.as_ref())
+                .map_err(|_| TangentialError::InvalidGrid)?,
+        );
+    }
     let rhs = kernel.rhs(p);
     // H、S 的切换不会改变 C 与 areas 的行范围，中心单元对单位载荷的响应可复用。
     let unit = kernel.unit_displacement();
     let mut fields = Fields::new(kernel.sites.len());
     for call in 1..=p.solver.maxin {
         let (err, converged) = cg::run(
-            &kernel,
+            &mut kernel,
             &rhs,
             &mut fields,
             p.solver,

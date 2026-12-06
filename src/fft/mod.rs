@@ -3,8 +3,11 @@
 //! 正变换的指数为 −2πijk/n，逆变换取正号。两个方向均不归一化。
 //! 二维数组按行排列，x 下标变化最快。
 
+mod batched;
 mod mixed;
+mod real;
 use mixed::Plan;
+pub(crate) use real::RealPlan;
 use std::fmt;
 use std::ops::{Add, Mul, Sub};
 

@@ -1,7 +1,7 @@
-//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS）切向接触问题。采用直接卷积和常数库仑摩擦，
+//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS）切向接触问题。采用常数库仑摩擦，
 //! 对应 `m_stang.f90:369–517` 的 TANG 循环及 `m_solvpt.f90:1342–1943,2326–2755`。
 
-use crate::influence::InfluenceMatrix;
+use crate::influence::{Convolution, InfluenceMatrix};
 use crate::normal::{Preconditioner, UniformGrid};
 use std::fmt;
 
@@ -9,6 +9,7 @@ mod cg;
 mod element;
 mod operators;
 mod rolling;
+mod spectral;
 mod sweep;
 pub use rolling::{
     solve_steady_rolling, Creepage, SteadyRollingProblem, SteadyRollingSolverParams,
@@ -40,6 +41,8 @@ pub struct TangentialSolverParams {
     pub eps: f64,
     /// 残差预条件方式。
     pub preconditioner: Preconditioner,
+    /// 面力卷积方式（`m_aijpj.f90:258–451,712–1015`），缺省取 FFT。
+    pub convolution: Convolution,
 }
 
 impl Default for TangentialSolverParams {
@@ -51,6 +54,7 @@ impl Default for TangentialSolverParams {
             maxcg: 999,
             maxin: 20,
             eps: 1e-5,
+            convolution: Convolution::Fft,
             preconditioner: Preconditioner::Fft,
         }
     }

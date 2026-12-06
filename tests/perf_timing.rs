@@ -1,13 +1,16 @@
 //! 性能计时（默认忽略）：圆形 Hertz 接触在 n×n 网格上的各段耗时，与 Fortran 库的计时对照。
 //!
 //! 运行：`CONTACT_PERF_SIZES=24,48,96 cargo test --release --test perf_timing -- --ignored --nocapture`
+//! 环境变量 `CONTACT_CONVOLUTION=Direct|Fft`（缺省 Fft）选择卷积方式；`CONTACT_INITIAL=none|eldiv0`
+//! （缺省 eldiv0，与库 I=0 的路径一致）选择法向初值。法向一栏含 eldiv0 的耗时。
 //! 问题与 `tools/fortran_ref` 中的 Fortran 计时相同：a1 = b1 = 1/920，Fn = 1e4，G = 82000，ν = 0.28，
 //! μ = 0.3，网格边长 2.2a；平移 (cksi, ceta, cphi) = (0.0028, 0.0005, 0.0002)，
 //! 稳态滚动 (0.001, 0.0005, 0.0002)，χ = 0；eps = 1e-8。
 
-use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
+use contact_rs::influence::{elastic_piecewise_constant, Convolution, ElasticParams, GridSpec};
 use contact_rs::normal::{
-    solve_normal, NormalControl, NormalProblem, Preconditioner, SolverParams, UniformGrid,
+    estimate_initial_contact, solve_normal, ContactEstimate, InitialState, NormalControl,
+    NormalProblem, Preconditioner, SolverParams, UniformGrid,
 };
 use contact_rs::tangential::{
     solve_shift, solve_steady_rolling, Creepage, RigidShift, ShiftProblem, SteadyRollingProblem,
@@ -27,9 +30,30 @@ fn sizes() -> Vec<usize> {
         .collect()
 }
 
+fn convolution() -> Convolution {
+    match std::env::var("CONTACT_CONVOLUTION").as_deref() {
+        Ok("Direct") => Convolution::Direct,
+        Ok("Fft") | Err(_) => Convolution::Fft,
+        Ok(other) => panic!("CONTACT_CONVOLUTION 应为 Direct 或 Fft，而不是 {other}"),
+    }
+}
+
+fn eldiv0() -> bool {
+    match std::env::var("CONTACT_INITIAL").as_deref() {
+        Ok("none") => false,
+        Ok("eldiv0") | Err(_) => true,
+        Ok(other) => panic!("CONTACT_INITIAL 应为 none 或 eldiv0，而不是 {other}"),
+    }
+}
+
 #[test]
 #[ignore = "计时用，手动以 --release --ignored 运行"]
 fn perf_circle() {
+    let conv = convolution();
+    println!(
+        "卷积 {conv:?}，法向初值 {}",
+        if eldiv0() { "eldiv0" } else { "无" }
+    );
     let (a1, fn_, g, nu, mu, eps): (f64, f64, f64, f64, f64, f64) =
         (1.0 / 920.0, 1e4, 82000.0, 0.28, 0.3, 1e-8);
     let a = (3.0 * fn_ / (8.0 * a1 * g / (1.0 - nu))).cbrt();
@@ -67,6 +91,22 @@ fn perf_circle() {
         .expect("影响系数");
         let t_cf = t.elapsed().as_secs_f64();
         let t = Instant::now();
+        let zeros = vec![0.0; n * n];
+        let mask = if eldiv0() {
+            Some(
+                estimate_initial_contact(&ContactEstimate {
+                    grid,
+                    h: &h,
+                    control: NormalControl::Force(fn_),
+                    shear_modulus: g,
+                    nu,
+                    radius: 1.0,
+                })
+                .expect("eldiv0"),
+            )
+        } else {
+            None
+        };
         let normal = solve_normal(&NormalProblem {
             grid,
             h: &h,
@@ -77,8 +117,12 @@ fn perf_circle() {
                 maxcg: 999,
                 eps,
                 preconditioner: Preconditioner::Fft,
+                convolution: conv,
             },
-            initial: None,
+            initial: mask.as_deref().map(|m| InitialState {
+                in_contact: m,
+                pressure: &zeros,
+            }),
         })
         .expect("法向求解");
         let t_n = t.elapsed().as_secs_f64();
@@ -102,6 +146,7 @@ fn perf_circle() {
                 maxin: 100,
                 eps,
                 preconditioner: Preconditioner::Fft,
+                convolution: conv,
             },
         })
         .expect("平移求解");
@@ -131,8 +176,11 @@ fn perf_circle() {
         .expect("稳态滚动求解");
         let t_r = t.elapsed().as_secs_f64();
         println!(
-            "{n:<5} {t_cf:>9.4} s  {t_n:>9.4} s ({:>3})  {t_s:>9.4} s ({:>3})  {t_r:>9.4} s ({:>3})",
-            normal.iterations, shift.inner_iterations, roll.inner_iterations
+            "{n:<5} {t_cf:>9.4} s  {t_n:>9.4} s ({:>3})  {t_s:>9.4} s ({:>3})  {t_r:>9.4} s ({:>3})  平移端到端 {:.4} s",
+            normal.iterations,
+            shift.inner_iterations,
+            roll.inner_iterations,
+            t_cf + t_n + t_s
         );
     }
 }

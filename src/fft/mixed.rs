@@ -8,7 +8,7 @@ pub(super) struct Plan {
     terms: Vec<Complex64>,
 }
 
-fn buffer(len: usize) -> Result<Vec<Complex64>, FftError> {
+pub(super) fn buffer(len: usize) -> Result<Vec<Complex64>, FftError> {
     let mut v = Vec::new();
     v.try_reserve_exact(len)
         .map_err(|_| FftError::WorkspaceTooLarge)?;
@@ -16,7 +16,7 @@ fn buffer(len: usize) -> Result<Vec<Complex64>, FftError> {
     Ok(v)
 }
 
-fn radix(n: usize) -> usize {
+pub(super) fn radix(n: usize) -> usize {
     for r in [4, 2, 3, 5] {
         if n.is_multiple_of(r) {
             return r;
@@ -32,6 +32,27 @@ fn radix(n: usize) -> usize {
     n
 }
 
+pub(super) fn roots(n: usize, inverse: bool) -> Result<Vec<Complex64>, FftError> {
+    let mut roots = buffer(n)?;
+    for k in 0..=n / 2 {
+        // 先选最近的象限，再在 [−π/4,π/4] 求值。四个轴向根可精确表示。
+        let quadrant = (4 * k + n / 2) / n;
+        let delta = (4 * k) as isize - (quadrant * n) as isize;
+        let (s, c) = (FRAC_PI_2 * (delta as f64 / n as f64)).sin_cos();
+        let (re, im) = match quadrant {
+            0 => (c, s),
+            1 => (-s, c),
+            _ => (-c, -s),
+        };
+        let im = if inverse { im } else { -im };
+        roots[k] = Complex64::new(re, im);
+        if k > 0 && k != n - k {
+            roots[n - k] = Complex64::new(re, -im);
+        }
+    }
+    Ok(roots)
+}
+
 impl Plan {
     pub(super) fn new(n: usize, inverse: bool) -> Result<Self, FftError> {
         let mut radices = Vec::new();
@@ -45,23 +66,7 @@ impl Plan {
             remaining /= r;
         }
         let terms = buffer(radices.iter().copied().max().unwrap_or(0))?;
-        let mut roots = buffer(n)?;
-        for k in 0..=n / 2 {
-            // 先选最近的象限，再在 [−π/4,π/4] 求值。四个轴向根可精确表示。
-            let quadrant = (4 * k + n / 2) / n;
-            let delta = (4 * k) as isize - (quadrant * n) as isize;
-            let (s, c) = (FRAC_PI_2 * (delta as f64 / n as f64)).sin_cos();
-            let (re, im) = match quadrant {
-                0 => (c, s),
-                1 => (-s, c),
-                _ => (-c, -s),
-            };
-            let im = if inverse { im } else { -im };
-            roots[k] = Complex64::new(re, im);
-            if k > 0 && k != n - k {
-                roots[n - k] = Complex64::new(re, -im);
-            }
-        }
+        let roots = roots(n, inverse)?;
         Ok(Self {
             radices,
             roots,

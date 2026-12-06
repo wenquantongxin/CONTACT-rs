@@ -8,7 +8,9 @@
 //! 运行 `cargo test --release --test normal_acceptance -- --nocapture` 查看统计结果。
 
 use contact_rs::hertz::{self, Geometry, Hertz3dInput, NormalLoad};
-use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
+use contact_rs::influence::{
+    elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
+};
 use contact_rs::normal::{
     solve_normal, NormalControl, NormalProblem, NormalSolution, Preconditioner, SolverParams,
     UniformGrid,
@@ -104,6 +106,7 @@ fn build_cases(t: &Table) -> Vec<Case> {
                     maxcg: t.u(r, "maxcg"),
                     eps: t.f(r, "eps"),
                     preconditioner: Preconditioner::None,
+                    convolution: Convolution::Fft,
                 },
                 row: r.clone(),
             }
@@ -375,6 +378,7 @@ fn preconditioned_vs_fortran_production() {
             eps: 1e-12,
             maxcg: 999,
             preconditioner: Preconditioner::Fft,
+            convolution: Convolution::Fft,
         };
         let s12 = solve_with(&c, &cf, fft12);
         let reference = &f2[&c.name];
@@ -430,6 +434,7 @@ fn preconditioned_solutions_reach_machine_precision() {
                 eps: 1e-12,
                 maxcg: 999,
                 preconditioner: Preconditioner::Fft,
+                convolution: Convolution::Fft,
             },
         );
         let u = displacement(&c, &cf, &s.pressure);

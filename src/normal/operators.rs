@@ -1,4 +1,6 @@
+use super::spectral::NormalFft;
 use super::{NormalControl, NormalError, NormalProblem};
+use crate::influence::{Convolution, InfluenceMatrix};
 
 pub(super) fn validate(problem: &NormalProblem<'_>) -> Result<(), NormalError> {
     let grid = problem.grid;
@@ -55,7 +57,8 @@ pub(super) fn validate(problem: &NormalProblem<'_>) -> Result<(), NormalError> {
 
 /// 法向平移卷积，对应 `m_aijpj.f90:194–209,235–237,426–448`。
 pub(super) struct NormalConvolution<'a> {
-    coefficients: &'a [f64],
+    matrix: &'a InfluenceMatrix,
+    fft: Option<NormalFft>,
     center: usize,
     offsets: Vec<usize>,
     inverse_modulus: f64,
@@ -83,7 +86,9 @@ impl<'a> NormalConvolution<'a> {
             .map(|i| (i / grid.mx) * stride + i % grid.mx)
             .collect();
         Ok(Self {
-            coefficients,
+            matrix,
+            fft: (problem.solver.convolution == Convolution::Fft)
+                .then(|| NormalFft::new(grid.mx, grid.my, 1.0 / problem.shear_modulus)),
             center,
             offsets,
             inverse_modulus: 1.0 / problem.shear_modulus,
@@ -91,22 +96,26 @@ impl<'a> NormalConvolution<'a> {
     }
 
     pub(super) fn apply(
-        &self,
-        targets: impl Iterator<Item = usize> + Clone,
+        &mut self,
+        targets: impl ExactSizeIterator<Item = usize> + Clone,
         input: &[f64],
         output: &mut [f64],
-    ) {
-        self.apply_block(self.coefficients, targets, input, output);
+    ) -> Result<(), NormalError> {
+        self.apply_matrix(self.matrix, false, targets, input, output)
     }
 
-    // 预条件矩阵与原矩阵网格相同，共用偏移表、直接卷积及 1/G 缩放。
-    pub(super) fn apply_block(
-        &self,
-        coefficients: &[f64],
-        targets: impl Iterator<Item = usize> + Clone,
+    pub(super) fn apply_matrix(
+        &mut self,
+        matrix: &InfluenceMatrix,
+        inverse: bool,
+        targets: impl ExactSizeIterator<Item = usize> + Clone,
         input: &[f64],
         output: &mut [f64],
-    ) {
+    ) -> Result<(), NormalError> {
+        if let Some(fft) = &mut self.fft {
+            return fft.apply(matrix, inverse, targets, input, output);
+        }
+        let coefficients = matrix.normal_block();
         for i in targets.clone() {
             output[i] = 0.0;
         }
@@ -122,6 +131,7 @@ impl<'a> NormalConvolution<'a> {
         for i in targets {
             output[i] *= self.inverse_modulus;
         }
+        Ok(())
     }
 }
 

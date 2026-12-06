@@ -6,7 +6,9 @@
 //! 判据与容差依据见 `docs/migration/specs/steady_rolling.md` 第 6 节。
 //! 运行 `cargo test --release --test rolling_acceptance -- --nocapture` 查看统计结果。
 
-use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
+use contact_rs::influence::{
+    elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
+};
 use contact_rs::normal::{
     solve_normal, NormalControl, NormalProblem, Preconditioner, SolverParams, UniformGrid,
 };
@@ -312,6 +314,7 @@ fn rust_normal(p: &Problem, c: &Case, cf: &InfluenceMatrix, eps: f64) -> (Vec<f6
             maxcg: c.maxgs,
             eps,
             preconditioner: Preconditioner::Fft,
+            convolution: Convolution::Fft,
         },
         initial: None,
     })

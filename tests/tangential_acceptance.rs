@@ -6,7 +6,9 @@
 //! 判据与容差依据见 `docs/migration/specs/tangential_shift.md` 第 6 节。
 //! 运行 `cargo test --release --test tangential_acceptance -- --nocapture` 查看统计结果。
 
-use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
+use contact_rs::influence::{
+    elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
+};
 use contact_rs::normal::{
     solve_normal, NormalControl, NormalProblem, Preconditioner, SolverParams, UniformGrid,
 };
@@ -335,6 +337,7 @@ fn solve(
             maxin: c.maxin,
             eps,
             preconditioner: pre,
+            convolution: Convolution::Fft,
         },
     })
     .unwrap_or_else(|e| panic!("{}: solve_shift 失败: {e}", c.name))
@@ -679,6 +682,7 @@ fn t_t2_end_to_end_tight() {
                 maxcg: c.maxgs,
                 eps: res.eps,
                 preconditioner: Preconditioner::Fft,
+                convolution: Convolution::Fft,
             },
             initial: None,
         })
@@ -875,6 +879,7 @@ fn t_t4_mindlin() {
                             maxcg: c.maxgs,
                             eps: res.eps,
                             preconditioner: Preconditioner::Fft,
+                            convolution: Convolution::Fft,
                         },
                         initial: None,
                     })

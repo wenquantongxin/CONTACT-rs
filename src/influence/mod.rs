@@ -4,7 +4,13 @@
 
 use std::fmt;
 
+mod convolution;
 mod elastic;
+pub use convolution::Convolution;
+pub(crate) use convolution::{Spectrum, Workspace};
+mod window;
+pub(crate) use window::Window;
+mod precision;
 mod preconditioner;
 pub use elastic::elastic_piecewise_constant;
 pub use preconditioner::{fft_preconditioner, fft_preconditioner_tangential};
@@ -146,3 +152,6 @@ fn try_filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, InfluenceError> 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod convolution_tests;

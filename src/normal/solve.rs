@@ -99,10 +99,10 @@ impl Iterate {
     fn check_contacts(
         &mut self,
         problem: &NormalProblem<'_>,
-        kernel: &NormalConvolution<'_>,
+        kernel: &mut NormalConvolution<'_>,
         rhs: &[f64],
         min_h: f64,
-    ) -> bool {
+    ) -> Result<bool, NormalError> {
         let removed = self.remove_negative(problem.h, min_h);
         if let NormalControl::Force(force) = problem.control {
             if removed {
@@ -114,7 +114,7 @@ impl Iterate {
                 );
             }
         }
-        kernel.apply(0..rhs.len(), &self.pressure, &mut self.product);
+        kernel.apply(0..rhs.len(), &self.pressure, &mut self.product)?;
         for (gap, &b) in self.product.iter_mut().zip(rhs) {
             *gap -= b;
         }
@@ -140,7 +140,7 @@ impl Iterate {
             self.active
                 .extend((0..rhs.len()).filter(|&i| self.in_contact[i]));
         }
-        removed || added
+        Ok(removed || added)
     }
 }
 
@@ -160,7 +160,7 @@ fn rescale_after_removal(active: &[usize], pressure: &mut [f64], force: f64, are
 }
 
 /// 用 NormCG 求解单斑无摩擦接触（`m_solvpn.f90:25–470`）。
-/// FFT 预条件器每次求解构造一次，两种路径的矩阵向量乘均为直接卷积。
+/// FFT 预条件器每次求解构造一次，卷积方式由 `solver.convolution` 选择。
 /// 若 FFT 逆核奇异或计算产生非有限值，返回 [`NormalError::InvalidSolverParams`]。
 /// 外部初始压力清零，压入控制的总力取全网格压力积分（`m_snorm.f90:129–138,215`）。
 /// 达到迭代上限时返回当前解和收敛标志，满足发散判据时返回 [`NormalError::Diverged`]。
@@ -168,7 +168,7 @@ fn rescale_after_removal(active: &[usize], pressure: &mut [f64], force: f64, are
 /// （`m_solvpn.f90:142–154,195–197,301–306`）。
 pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, NormalError> {
     validate(problem)?;
-    let kernel = NormalConvolution::new(problem)?;
+    let mut kernel = NormalConvolution::new(problem)?;
     let preconditioner = match problem.solver.preconditioner {
         Preconditioner::None => None,
         Preconditioner::Fft => Some(
@@ -210,7 +210,7 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
         state.active.iter().copied(),
         &state.pressure,
         &mut state.residual,
-    );
+    )?;
     for &i in &state.active {
         state.residual[i] = rhs[i] - state.residual[i];
     }
@@ -236,12 +236,7 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
         let active = &state.active;
         if let Some(m) = &preconditioner {
             z.fill(0.0);
-            kernel.apply_block(
-                m.normal_block(),
-                active.iter().copied(),
-                &state.residual,
-                &mut z,
-            );
+            kernel.apply_matrix(m, true, active.iter().copied(), &state.residual, &mut z)?;
         } else {
             z.copy_from_slice(&state.residual);
         }
@@ -264,7 +259,7 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
         if force_control {
             project_mean(active, &mut state.direction);
         }
-        kernel.apply(active.iter().copied(), &state.direction, &mut state.product);
+        kernel.apply(active.iter().copied(), &state.direction, &mut state.product)?;
         if force_control {
             project_mean(active, &mut state.product);
         }
@@ -291,7 +286,7 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
                 state.residual[i] -= alpha * state.product[i];
             }
         } else {
-            changed = state.check_contacts(problem, &kernel, &rhs, min_h);
+            changed = state.check_contacts(problem, &mut kernel, &rhs, min_h)?;
             inner = 0;
         }
     }

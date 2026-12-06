@@ -54,6 +54,7 @@ fn zero_shift_and_empty_contact() {
             maxin: 20,
             eps: 1e-5,
             preconditioner: Preconditioner::Fft,
+            convolution: Convolution::Fft,
         }
     );
     let m = matrix(4, 3, 0.0, 0.0, 0.0);

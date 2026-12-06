@@ -1,10 +1,13 @@
-//! 无摩擦法向接触的 NormCG 求解器。采用有效集共轭梯度法与直接卷积，
+//! 无摩擦法向接触的 NormCG 求解器。采用有效集共轭梯度法，
 //! 对应 `m_solvpn.f90:25–470` 的单斑路径及 `m_snorm.f90:129–138,215`。
 
-use crate::influence::InfluenceMatrix;
+use crate::influence::{Convolution, InfluenceMatrix};
 use std::fmt;
 
+mod estimate;
 mod operators;
+mod spectral;
+pub use estimate::{estimate_initial_contact, ContactEstimate};
 mod solve;
 pub use solve::solve_normal;
 
@@ -49,6 +52,8 @@ pub struct SolverParams {
     pub eps: f64,
     /// 残差预条件器，默认与带 MKL 的 CONTACT 一样启用 FFT 逆核（`m_snorm.f90:70–79`）。
     pub preconditioner: Preconditioner,
+    /// 面力卷积方式（`m_aijpj.f90:258–451,712–1015`），缺省取 FFT。
+    pub convolution: Convolution,
 }
 
 impl Default for SolverParams {
@@ -57,6 +62,7 @@ impl Default for SolverParams {
         Self {
             maxcg: 999,
             eps: 1e-5,
+            convolution: Convolution::Fft,
             preconditioner: Preconditioner::default(),
         }
     }
@@ -127,6 +133,8 @@ pub enum NormalError {
     InvalidSolverParams,
     /// 力控需要正的法向力（`m_solvpn.f90:156–171`）。
     NonPositiveForce,
+    /// 初始接触估计的几何半径须为正（`m_sdis.f90:864–877`）。
+    InvalidEstimate,
     /// 达到迭代上限并满足 Fortran 的发散条件（`m_solvpn.f90:425–437`）。
     Diverged {
         /// 已完成的迭代次数（`m_solvpn.f90:432`）。
@@ -147,6 +155,7 @@ impl fmt::Display for NormalError {
             Self::InfluenceGridTooSmall => "影响系数矩阵小于计算网格",
             Self::NonPositiveModulus => "组合剪切模量须为正",
             Self::InvalidSolverParams => "迭代上限或容差无效，或无法构造所选预条件器",
+            Self::InvalidEstimate => "初始接触估计的半径须为正",
             Self::NonPositiveForce => "力控的总法向力须为正",
             Self::Diverged { iterations, rms_upd, rms_xk } => {
                 return write!(f, "法向求解在第 {iterations} 次迭代发散，更新均方根 {rms_upd}，压力均方根 {rms_xk}");

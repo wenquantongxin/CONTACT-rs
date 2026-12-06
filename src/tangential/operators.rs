@@ -1,3 +1,4 @@
+use super::spectral::ShiftFft;
 use super::{Pair, ShiftProblem, SteadyRollingProblem, TangentialError};
 use crate::influence::InfluenceMatrix;
 use crate::normal::UniformGrid;
@@ -121,6 +122,7 @@ pub(super) struct Kernel<'a> {
     rows: Vec<Range<usize>>,
     pub modulus: f64,
     pub self_terms: Pair,
+    pub fft: Option<ShiftFft>,
     matrix: &'a InfluenceMatrix,
     center: usize,
     inverse_modulus: f64,
@@ -170,6 +172,7 @@ impl<'a> Kernel<'a> {
                 .collect(),
             modulus: p.shear_modulus,
             self_terms,
+            fft: None,
             matrix: m,
             center: m.mx() + stride * m.my(),
             inverse_modulus: 1.0 / p.shear_modulus,
@@ -177,7 +180,11 @@ impl<'a> Kernel<'a> {
     }
 
     // T(v)，对应 m_aijpj.f90 的 VecAijPj(AllInt,ikTANG,jkTANG)。
-    pub fn apply(&self, input: &[Pair], out: &mut [Pair]) {
+    pub fn apply(&mut self, input: &[Pair], out: &mut [Pair]) {
+        if let Some(fft) = &mut self.fft {
+            fft.apply(input, out, false);
+            return;
+        }
         let m = self.matrix;
         let (xx, xy, yx, yy) = (m.block(1, 1), m.block(1, 2), m.block(2, 1), m.block(2, 2));
         for (target, out) in self.sites.iter().zip(out) {
@@ -193,7 +200,11 @@ impl<'a> Kernel<'a> {
     }
 
     // m_solvpt.f90:1527–1528 分别应用两个对角逆核；与 T(v) 使用同一偏移和 G。
-    pub fn precondition(&self, m: &InfluenceMatrix, input: &[Pair], out: &mut [Pair]) {
+    pub fn precondition(&mut self, m: &InfluenceMatrix, input: &[Pair], out: &mut [Pair]) {
+        if let Some(fft) = &mut self.fft {
+            fft.apply(input, out, true);
+            return;
+        }
         let (xx, yy) = (m.block(1, 1), m.block(2, 2));
         for (target, out) in self.sites.iter().zip(out) {
             let base = self.center + target.offset;
@@ -208,20 +219,25 @@ impl<'a> Kernel<'a> {
     }
 
     // wsrig + usn，m_sdis.f90:556–579、m_stang.f90:829–928。
-    pub fn rhs(&self, p: &ShiftProblem<'_>) -> Vec<Pair> {
-        let (xz, yz) = (self.matrix.block(1, 3), self.matrix.block(2, 3));
-        let coupled = xz.iter().chain(yz).any(|&v| v != 0.0);
-        self.sites
+    pub fn rhs(&mut self, p: &ShiftProblem<'_>) -> Vec<Pair> {
+        let mut rhs: Vec<_> = self
+            .sites
             .iter()
             .map(|s| {
                 let [x, y] = s.xy;
-                let rigid = [
+                [
                     (-y) * p.shift.cphi + p.shift.cksi,
                     x * p.shift.cphi + p.shift.ceta,
-                ];
-                if !coupled {
-                    return rigid;
-                }
+                ]
+            })
+            .collect();
+        if let Some(fft) = &mut self.fft {
+            fft.add_normal_displacement(&self.sites, &mut rhs);
+            return rhs;
+        }
+        let (xz, yz) = (self.matrix.block(1, 3), self.matrix.block(2, 3));
+        if xz.iter().chain(yz).any(|&v| v != 0.0) {
+            for (s, w) in self.sites.iter().zip(&mut rhs) {
                 let base = self.center + s.offset;
                 let (mut ux, mut uy) = (0.0, 0.0);
                 for source in &self.sites {
@@ -229,12 +245,11 @@ impl<'a> Kernel<'a> {
                     ux += xz[d] * source.pn;
                     uy += yz[d] * source.pn;
                 }
-                [
-                    rigid[0] + ux * self.inverse_modulus,
-                    rigid[1] + uy * self.inverse_modulus,
-                ]
-            })
-            .collect()
+                w[0] += ux * self.inverse_modulus;
+                w[1] += uy * self.inverse_modulus;
+            }
+        }
+        rhs
     }
 
     // AijPj1：areas 对每行取首末接触单元并各向外扩一个，空行也沿用同一规则。

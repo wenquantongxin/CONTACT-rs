@@ -42,6 +42,7 @@ fn problem<'a>(
             maxcg: 150,
             eps: 1e-9,
             preconditioner: Preconditioner::None,
+            convolution: Convolution::Fft,
         },
         initial: None,
     }
@@ -93,7 +94,7 @@ fn inner_period_thresholds_and_empty_set_reductions() {
 }
 
 #[test]
-fn direct_convolution_uses_shifted_offsets_on_a_larger_matrix() {
+fn both_convolutions_include_sources_outside_the_target_set_on_a_larger_matrix() {
     let m = matrix(
         UniformGrid {
             mx: 6,
@@ -105,21 +106,24 @@ fn direct_convolution_uses_shifted_offsets_on_a_larger_matrix() {
     );
     assert_eq!((m.dx(), m.dy()), (GRID.dx, GRID.dy));
     assert_ne!(m.get(1, 0, 3, 3), m.get(-1, 0, 3, 3));
-    let p = problem(GRID, &m, &[0.0; 12], NormalControl::Force(1.0));
-    let k = NormalConvolution::new(&p).unwrap();
+    let mut p = problem(GRID, &m, &[0.0; 12], NormalControl::Force(1.0));
     let mut v = [0.0; 12];
     v[0] = -0.5;
     v[5] = 3.0;
     v[11] = 1.6;
     let want = displacements(GRID, &m, p.shear_modulus, &v);
-    let mut out = [72.0; 12];
     let targets = [1, 9, 11];
-    k.apply(targets.into_iter(), &v, &mut out);
-    for i in 0..12 {
-        if targets.contains(&i) {
-            assert!((out[i] - want[i]).abs() < 8.0 * f64::EPSILON);
-        } else {
-            assert_eq!(out[i], 72.0);
+    for method in [Convolution::Direct, Convolution::Fft] {
+        p.solver.convolution = method;
+        let mut k = NormalConvolution::new(&p).unwrap();
+        let mut out = [72.0; 12];
+        k.apply(targets.into_iter(), &v, &mut out).unwrap();
+        for i in 0..12 {
+            if targets.contains(&i) {
+                assert!((out[i] - want[i]).abs() < 8.0 * f64::EPSILON);
+            } else {
+                assert_eq!(out[i], 72.0);
+            }
         }
     }
 }

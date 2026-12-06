@@ -4,7 +4,7 @@ use super::{ElementState, Pair, TangentialIteration, TangentialSolverParams};
 use crate::influence::InfluenceMatrix;
 
 impl Fields {
-    fn compute_slip(&mut self, kernel: &Kernel<'_>, rhs: &[Pair]) {
+    fn compute_slip(&mut self, kernel: &mut Kernel<'_>, rhs: &[Pair]) {
         kernel.apply(&self.traction, &mut self.slip);
         for (s, w) in self.slip.iter_mut().zip(rhs) {
             s[0] += w[0];
@@ -13,7 +13,7 @@ impl Fields {
     }
 
     // m_solvpt.f90:1742–1793，先检查摩擦界限，再用更新过的面力检查滑移方向。
-    fn check_constraints(&mut self, kernel: &Kernel<'_>, rhs: &[Pair]) -> bool {
+    fn check_constraints(&mut self, kernel: &mut Kernel<'_>, rhs: &[Pair]) -> bool {
         let mut changed = false;
         for ((state, p), site) in self
             .state
@@ -94,7 +94,7 @@ fn scale_residual(kernel: &Kernel<'_>, fields: &Fields, normals: &[Pair], z: &mu
 
 // A·v 在滑移区还含切线投影和方向随面力变化的贡献（m_solvpt.f90:1595–1615）。
 fn apply_direction(
-    kernel: &Kernel<'_>,
+    kernel: &mut Kernel<'_>,
     fields: &Fields,
     normals: &[Pair],
     direction: &[Pair],
@@ -116,7 +116,7 @@ fn apply_direction(
 
 /// 执行一次 TangCG，保留面力与单元划分供下一轮 TANG 使用（m_solvpt.f90:1342–1943）。
 pub(super) fn run(
-    kernel: &Kernel<'_>,
+    kernel: &mut Kernel<'_>,
     rhs: &[Pair],
     fields: &mut Fields,
     params: TangentialSolverParams,
