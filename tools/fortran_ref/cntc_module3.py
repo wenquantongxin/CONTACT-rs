@@ -24,7 +24,8 @@ A case is a dict:
 
 The result dict holds the forces, the penetration, the fields h, mu, pn, px, py, sx, sy, wx, wy
 (x fastest), the element division eldiv (0 exterior, 1 adhesion, 2 slip, 3 plastic), the combined
-material constants ga, nu, ak as the library computed them, and with flow > 0 the log text.
+material constants ga, nu, ak as the library computed them, t_calc (wall-clock seconds of the
+calculate call alone, single-threaded MKL), and with flow > 0 the log text.
 parse_log() extracts iteration counts and the per-iteration history from that text.
 """
 from __future__ import annotations
@@ -87,8 +88,10 @@ def _run_in_process(case: dict) -> dict:
     cntc.setsolverflags(iwhe, icp, case.get("g_digit", 0),
                         [case.get("maxgs", 999), case.get("maxin", 100), case.get("maxnr", 30),
                          case.get("maxout", 1)], [case.get("eps", 1e-8)])
+    import time
+    t0 = time.perf_counter()
     ierr = cntc.calculate(iwhe, icp)
-    out = {"ierror": int(ierr)}
+    out = {"ierror": int(ierr), "t_calc": time.perf_counter() - t0}
     fn, fx, fy, mz = cntc.getcontactforces(iwhe, icp)
     out.update(fn=float(fn), fx=float(fx), fy=float(fy), mz=float(mz))
     out["pen"] = float(cntc.getpenetration(iwhe, icp))
@@ -119,6 +122,7 @@ def _run_in_process(case: dict) -> dict:
 _TANG_ITER = re.compile(r"^\s*(\d+), size A, S =\s*(\d+)\s+(\d+), \|dPt\(k\)\|, Eps\|Pt\|:\s*(\S+)\s+(\S+)")
 _NORM_ITER = re.compile(r"^\s*(\d+), size C, E =\s*(\d+)\s+(\d+), \|dPn\(k\)\|, Eps\|Pn\|:\s*(\S+)\s+(\S+)")
 _TANG_OUTER = re.compile(r"^\s*(\d+), Tang: size of Adhes, Slip area :\s*(\d+)\s+(\d+)")
+_NORM_SIZE = re.compile(r"^\s*(\d+), Norm: size of Contact, Exterior :\s*(\d+)\s+(\d+)")
 
 
 def _num(s: str) -> float:
@@ -133,10 +137,11 @@ def parse_log(text: str) -> dict:
     Returns normcg (list of NormCG iteration counts), tangcg and stdygs (lists of TangCG / SteadyGS
     iteration counts, one per call; SteadyGS prints its count only when it converges), tang_outer (list of (nadh, nslip) at the start of each TANG iteration), tang_history (list
     of (itcg, nadh, nslip, dif, difid) over all TangCG calls in order; dif, difid with 3 significant
-    digits), norm_history likewise for NormCG, and fft_prec (whether TangCG reported the FFT-based
+    digits), norm_history likewise for NormCG, norm_initial (contact and exterior counts of the set
+    NormCG starts from, i.e. eldiv0's estimate for I=0), and fft_prec (whether TangCG reported the FFT-based
     preconditioner)."""
     res = {"normcg": [], "tangcg": [], "stdygs": [], "tang_outer": [], "tang_history": [], "norm_history": [],
-           "fft_prec": "TangCG(4): using FFT-based preconditioner" in text}
+           "norm_initial": None, "fft_prec": "TangCG(4): using FFT-based preconditioner" in text}
     for line in text.splitlines():
         m = _TANG_ITER.match(line)
         if m:
@@ -151,6 +156,12 @@ def parse_log(text: str) -> dict:
         m = _TANG_OUTER.match(line)
         if m:
             res["tang_outer"].append((int(m.group(2)), int(m.group(3))))
+            continue
+        m = _NORM_SIZE.match(line)
+        if m:
+            # the first such line is printed before NormCG: the contact set it starts from (eldiv0 for I=0)
+            if res["norm_initial"] is None:
+                res["norm_initial"] = (int(m.group(2)), int(m.group(3)))
             continue
         m = re.search(r"NormCG:\s*(\d+) iterations", line)
         if m:
