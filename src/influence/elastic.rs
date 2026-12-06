@@ -162,6 +162,8 @@ pub fn elastic_piecewise_constant(
     Ok(InfluenceMatrix {
         mx: grid.mx,
         my: grid.my,
+        dx: grid.dx,
+        dy: grid.dy,
         cf,
     })
 }

@@ -37,6 +37,8 @@ pub struct GridSpec {
 pub struct InfluenceMatrix {
     mx: usize,
     my: usize,
+    dx: f64,
+    dy: f64,
     cf: Vec<f64>,
 }
 
@@ -49,6 +51,16 @@ impl InfluenceMatrix {
     /// 横向的单元数（`m_visc.f90:442,464`）。
     pub fn my(&self) -> usize {
         self.my
+    }
+
+    /// 生成系数时使用的滚动方向间距（`m_visc.f90:443,485`）。
+    pub fn dx(&self) -> f64 {
+        self.dx
+    }
+
+    /// 生成系数时使用的横向间距（`m_visc.f90:443,486`）。
+    pub fn dy(&self) -> f64 {
+        self.dy
     }
 
     /// 读取系数 `cf(ix,iy,ik,jk)`（`m_visc.f90:438–439,462–466`）。

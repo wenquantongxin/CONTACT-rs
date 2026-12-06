@@ -1,0 +1,286 @@
+use super::operators::{project_mean, rms, NormalConvolution};
+use super::*;
+use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
+
+mod validation;
+
+const GRID: UniformGrid = UniformGrid {
+    mx: 4,
+    my: 3,
+    dx: 0.75,
+    dy: 1.25,
+};
+
+fn matrix(grid: UniformGrid, xshift: f64, yshift: f64) -> InfluenceMatrix {
+    elastic_piecewise_constant(
+        ElasticParams { nu: 0.28, ak: 0.2 },
+        GridSpec {
+            mx: grid.mx,
+            my: grid.my,
+            dx: grid.dx,
+            dy: grid.dy,
+            xshift,
+            yshift,
+        },
+    )
+    .unwrap()
+}
+
+fn problem<'a>(
+    grid: UniformGrid,
+    influence: &'a InfluenceMatrix,
+    h: &'a [f64],
+    control: NormalControl,
+) -> NormalProblem<'a> {
+    NormalProblem {
+        grid,
+        h,
+        influence,
+        shear_modulus: 4.0,
+        control,
+        solver: SolverParams {
+            maxcg: 150,
+            eps: 1e-9,
+        },
+        initial: None,
+    }
+}
+
+// 用二维偏移直接访问 (3,3)，独立计算位移以检查卷积和互补条件。
+fn displacements(g: UniformGrid, m: &InfluenceMatrix, shear: f64, pressure: &[f64]) -> Vec<f64> {
+    (0..pressure.len())
+        .map(|i| {
+            let mut u = 0.0;
+            for (j, p) in pressure.iter().enumerate() {
+                let ix = (i % g.mx) as isize - (j % g.mx) as isize;
+                let iy = (i / g.mx) as isize - (j / g.mx) as isize;
+                u += m.get(ix, iy, 3, 3) * p;
+            }
+            u / shear
+        })
+        .collect()
+}
+
+#[test]
+fn zero_contact_clears_inherited_state_at_and_below_touching() {
+    let m = matrix(GRID, 0.0, 0.0);
+    for pen in [-2.0, -1.0] {
+        let mut p = problem(GRID, &m, &[-1.0; 12], NormalControl::Penetration(pen));
+        p.initial = Some(InitialState {
+            in_contact: &[true; 12],
+            pressure: &[17.0; 12],
+        });
+        let s = solve_normal(&p).unwrap();
+        assert!(s.converged);
+        assert_eq!((s.iterations, s.err, s.pen, s.fn_total), (0, 0.0, pen, 0.0));
+        assert_eq!(s.pressure, [0.0; 12]);
+        assert_eq!(s.in_contact, [false; 12]);
+    }
+}
+
+#[test]
+fn inner_period_thresholds_and_empty_set_reductions() {
+    for (n, want) in [(1, 3), (150, 3), (151, 2), (400, 2), (401, 1)] {
+        assert_eq!(solve::inner_period(n), want);
+    }
+    let mut a = [1.0, 99.0, 5.0];
+    assert_eq!(rms(&[], &a), 0.0);
+    assert_eq!(project_mean(&[], &mut a), 0.0);
+    assert_eq!(project_mean(&[0, 2], &mut a), 3.0);
+    assert_eq!(a, [-2.0, 99.0, 2.0]);
+    assert_eq!(rms(&[0, 2], &a), 2.0);
+}
+
+#[test]
+fn direct_convolution_uses_shifted_offsets_on_a_larger_matrix() {
+    let m = matrix(
+        UniformGrid {
+            mx: 6,
+            my: 5,
+            ..GRID
+        },
+        0.2,
+        -0.14,
+    );
+    assert_eq!((m.dx(), m.dy()), (GRID.dx, GRID.dy));
+    assert_ne!(m.get(1, 0, 3, 3), m.get(-1, 0, 3, 3));
+    let p = problem(GRID, &m, &[0.0; 12], NormalControl::Force(1.0));
+    let k = NormalConvolution::new(&p).unwrap();
+    let mut v = [0.0; 12];
+    v[0] = -0.5;
+    v[5] = 3.0;
+    v[11] = 1.6;
+    let want = displacements(GRID, &m, p.shear_modulus, &v);
+    let mut out = [72.0; 12];
+    let targets = [1, 9, 11];
+    k.apply(targets.into_iter(), &v, &mut out);
+    for i in 0..12 {
+        if targets.contains(&i) {
+            assert!((out[i] - want[i]).abs() < 8.0 * f64::EPSILON);
+        } else {
+            assert_eq!(out[i], 72.0);
+        }
+    }
+}
+
+#[test]
+fn force_and_penetration_recover_a_prescribed_complementary_solution() {
+    let m = matrix(GRID, 0.0, 0.0);
+    let known = [0.0, 0.0, 0.0, 0.0, 0.0, 1.1, 2.0, 0.0, 0.0, 0.0, 0.8, 0.0];
+    let pen = 0.31;
+    let force = GRID.dx * GRID.dy * known.iter().sum::<f64>();
+    let u = displacements(GRID, &m, 4.0, &known);
+    let h: Vec<_> = u
+        .iter()
+        .zip(known)
+        .map(|(u, p)| pen - u + if p == 0.0 { 0.25 } else { 0.0 })
+        .collect();
+    let p = problem(GRID, &m, &h, NormalControl::Force(force));
+    let force_solution = solve_normal(&p).unwrap();
+    let pen_solution = solve_normal(&NormalProblem {
+        control: NormalControl::Penetration(force_solution.pen),
+        ..p
+    })
+    .unwrap();
+    let tol = 8.0 * p.solver.eps;
+    for s in [&force_solution, &pen_solution] {
+        assert!(s.converged);
+        assert!((s.pen - pen).abs() <= tol);
+        assert!((s.fn_total - force).abs() <= tol);
+        assert!((GRID.dx * GRID.dy * s.pressure.iter().sum::<f64>() - force).abs() <= tol);
+        let u = displacements(GRID, &m, p.shear_modulus, &s.pressure);
+        for i in 0..known.len() {
+            let gap = h[i] + u[i] - s.pen;
+            assert_eq!(s.in_contact[i], known[i] > 0.0);
+            assert!((s.pressure[i] - known[i]).abs() <= tol);
+            if s.in_contact[i] {
+                assert!(gap.abs() <= tol && s.pressure[i] >= 0.0);
+            } else {
+                assert!(gap >= 0.0 && s.pressure[i] == 0.0);
+            }
+            assert!((force_solution.pressure[i] - pen_solution.pressure[i]).abs() <= tol);
+        }
+    }
+}
+
+#[test]
+fn active_check_removes_negative_pressure_and_adds_exterior_penetration() {
+    let g = UniformGrid {
+        mx: 3,
+        my: 1,
+        ..GRID
+    };
+    let m = matrix(g, 0.0, 0.0);
+    let mut p = problem(g, &m, &[2.0, -1.0, -0.5], NormalControl::Penetration(0.0));
+    p.initial = Some(InitialState {
+        in_contact: &[true, false, false],
+        pressure: &[0.0, 123.0, 45.0],
+    });
+    p.solver.maxcg = 1;
+    let first = solve_normal(&p).unwrap();
+    assert!(!first.converged && first.pressure[0] < 0.0 && first.err > 0.0);
+    assert_eq!(first.iterations, 1);
+    assert_eq!(first.in_contact, [true, false, false]);
+    assert_eq!(first.pressure[1..], [0.0, 0.0]);
+    p.solver.maxcg = 2;
+    let reset = solve_normal(&p).unwrap();
+    assert_eq!(reset.in_contact, [false, true, true]);
+    assert_eq!(reset.pressure, [0.0; 3]);
+    assert!(!reset.converged);
+    p.solver.maxcg = 100;
+    let s = solve_normal(&p).unwrap();
+    assert!(s.converged && s.pressure[1] > 0.0 && s.pressure[2] > 0.0);
+    assert_eq!(s.in_contact, reset.in_contact);
+}
+
+#[test]
+fn single_contact_uses_the_small_positive_curvature_denominator() {
+    let g = UniformGrid {
+        mx: 1,
+        my: 1,
+        ..GRID
+    };
+    let m = matrix(g, 0.0, 0.0);
+    let p = problem(g, &m, &[0.0], NormalControl::Penetration(2e-13));
+    let s = solve_normal(&p).unwrap();
+    let want = s.pen * p.shear_modulus / m.get(0, 0, 3, 3);
+    assert!(s.converged && (s.pressure[0] - want).abs() <= 4.0 * f64::EPSILON * want);
+}
+
+#[test]
+fn normal_validation_checks_the_loaded_component() {
+    let g = UniformGrid {
+        mx: 1,
+        my: 1,
+        ..GRID
+    };
+    let m = matrix(g, g.dx / 2.0, g.dy / 2.0);
+    assert!(m.get(0, 0, 1, 3).is_nan());
+    let p = problem(g, &m, &[0.0], NormalControl::Force(2.0));
+    let s = solve_normal(&p).unwrap();
+    assert!(s.converged && s.pen.is_finite());
+    assert_eq!(s.pressure[0], 2.0 / (g.dx * g.dy));
+    let bad = matrix(g, 1e200, 0.0);
+    assert!(!bad.get(0, 0, 3, 3).is_finite());
+    assert_eq!(
+        solve_normal(&NormalProblem {
+            influence: &bad,
+            ..p
+        }),
+        Err(NormalError::NonFiniteInput)
+    );
+}
+
+#[test]
+fn force_initialization_discards_exterior_pressure_before_scaling() {
+    let g = UniformGrid {
+        mx: 3,
+        my: 1,
+        dx: 0.5,
+        dy: 1.0,
+    };
+    let m = matrix(g, 0.0, 0.0);
+    let pen = 0.3;
+    for (initial, want) in [
+        ([1.0, 100.0, 3.0], [3.0, 0.0, 9.0]),
+        ([1e-7, 100.0, 3e-7], [6.0, 0.0, 6.0]),
+    ] {
+        let u = displacements(g, &m, 4.0, &want);
+        let h = [pen - u[0], pen - u[1] + 0.2, pen - u[2]];
+        let mut p = problem(g, &m, &h, NormalControl::Force(6.0));
+        p.initial = Some(InitialState {
+            in_contact: &[true, false, true],
+            pressure: &initial,
+        });
+        p.solver.maxcg = 1;
+        let s = solve_normal(&p).unwrap();
+        assert!(s.converged && (s.pen - pen).abs() < 8.0 * f64::EPSILON);
+        assert_eq!(s.iterations, 1);
+        assert_eq!(s.in_contact, [true, false, true]);
+        for (got, want) in s.pressure.iter().zip(want) {
+            assert!((got - want).abs() < 16.0 * f64::EPSILON);
+        }
+    }
+}
+
+#[test]
+fn divergence_is_an_error_at_the_iteration_limit() {
+    let g = UniformGrid {
+        mx: 3,
+        my: 3,
+        dx: 1.0,
+        dy: 1.0,
+    };
+    let m = matrix(g, 0.0, 0.0);
+    let mut p = problem(g, &m, &[-0.01; 9], NormalControl::Penetration(0.0));
+    p.initial = Some(InitialState {
+        in_contact: &[true; 9],
+        pressure: &[3.0, -1.0, 3.0, -1.0, 3.0, -1.0, 3.0, -1.0, 3.0],
+    });
+    p.shear_modulus = 1.0;
+    p.solver.maxcg = 2;
+    let err = solve_normal(&p).unwrap_err();
+    assert!(
+        matches!(err, NormalError::Diverged { iterations: 2, rms_upd, rms_xk } if rms_upd > rms_xk && rms_xk > 0.0)
+    );
+}

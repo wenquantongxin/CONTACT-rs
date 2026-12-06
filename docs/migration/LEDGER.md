@@ -40,3 +40,5 @@
 | L-025 | safety | NormCG 达到 MaxCG 且判定为发散时调用 abort_run，即 `stop`；达到 MaxCG 但未发散时静默返回，不报告未收敛 | 【源码】:449-455 | 发散时返回 `Err(Diverged)`；未收敛由 `converged` 字段报告 |
 | L-026 | hygiene | NormCG 中两个带单位的绝对常数：1e-5（接触集为空时，从 h ≤ hsmin+1e-5 中选单元，单位 mm）；1e-10（htrsh 的下限） | 【源码】:304、:123 | 照样复现 |
 | L-027 | accuracy | 不用预条件器时（即 Fortran 不带 MKL 的路径，也是 Rust 兼容版 v1 的路径），NormCG 的残差停在约 1e-8（相对 pen）的水平。例如 24×24 网格、力控制：eps=1e-8 时 26 次迭代；eps=1e-10 时 611 次；eps≤1e-12 时跑满 999 次仍不收敛，接触区残差 2e-10。带 FFT 预条件器时 13 次就收敛到 8e-16 | 【运行】drv_normcg 的 iprec=0/1，残差用 Fortran 自己的影响系数独立核算 | v1 按 eps=1e-8 验收；FFT 预条件器留待决定（与 D-005 有关），列为闸门议题 |
+| L-028 | latent_bug | NormCG 力控制下的初始选集（m_solvpn.f90:117-127）：若 h 有很大的公共偏置，例如全部为 1e8，则 hsmin + 0.1·max(range, 1e-10) 在双精度下舍入回 hsmin，严格小于的判据一个单元也选不出来。第一轮迭代的两个 RMS 都是 0，于是跳过有效集检查，结果是正的 Fn 输入却得到零压力，并且静默返回。它与 L-024 是不同的触发点 | 【运行】Codex 在 C4 中用 Rust 和 Fortran 两边复现（huge_offset_probe） | 兼容实现照样复现；改进阶段可改为相对阈值 |
+| L-029 | hygiene | m_solvpn.f90:163、345 中的 `1e-3` 是默认单精度字面量，实际值为 0.0010000000474974513 | 【运行】Codex 用 ifx 单独编译确认 | 兼容实现照样复现（`1e-3_f32 as f64`） |

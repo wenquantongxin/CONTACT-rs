@@ -1,0 +1,138 @@
+//! 无摩擦法向接触的 NormCG 求解器。采用有效集共轭梯度法与直接卷积，
+//! 对应 `m_solvpn.f90:25–470` 的单斑、无预条件器路径及 `m_snorm.f90:129–138,215`。
+
+use crate::influence::InfluenceMatrix;
+use std::fmt;
+
+mod operators;
+mod solve;
+pub use solve::solve_normal;
+
+/// 潜在接触区的均匀网格（`m_snorm.f90:59–60`）。单元下标为 `ix + mx * iy`。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UniformGrid {
+    /// 滚动方向的单元数（`m_aijpj.f90:153–156`）。
+    pub mx: usize,
+    /// 横向的单元数（`m_aijpj.f90:153–156`）。
+    pub my: usize,
+    /// 滚动方向间距，用于计算单元面积（`m_snorm.f90:60,215`）。
+    pub dx: f64,
+    /// 横向间距，用于计算单元面积（`m_snorm.f90:60,215`）。
+    pub dy: f64,
+}
+
+/// 法向载荷的控制方式（`m_solvpn.f90:102–115,156–171,419–423`）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NormalControl {
+    /// 给定刚体压入量，求总法向力（`m_snorm.f90:215`）。
+    Penetration(f64),
+    /// 给定正的总法向力，求刚体压入量（`m_solvpn.f90:156–171,423`）。
+    Force(f64),
+}
+
+/// 共轭梯度迭代上限和压力更新停止判据（`m_solvpn.f90:185–197`）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolverParams {
+    /// 共轭梯度迭代的最大次数（`m_solvpn.f90:197`）。
+    pub maxcg: usize,
+    /// 压力更新均方根相对压力均方根的容差（`m_solvpn.f90:195–197,276–287`）。
+    pub eps: f64,
+}
+
+/// 继承的单元划分和压力估计（`m_snorm.f90:129–138`）。
+#[derive(Clone, Copy, Debug)]
+pub struct InitialState<'a> {
+    /// 每个单元是否处于接触集（`m_solvpn.f90:133–138`）。
+    pub in_contact: &'a [bool],
+    /// 各单元压力，初始化时会清零外部单元的压力（`m_snorm.f90:131–138`）。
+    pub pressure: &'a [f64],
+}
+
+/// 单个潜在接触区的法向问题（`m_solvpn.f90:25–45`）。
+#[derive(Clone, Copy, Debug)]
+pub struct NormalProblem<'a> {
+    /// 单元中心所在的计算网格（`m_snorm.f90:59–60`）。
+    pub grid: UniformGrid,
+    /// 未变形距离，正值表示分离。按 x 最快排列（`m_snorm.f90:107–112`）。
+    pub h: &'a [f64],
+    /// 法向卷积取 (3,3) 分量。间距须与计算网格一致，尺寸须覆盖计算网格
+    /// （`m_aijpj.f90:308–312`）。
+    pub influence: &'a InfluenceMatrix,
+    /// 组合剪切模量 G，用于将影响系数换算为位移（`m_aijpj.f90:235–237`）。
+    pub shear_modulus: f64,
+    /// 给定压入量或法向力（`m_solvpn.f90:102–115,156–171`）。
+    pub control: NormalControl,
+    /// 收敛判据和迭代上限（`m_solvpn.f90:185–197`）。
+    pub solver: SolverParams,
+    /// 可选初值，缺省时从全外部、零压力开始（`m_solvpn.f90:133–154`）。
+    pub initial: Option<InitialState<'a>>,
+}
+
+/// NormCG 退出时的解和停止信息（`m_solvpn.f90:419–447`）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct NormalSolution {
+    /// 按网格顺序排列的压力估计（`m_solvpn.f90:271–274`）。
+    pub pressure: Vec<f64>,
+    /// 退出时的接触单元集（`m_solvpn.f90:310–399`）。
+    pub in_contact: Vec<bool>,
+    /// 刚体压入量（`m_solvpn.f90:106,423`）。
+    pub pen: f64,
+    /// 法向总力，力控取给定值，压入控制对压力作面积积分（`m_snorm.f90:215`）。
+    pub fn_total: f64,
+    /// 实际执行的共轭梯度迭代数（`m_solvpn.f90:128,201`）。
+    pub iterations: usize,
+    /// 末次压力更新的均方根（`m_solvpn.f90:280,447`）。
+    pub err: f64,
+    /// 退出时接触集稳定且压力更新满足容差（`m_solvpn.f90:197`）。
+    pub converged: bool,
+}
+
+/// 法向求解的输入或发散错误（`m_solvpn.f90:25–45,425–437`）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum NormalError {
+    /// 输入标量、场或参与法向卷积的系数含无穷或 NaN（`m_solvpn.f90:33–45`）。
+    NonFiniteInput,
+    /// 距离、接触集或压力的长度与网格单元数不符（`m_snorm.f90:59,131–138`）。
+    LengthMismatch,
+    /// 网格尺寸、间距无效，或间距与影响系数不一致（`m_snorm.f90:59–60`）。
+    InvalidGrid,
+    /// 影响系数矩阵覆盖的网格过小（`m_aijpj.f90:308–312`）。
+    InfluenceGridTooSmall,
+    /// 组合剪切模量须为正（`m_aijpj.f90:235–237`）。
+    NonPositiveModulus,
+    /// 迭代上限为零或相对容差不在开区间 (0,1)（`m_solvpn.f90:185–197`）。
+    InvalidSolverParams,
+    /// 力控需要正的法向力（`m_solvpn.f90:156–171`）。
+    NonPositiveForce,
+    /// 达到迭代上限并满足 Fortran 的发散条件（`m_solvpn.f90:425–437`）。
+    Diverged {
+        /// 已完成的迭代次数（`m_solvpn.f90:432`）。
+        iterations: usize,
+        /// 末次更新的均方根（`m_solvpn.f90:280`）。
+        rms_upd: f64,
+        /// 最近计算的压力均方根（`m_solvpn.f90:285–287`）。
+        rms_xk: f64,
+    },
+}
+
+impl fmt::Display for NormalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NonFiniteInput => "法向问题的输入含非有限值",
+            Self::LengthMismatch => "网格场的长度与单元数不符",
+            Self::InvalidGrid => "网格尺寸或间距无效，或与影响系数的间距不一致",
+            Self::InfluenceGridTooSmall => "影响系数矩阵小于计算网格",
+            Self::NonPositiveModulus => "组合剪切模量须为正",
+            Self::InvalidSolverParams => "迭代上限须为正且容差须在 (0,1) 内",
+            Self::NonPositiveForce => "力控的总法向力须为正",
+            Self::Diverged { iterations, rms_upd, rms_xk } => {
+                return write!(f, "法向求解在第 {iterations} 次迭代发散，更新均方根 {rms_upd}，压力均方根 {rms_xk}");
+            }
+        })
+    }
+}
+
+impl std::error::Error for NormalError {}
+
+#[cfg(test)]
+mod tests;
