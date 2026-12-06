@@ -25,3 +25,8 @@
 | L-010 | accuracy | 精确圆形工况（A1=B1）下，aa 与 bb 各偏离 cp 1 ulp，并不逐位相等。原因是二分的末点 x≈8.4e-9，使 1−x² 舍入为 1−2⁻⁵³，于是 g = sqrtg = 1−2⁻⁵³。此条推翻了此前"圆形工况 aa=bb 逐位相等"的推断 | 【运行】ctypes：A1=B1=1/920，Fn=10 kN，aa=3.1173046428637283，bb=3.117304642863729，cp=3.1173046428637288 | 验收容差按此设定 |
 | L-011 | accuracy | -3 分支先算 k=√(1−g²)，`eli` 内部再算 mc=1−k²。极扁椭圆下 mc 有约 ε/g² 的相对误差 | 【源码】:354、469<br>【推断】误差量级 | 兼容模式下照样复现 |
 | L-012 | hygiene | 上游 ref_out 只有 4 位有效数字；上游回归测试靠 tkdiff 目视比对 | 【源码】`testbank/run_tests.pl:104-113` | 自建结构化比对 |
+| L-013 | safety | 两个曲率都为负时，Fortran 执行 stop（y=b1/a1>1 导致越界），而不是得到 NaN；只有两者相等时才是 NaN。此条修正了 L-005 对应规格中的推断 | 【运行】invalid_cases I3：`ELR,Y,ELL: 0.000 2.000 1.000` | `Err(CurvatureTooSmall)` |
+| L-014 | safety | 库模式下 a1=0 时看不到 ERROR 信息（write_log 没有输出到 stdout），结果是饱和的极扁椭圆：aa=2823.4，bb=0.1219，长短轴比 23170，错误完全静默 | 【运行】invalid_cases I1 | `Err(CurvatureTooSmall)` |
+| L-015 | latent_bug | epshz≥1 时 bisec 的循环不执行，x 未初始化。本次实测 x 恰好取到 0，于是 a1≠b1 的输入被当成圆形来计算（aa=bb=cp），结果静默出错，属于未定义行为 | 【运行】invalid_cases I11 | `Err(InvalidTolerance)` |
+| L-016 | accuracy | Fortran 的 ellip_bd 在 mc∈[1.11e-32, 1.11e-16) 使用渐近分支，取 B=1，在 mc≈1.11e-16 处偏离真值 9 ulp | 【运行】elliptic_bd.csv，mc_edge_1.11e-16_lo | Carlson 实现不受影响 |
+| L-017 | accuracy | 近圆工况下，(aa/bb−1)/δ 在 δ≥1e-10 时等于 2/3；δ=1e-12 时为 0.6679，δ=1e-14 时为 0.6883。原因是二分在 k 上的绝对容差限制了偏离量 aa/bb−1 的相对精度，而 aa/bb 本身是准确的 | 【运行】cases.csv H5 | 容差加在 aa/bb 上 |

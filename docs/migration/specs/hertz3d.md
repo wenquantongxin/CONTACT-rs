@@ -207,7 +207,11 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
 2. `e_star <= 0` → `NonPositiveModulus`
 3. epshz 不满足 `0 < epshz < 1` → `InvalidTolerance`
 4. 曲率分支，`min(a1, b1) < TINY` → `CurvatureTooSmall`
-   - Fortran 的行为：打印 ERROR 后继续计算。a1=0 时得到饱和的极扁椭圆；一正一负时执行 stop；两者都为负时得到 NaN。
+   - Fortran 的行为：
+     - a1=0：继续计算，得到饱和的极扁椭圆（长短轴比约 23170）；库模式下 stdout 上看不到 ERROR 信息。
+     - 一正一负：执行 stop。
+     - 两者都为负：y>1 时执行 stop；两者相等时得到 NaN。
+     - 以上为【运行】结果，修正了 v1 规格中"两者都为负时得到 NaN"的推断。
 5. 半轴分支，aa、bb 不全为正 → `NonPositiveSemiAxis`
 6. 曲率分支 + Force，F < 0 → `NegativeForce`
    - Fortran 把 F 当作 0 处理。

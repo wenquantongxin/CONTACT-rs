@@ -29,4 +29,24 @@
 
 ## 复现上游参考输出
 
-待 A4 步骤运行后填写。
+2026-12-06，在 `contact_Assist/runs/baseline_hertz/` 中运行：`OMP_NUM_THREADS=1 bin/contact_linux64 2 <name>`。【运行】
+
+| 示例 | Hertz 选项 | 耗时 | 与 ref_out 的差异 |
+|---|---|---|---|
+| fastsim | IPOTCN=-3，aa=8，bb=4 | 0.31 s | 仅版本串、线程数、计时表和空行不同，数值完全一致 |
+| tractcurv | IPOTCN=-2，A1=0.0008，AOB=0.5 | 4.9 s | 同上 |
+| cattaneo | IPOTCN=-3，aa=bb=1 | 0.01 s | 有一行数值不同：`Fyk` 为 1.549E-20，参考值为 1.677E-20，都是舍入噪声量级 |
+
+几点说明：
+- ref_out 的版本串是 `open(win64)`，说明上游参考输出是在 Windows 上生成的。
+- ref_out 使用 2 个线程，本次使用 1 个线程。
+- 结论：本地构建能复现上游的 Hertz 示例，差异都在打印精度以内或处于噪声量级。
+
+## Hertz 例程的全精度对照
+
+调用 `.so` 中的例程，与 mpmath 参照比较，生成器为 `tools/fortran_ref/gen_hertz_golden.py`。【运行】
+
+- `ellip_bd` 共测 150 个点。对 mpmath 的最大偏差：B 为 9 ulp，出现在 mc 略小于 1.11e-16 处，原因是该处使用的渐近分支取 B=1；D 为 3 ulp。
+- `hzcalc3d` 共测 55 例。对"同一组 double 中间量下的精确公式值"最大 6 ulp（pen），其余量为 2–4 ulp。
+- 对精确真值，所有输出都落在"二分误差带 + 16ε"之内，最大比值 0.99998。说明二分误差几乎用满了理论上界。
+- 交换对称：两个分支都逐位成立。载荷 ×8：二分判定不变，误差 1 ulp。单位缩放：pen 误差 8 ulp。N 往返：1 ulp。
