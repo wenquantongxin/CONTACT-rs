@@ -30,3 +30,6 @@
 | L-015 | latent_bug | epshz≥1 时 bisec 的循环不执行，x 未初始化。本次实测 x 恰好取到 0，于是 a1≠b1 的输入被当成圆形来计算（aa=bb=cp），结果静默出错，属于未定义行为 | 【运行】invalid_cases I11 | `Err(InvalidTolerance)` |
 | L-016 | accuracy | Fortran 的 ellip_bd 在 mc∈[1.11e-32, 1.11e-16) 使用渐近分支，取 B=1，在 mc≈1.11e-16 处偏离真值 9 ulp | 【运行】elliptic_bd.csv，mc_edge_1.11e-16_lo | Carlson 实现不受影响 |
 | L-017 | accuracy | 近圆工况下，(aa/bb−1)/δ 在 δ≥1e-10 时等于 2/3；δ=1e-12 时为 0.6679，δ=1e-14 时为 0.6883。原因是二分在 k 上的绝对容差限制了偏离量 aa/bb−1 的相对精度，而 aa/bb 本身是准确的 | 【运行】cases.csv H5 | 容差加在 aa/bb 上 |
+| L-018 | divergence | 二进制与源码不一致：ifx -O3（fast=1）把 `(ell_e-ell_b)/ell_b` 化简成 mc·D/B。按源码写的 Rust 在极扁半轴工况与 Fortran 的差距达到：aa/bb=1e4 时 a1 相差 580 万 ulp（约 1.3e-9）；aa/bb=10 时相差 28 ulp | 【运行】Codex 反汇编；Claude 在 17 个点上核实；验收 H6_semi_* | 按 D-010 改为 mc·D/B |
+| L-019 | latent_bug | epshz 小于根附近的浮点间距时，中点舍入回端点，`bisec` 的循环永远不会结束 | 【源码】:408-437<br>【推断】没有实际运行（会挂起） | 按 D-011 提前结束 |
+| L-020 | latent_bug | `elliptic_to_curv` 在 aob=0.1（A4）和 aob=10、N=0（A5）时跑满 101 次仍未收敛，静默返回，相对误差 5.3e-8，超过容差 1e-8。原因：外层容差 10·epshz≈1e-8 低于内层 hzcalc3d 的 aa/bb 精度。g≈0.1 时二分误差约 1e-7，所以外层永远达不到 | 【运行】aspect_cases.csv（Fortran hzcalc3d 加外层复刻） | Rust 如实报告 `converged=false`；验收按 Fortran 的收敛状态比较 |

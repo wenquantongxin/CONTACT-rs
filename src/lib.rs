@@ -1,1 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! CONTACT-rs 轮轨接触力学库。
+
+pub mod hertz;

@@ -17,3 +17,7 @@
 | D-007 | Fortran 参照脚本和 mpmath 参照脚本放进仓库的 `tools/`；运行产物放 contact_Assist | 黄金数据要能重新生成 | 暂定 |
 | D-008 | 在 contact_Assist 的 Rust 工具链中安装 clippy 和 rustfmt 组件 | Google skill 的质量门槛要求 0 个 clippy 警告 | 已执行（2026-12-06） |
 | D-009 | Codex 以 `-s workspace-write` 运行，比用户默认的 danger-full-access 更严 | 限定可写范围 | 暂定 |
+| D-010 | 二进制行为与源码不一致时，兼容对象是**二进制的实际行为**；差异写进规格附录和台账 | 差分基线就是这个二进制。实例：`eli` 被编译器化简为 mc·D/B（L-018） | 暂定 |
+| D-011 | 二分在相邻浮点数之间已没有可用中点时提前结束，Codex 偏离 1。Fortran 在这种情况下会死循环 | 只在 epshz 小于浮点间距时触发，避免挂起 | 暂定 |
+| D-012 | 任务运行期间冻结规格，改动另写成附录。规格只在任务之间修改 | C1 运行中修改规格，导致 Codex 中途重读 | 暂定 |
+| D-013 | 后续 Codex 任务改由用户的"🦀 Rust重构CONTACT"线程接手。派发方式：`codex queue --thread … --resume`。完成信号：Codex 把 JSON 报告写到 contact_Assist/orchestration/<任务>/report.json | 让用户能在 Codex 应用里直接看到工作过程 | 已确认（2026-12-06，用户："交由我的线程接手"） |

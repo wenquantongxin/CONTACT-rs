@@ -225,6 +225,21 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
 
 `BracketLost` 对合法输入不应出现，保留为内部错误。
 
+### 附录 v1.1（2026-12-06）：eli 改为 mc·D/B
+
+源码 :473 写的是 `eli = (ell_e - ell_b)/ell_b`，但本地二进制把它化简成了 mc·D/B。该二进制由 ifx 以 -O3 编译，默认浮点模型 fast=1 允许做这类值不安全的代数化简。
+
+- 发现：Codex 在 C1 中通过反汇编和运行发现。
+- 核实：Claude 用 ctypes 在 17 个 k 值上核实【运行】。Fortran 的 `eli` 在 17 个点上全部等于 mc·D/B；在两种写法结果不同的 15 个点上，它从不等于源码的写法。
+
+因此兼容对象改为二进制的实际行为：
+
+```text
+eli = mc*D/B      // K = B + D 和 E = B + mc*D 不变
+```
+
+这种写法还避免了极扁椭圆下 (E−B)/B 的相消。见 DECISIONS D-010、LEDGER L-018。
+
 ## 6 第二步：elliptic_to_curv（IPOTCN=-2，:96-214）
 
 `hertz3d_from_aspect` 逐行复现 Fortran 的流程：
