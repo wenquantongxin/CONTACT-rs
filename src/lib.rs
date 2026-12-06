@@ -6,3 +6,4 @@ pub mod fft;
 pub mod hertz;
 pub mod influence;
 pub mod normal;
+pub mod tangential;

@@ -10,15 +10,62 @@ pub fn fft_preconditioner(
     cs: &InfluenceMatrix,
     shear_modulus: f64,
 ) -> Result<InfluenceMatrix, InfluenceError> {
-    let block = cs.normal_block();
-    if !shear_modulus.is_finite() || block.iter().any(|v| !v.is_finite()) {
+    diagonal_preconditioner(cs, shear_modulus, &[3])
+}
+
+/// 在 (1,1)、(2,2) 平面分别构造 G² 倍的周期逆核，其余七个平面为零。
+/// 对应 `m_solvpt.f90:1432–1435` 的两次 `fft_makePrec`，错误契约同 [`fft_preconditioner`]。
+pub fn fft_preconditioner_tangential(
+    cs: &InfluenceMatrix,
+    shear_modulus: f64,
+) -> Result<InfluenceMatrix, InfluenceError> {
+    diagonal_preconditioner(cs, shear_modulus, &[1, 2])
+}
+
+fn diagonal_preconditioner(
+    cs: &InfluenceMatrix,
+    shear_modulus: f64,
+    axes: &[usize],
+) -> Result<InfluenceMatrix, InfluenceError> {
+    if !shear_modulus.is_finite()
+        || axes
+            .iter()
+            .any(|&k| cs.block(k, k).iter().any(|v| !v.is_finite()))
+    {
         return Err(InfluenceError::NonFiniteInput);
     }
     if shear_modulus <= 0.0 {
         return Err(InfluenceError::NonPositiveModulus);
     }
-    let (nx, ny) = (2 * cs.mx, 2 * cs.my);
-    // (3,3) 平面本身就是 x 最快、零偏移位于 (mx,my) 的 Fortran 布局。
+    let mut cf = try_filled(cs.cf.len(), 0.0)?;
+    for &k in axes {
+        let block = cs.block(k, k);
+        let start = 4 * (k - 1) * block.len();
+        inverse_block(
+            block,
+            2 * cs.mx,
+            2 * cs.my,
+            shear_modulus,
+            &mut cf[start..start + block.len()],
+        )?;
+    }
+    Ok(InfluenceMatrix {
+        mx: cs.mx,
+        my: cs.my,
+        dx: cs.dx,
+        dy: cs.dy,
+        cf,
+    })
+}
+
+fn inverse_block(
+    block: &[f64],
+    nx: usize,
+    ny: usize,
+    shear_modulus: f64,
+    out: &mut [f64],
+) -> Result<(), InfluenceError> {
+    // 每个平面都是 x 最快、零偏移位于 (mx,my) 的 Fortran 布局。
     let mut spectrum = try_filled(block.len(), Complex64::default())?;
     for (z, &value) in spectrum.iter_mut().zip(block) {
         z.re = value;
@@ -39,20 +86,13 @@ pub fn fft_preconditioner(
     }
     ifft2(&mut spectrum, nx, ny).map_err(|_| InfluenceError::GridTooLarge)?;
     let inverse_len = 1.0 / block.len() as f64;
-    let mut cf = try_filled(cs.cf.len(), 0.0)?;
-    for (out, z) in cf[8 * block.len()..].iter_mut().zip(spectrum) {
+    for (out, z) in out.iter_mut().zip(spectrum) {
         *out = (z.re * inverse_len) * shear_modulus * shear_modulus;
         if !out.is_finite() || !z.im.is_finite() {
             return Err(InfluenceError::NonFinitePreconditioner);
         }
     }
-    Ok(InfluenceMatrix {
-        mx: cs.mx,
-        my: cs.my,
-        dx: cs.dx,
-        dy: cs.dy,
-        cf,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -156,5 +196,69 @@ mod tests {
             fft_preconditioner(&centered_impulse(1.0), f64::MAX),
             Err(InfluenceError::NonFinitePreconditioner)
         );
+    }
+
+    #[test]
+    fn two_tangential_inverse_planes_give_independent_unit_impulses() {
+        let m = elastic_piecewise_constant(
+            ElasticParams { nu: 0.33, ak: 0.1 },
+            GridSpec {
+                mx: 3,
+                my: 2,
+                dx: 0.75,
+                dy: 1.2,
+                xshift: 0.11,
+                yshift: -0.09,
+            },
+        )
+        .unwrap();
+        let g = 3.25;
+        let inv = fft_preconditioner_tangential(&m, g).unwrap();
+        let wrap = |v: isize, half: isize| (v + half).rem_euclid(2 * half) - half;
+        for y in -2..2 {
+            for x in -3..3 {
+                for k in [1, 2] {
+                    let mut sum = 0.0;
+                    for sy in -2..2 {
+                        for sx in -3..3 {
+                            sum += m.get(sx, sy, k, k)
+                                * inv.get(wrap(x - sx, 3), wrap(y - sy, 2), k, k);
+                        }
+                    }
+                    let want = if (x, y) == (0, 0) { 1.0 } else { 0.0 };
+                    assert!((sum / (g * g) - want).abs() < 2e-14);
+                }
+                for ik in 1..=3 {
+                    for jk in 1..=3 {
+                        if ik != jk || ik == 3 {
+                            assert_eq!(inv.get(x, y, ik, jk).to_bits(), 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normal_inverse_keeps_its_exact_binary_coefficients() {
+        // 2×2 周期网格。中心为 3，左邻为 -1，法向逆核的非零项恰为 3/8 和 1/8。
+        let mut m = InfluenceMatrix {
+            mx: 1,
+            my: 1,
+            dx: 1.0,
+            dy: 1.0,
+            cf: vec![0.0; 36],
+        };
+        m.cf[34] = -1.0;
+        m.cf[35] = 3.0;
+        let inv = fft_preconditioner(&m, 1.0).unwrap();
+        let mut expected = [0.0_f64; 36];
+        expected[34] = 0.125;
+        expected[35] = 0.375;
+        assert!(inv
+            .as_fortran_slice()
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
     }
 }

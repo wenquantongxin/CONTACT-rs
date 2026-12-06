@@ -7,7 +7,7 @@ use std::fmt;
 mod elastic;
 mod preconditioner;
 pub use elastic::elastic_piecewise_constant;
-pub use preconditioner::fft_preconditioner;
+pub use preconditioner::{fft_preconditioner, fft_preconditioner_tangential};
 
 /// 两个接触体的组合弹性参数（`m_visc.f90:431–443,453–455,507`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,14 +90,21 @@ impl InfluenceMatrix {
     }
 
     pub(crate) fn normal_block(&self) -> &[f64] {
-        &self.cf[8 * (self.cf.len() / 9)..]
+        self.block(3, 3)
+    }
+
+    /// 单个 Fortran 分量平面，ix 变化最快（m_visc.f90:462–470）。
+    pub(crate) fn block(&self, ik: usize, jk: usize) -> &[f64] {
+        let len = self.cf.len() / 9;
+        let start = ((ik - 1) + 3 * (jk - 1)) * len;
+        &self.cf[start..start + len]
     }
 }
 
 /// 弹性参数、网格或分配错误（对应 `m_visc.f90:442–451,453–458` 的计算前提）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum InfluenceError {
-    /// 输入的材料参数、间距、平移量或法向系数含无穷或 NaN。
+    /// 输入的材料参数、间距、平移量或参与计算的系数含无穷或 NaN。
     NonFiniteInput,
     /// 至少一个方向的单元数为零（`m_visc.f90:442,464–465`）。
     EmptyGrid,
@@ -107,7 +114,7 @@ pub enum InfluenceError {
     GridTooLarge,
     /// 预条件器的组合剪切模量须为正（`m_aijpj.f90:697–701`）。
     NonPositiveModulus,
-    /// 法向影响系数存在恰好为零的频率，无法取倒数（`m_aijpj.f90:673–675`）。
+    /// 所选对角平面存在恰好为零的频率，无法取倒数（`m_aijpj.f90:673–675`）。
     SingularSpectrum,
     /// 频域倒数、变换或缩放的结果超出可表示范围（`m_aijpj.f90:673–700`）。
     NonFinitePreconditioner,
@@ -116,12 +123,12 @@ pub enum InfluenceError {
 impl fmt::Display for InfluenceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NonFiniteInput => "材料参数、网格间距、平移量和输入的法向系数须为有限值",
+            Self::NonFiniteInput => "材料参数、网格间距、平移量和参与计算的系数须为有限值",
             Self::EmptyGrid => "两个方向的单元数均须大于零",
             Self::NonPositiveSpacing => "两个方向的网格间距均须为正",
             Self::GridTooLarge => "网格过大或无法分配影响系数所需的内存",
             Self::NonPositiveModulus => "组合剪切模量须为正",
-            Self::SingularSpectrum => "法向影响系数的频谱含有零值",
+            Self::SingularSpectrum => "所选影响系数平面的频谱含有零值",
             Self::NonFinitePreconditioner => "预条件器计算产生了非有限值",
         })
     }
