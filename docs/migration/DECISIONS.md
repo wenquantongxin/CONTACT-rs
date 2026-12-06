@@ -24,3 +24,4 @@
 | D-014 | 用户的 Codex 线程保持 danger-full-access 和 approval never：不逐步批准，让它自由改动。Claude 在每个任务结束后检查改动范围（两个仓库和 contact_Assist） | 用户希望尽量少介入 | 已确认（2026-12-06，用户："保持danger-full-access，不需要批准codex的每步操作，让它自由改动"） |
 | D-015 | 把 `calibration` 快进合并到本地 main；后续阶段在新的本地分支上进行，并在各自的闸门处合并。不推送 | 闸门推荐第 2 项 | 已执行（2026-12-06） |
 | D-016 | C 层第一步做影响系数（m_visc.f90 的 `elascf_pcwcns`），随后做 module 3 的法向求解 | 闸门推荐第 3 项 | 已确认（2026-12-06） |
+| D-017 | 允许自写 FFT，实现 CONTACT 生产路径中的 FFT 预条件器（fft_makePrec），按需加上 FFT 卷积（fft_VecAijPj）。仍不引入外部依赖（D-005 不变）。作为 C5，排在 C4 验收之后 | 不用预条件器时 NormCG 的残差停在约 1e-8（L-027），生产路径则能收敛到机器精度 | 已确认（2026-12-06，用户："可以自写fft"） |

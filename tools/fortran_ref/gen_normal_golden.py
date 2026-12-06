@@ -119,29 +119,38 @@ def main():
             f"# date: {datetime.date.today().isoformat()}"]
     cases = make_cases()
     with open(os.path.join(args.out_dir, "cases.csv"), "w") as fc, \
-         open(os.path.join(args.out_dir, "fields.csv"), "w") as ff:
+         open(os.path.join(args.out_dir, "fields.csv"), "w") as ff, \
+         open(os.path.join(args.out_dir, "fields_tight.csv"), "w") as ft:
         fc.write("# NormCG cases; f0_* = Fortran without preconditioner (iprec=0), f1_* = with FFT preconditioner\n")
         fc.write("\n".join(head) + "\n")
         fc.write("case,shape,a1,b1,yc,mx,my,dx,dy,x0,y0,norm,pen,fn,maxcg,eps,"
-                 "f0_pen,f0_fsum,f0_itcg,f0_err,f0_ncon,f1_pen,f1_fsum,f1_itcg,f1_err,f1_ncon\n")
+                 "f0_pen,f0_fsum,f0_itcg,f0_err,f0_ncon,f1_pen,f1_fsum,f1_itcg,f1_err,f1_ncon,"
+                 "f2_pen,f2_fsum,f2_itcg,f2_err,f2_ncon\n")
         ff.write("# per-element Fortran solution without preconditioner (iprec=0): pressure and contact flag\n")
         ff.write("\n".join(head) + "\n")
         ff.write("case,i,p,contact\n")
+        ft.write("# per-element Fortran solution with FFT preconditioner (iprec=1) at eps=1e-12 (f2_* columns)\n")
+        ft.write("\n".join(head) + "\n")
+        ft.write("case,i,p,contact\n")
         for cs in cases:
             h = build_h(cs)
             r0, r1 = run(cs, h, 0), run(cs, h, 1)
+            r2 = run(dict(cs, eps=1e-12), h, 1) if cs["maxcg"] > 10 else r1
             row = [cs["name"], cs["shape"]] + [repr(float(cs[k])) for k in ("a1", "b1", "yc")]
             row += [str(cs["mx"]), str(cs["my"])] + [repr(float(cs[k])) for k in ("dx", "dy", "x0", "y0")]
             row += [str(cs["norm"]), repr(float(cs["pen"])), repr(float(cs["fn"])), str(cs["maxcg"]),
                     repr(float(cs["eps"]))]
-            for r in (r0, r1):
+            for r in (r0, r1, r2):
                 row += [repr(r["pen"]), repr(r["fsum"]), str(r["itcg"]), repr(r["err"]), str(sum(r["contact"]))]
             fc.write(",".join(row) + "\n")
             for i, (pv, cv) in enumerate(zip(r0["p"], r0["contact"])):
                 ff.write(f"{cs['name']},{i},{pv!r},{int(cv)}\n")
+            if cs["maxcg"] > 10:
+                for i, (pv, cv) in enumerate(zip(r2["p"], r2["contact"])):
+                    ft.write(f"{cs['name']},{i},{pv!r},{int(cv)}\n")
             dp = max(abs(x - y) for x, y in zip(r0["p"], r1["p"])) / max(1e-300, max(r1["p"]))
             print(f"{cs['name']}: it0={r0['itcg']} it1={r1['itcg']} ncon0={sum(r0['contact'])} "
-                  f"ncon1={sum(r1['contact'])} pen0={r0['pen']:.12g} pen1={r1['pen']:.12g} "
+                  f"ncon1={sum(r1['contact'])} it2={r2['itcg']} pen0={r0['pen']:.12g} pen1={r1['pen']:.12g} "
                   f"max|p0-p1|/pmax={dp:.2e}", flush=True)
 
 
