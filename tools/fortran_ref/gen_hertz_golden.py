@@ -7,7 +7,10 @@ written with repr(), which round-trips exactly in Rust's f64::from_str.
 
 Usage (from the repository root):
   LD_LIBRARY_PATH=$HOME/anaconda3/envs/contact-oneapi/lib \
-    python3 -I tools/fortran_ref/gen_hertz_golden.py [--report DIR]
+    python3 -I tools/fortran_ref/gen_hertz_golden.py [--report DIR] [--out-dir DIR]
+
+Regenerating into --out-dir and diffing against tests/data/hertz3d (ignoring
+the "# date:" line) checks that the committed data are reproducible.
 """
 from __future__ import annotations
 
@@ -329,9 +332,13 @@ def gen_invalid(rep: dict, workdir: str) -> None:
 
 
 def main() -> None:
+    global OUT_DIR
     ap = argparse.ArgumentParser()
     ap.add_argument("--report", default="/media/yaoyao/新加卷/TeamProjects/mk/contact_Assist/runs/hertz3d_golden")
+    ap.add_argument("--out-dir", default=OUT_DIR,
+                    help="where to write the CSV files (default: tests/data/hertz3d in the repository)")
     args = ap.parse_args()
+    OUT_DIR = args.out_dir
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)
     h = ContactHertz()
