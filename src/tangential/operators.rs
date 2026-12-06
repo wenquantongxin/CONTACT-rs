@@ -1,7 +1,56 @@
-use super::{Pair, ShiftProblem, TangentialError};
+use super::{Pair, ShiftProblem, SteadyRollingProblem, TangentialError};
 use crate::influence::InfluenceMatrix;
+use crate::normal::UniformGrid;
+use std::ops::Range;
 
-pub(super) fn validate(p: &ShiftProblem<'_>) -> Result<(), TangentialError> {
+pub(super) struct ContactData<'a> {
+    pub grid: UniformGrid,
+    pub x0: f64,
+    pub y0: f64,
+    pub influence: &'a InfluenceMatrix,
+    pub shear_modulus: f64,
+    pub normal_pressure: &'a [f64],
+    pub in_contact: &'a [bool],
+    pub friction: f64,
+}
+
+impl<'a> From<&ShiftProblem<'a>> for ContactData<'a> {
+    fn from(p: &ShiftProblem<'a>) -> Self {
+        Self {
+            grid: p.grid,
+            x0: p.x0,
+            y0: p.y0,
+            influence: p.influence,
+            shear_modulus: p.shear_modulus,
+            normal_pressure: p.normal_pressure,
+            in_contact: p.in_contact,
+            friction: p.friction,
+        }
+    }
+}
+
+impl<'a> From<&SteadyRollingProblem<'a>> for ContactData<'a> {
+    fn from(p: &SteadyRollingProblem<'a>) -> Self {
+        Self {
+            grid: p.grid,
+            x0: p.x0,
+            y0: p.y0,
+            influence: p.influence,
+            shear_modulus: p.shear_modulus,
+            normal_pressure: p.normal_pressure,
+            in_contact: p.in_contact,
+            friction: p.friction,
+        }
+    }
+}
+
+pub(super) fn validate(
+    p: &ContactData<'_>,
+    motion: [f64; 3],
+    max_inner: usize,
+    max_outer: usize,
+    eps: f64,
+) -> Result<(), TangentialError> {
     use TangentialError::*;
     let g = p.grid;
     let scalars = [
@@ -9,12 +58,12 @@ pub(super) fn validate(p: &ShiftProblem<'_>) -> Result<(), TangentialError> {
         g.dy,
         p.x0,
         p.y0,
-        p.shift.cksi,
-        p.shift.ceta,
-        p.shift.cphi,
+        motion[0],
+        motion[1],
+        motion[2],
         p.shear_modulus,
         p.friction,
-        p.solver.eps,
+        eps,
     ];
     if scalars
         .iter()
@@ -39,7 +88,7 @@ pub(super) fn validate(p: &ShiftProblem<'_>) -> Result<(), TangentialError> {
     if p.shear_modulus <= 0.0 {
         return Err(NonPositiveModulus);
     }
-    if p.solver.eps <= 0.0 || p.solver.eps >= 1.0 || p.solver.maxcg == 0 || p.solver.maxin == 0 {
+    if eps <= 0.0 || eps >= 1.0 || max_inner == 0 || max_outer == 0 {
         return Err(InvalidSolverParams);
     }
     if p.friction <= 0.0 {
@@ -55,7 +104,7 @@ pub(super) fn validate(p: &ShiftProblem<'_>) -> Result<(), TangentialError> {
     Ok(())
 }
 
-// 内部场只存固定接触集 C，依全网格下标递增。所有外部单元的场恒为零。
+// 固定接触集 C 中的单元依全网格下标递增。外部单元的面力恒为零。
 pub(super) struct Site {
     pub index: usize,
     offset: usize,
@@ -68,6 +117,8 @@ pub(super) struct Kernel<'a> {
     pub sites: Vec<Site>,
     pub npot: usize,
     pub my: usize,
+    mx: usize,
+    rows: Vec<Range<usize>>,
     pub modulus: f64,
     pub self_terms: Pair,
     matrix: &'a InfluenceMatrix,
@@ -76,7 +127,7 @@ pub(super) struct Kernel<'a> {
 }
 
 impl<'a> Kernel<'a> {
-    pub fn new(p: &ShiftProblem<'a>) -> Result<Self, TangentialError> {
+    pub fn new(p: &ContactData<'a>) -> Result<Self, TangentialError> {
         let m = p.influence;
         for k in 1..=2 {
             for l in 1..=3 {
@@ -111,6 +162,12 @@ impl<'a> Kernel<'a> {
             sites,
             npot: p.in_contact.len(),
             my: p.grid.my,
+            mx: p.grid.mx,
+            rows: p
+                .in_contact
+                .chunks_exact(p.grid.mx)
+                .map(expanded_row)
+                .collect(),
             modulus: p.shear_modulus,
             self_terms,
             matrix: m,
@@ -182,19 +239,13 @@ impl<'a> Kernel<'a> {
 
     // AijPj1：areas 对每行取首末接触单元并各向外扩一个，空行也沿用同一规则。
     // m_gridfunc.f90:580–637、m_aijpj.f90:139–164,235–237、m_stang.f90:467–472。
-    pub fn unit_displacement(&self, p: &ShiftProblem<'_>) -> Pair {
-        let mx = p.grid.mx;
-        let cx = (mx / 2).saturating_sub(1);
-        let cy = (p.grid.my / 2).saturating_sub(1);
+    pub fn unit_displacement(&self) -> Pair {
+        let cx = (self.mx / 2).saturating_sub(1);
+        let cy = (self.my / 2).saturating_sub(1);
         let mut total = [0.0; 2];
-        for (iy, row) in p.in_contact.chunks_exact(mx).enumerate() {
-            let first = row.iter().position(|&c| c).unwrap_or(mx - 1);
-            let end = row
-                .iter()
-                .rposition(|&c| c)
-                .map_or(0, |i| (i + 1).min(mx - 1));
+        for (iy, row) in self.rows.iter().enumerate() {
             let mut sum = [0.0; 2];
-            for ix in first.saturating_sub(1)..=end {
+            for ix in row.clone() {
                 let (dx, dy) = (cx as isize - ix as isize, cy as isize - iy as isize);
                 sum[0] += self.matrix.get(dx, dy, 1, 1);
                 sum[1] += self.matrix.get(dx, dy, 2, 2);
@@ -207,6 +258,51 @@ impl<'a> Kernel<'a> {
             total[1] * self.inverse_modulus,
         ]
     }
+    // 滚动的 AijPj（m_aijpj.f90:157–201,235–237）。两个输出分量各自按 jy、l、jx 累加；
+    // dp 取自完整网格，尾缘外的单元也可能有非零面力差。
+    pub fn difference_displacement(&self, target: &Site, dp: &[Pair]) -> Pair {
+        let m = self.matrix;
+        let planes = [
+            (m.block(1, 1), m.block(2, 1)),
+            (m.block(1, 2), m.block(2, 2)),
+        ];
+        let mut total = [0.0; 2];
+        for (jy, row) in self.rows.iter().enumerate() {
+            if row.is_empty() {
+                continue;
+            }
+            let base = self.center + target.offset - jy * (2 * m.mx());
+            let end = base - row.start + 1;
+            let coeffs = end - row.len()..end;
+            let values = &dp[jy * self.mx + row.start..jy * self.mx + row.end];
+            for (l, (x, y)) in planes.iter().enumerate() {
+                let mut sum = [0.0; 2];
+                for ((v, cx), cy) in values
+                    .iter()
+                    .zip(x[coeffs.clone()].iter().rev())
+                    .zip(y[coeffs.clone()].iter().rev())
+                {
+                    sum[0] += cx * v[l];
+                    sum[1] += cy * v[l];
+                }
+                total[0] += sum[0];
+                total[1] += sum[1];
+            }
+        }
+        [
+            total[0] * self.inverse_modulus,
+            total[1] * self.inverse_modulus,
+        ]
+    }
+}
+
+fn expanded_row(row: &[bool]) -> Range<usize> {
+    let first = row.iter().position(|&c| c).unwrap_or(row.len() - 1);
+    let end = row
+        .iter()
+        .rposition(|&c| c)
+        .map_or(1, |i| (i + 2).min(row.len()));
+    first.saturating_sub(1)..end
 }
 
 pub(super) fn scalar(a: Pair, b: Pair) -> f64 {

@@ -574,14 +574,14 @@ fn t_t1_tangential_given_fortran_normal() {
                     res.nadh, res.nslip
                 ));
             }
-            if sol.cg_iterations.abs_diff(res.itcg) > 1 || sol.tang_iterations != res.ittang {
+            if sol.inner_iterations.abs_diff(res.itcg) > 1 || sol.tang_iterations != res.ittang {
                 errs.push(format!(
                     "{tag}: 迭代 {}/{}，Fortran {}/{}",
-                    sol.cg_iterations, sol.tang_iterations, res.itcg, res.ittang
+                    sol.inner_iterations, sol.tang_iterations, res.itcg, res.ittang
                 ));
             }
             let mut qmax: f64 = 0.0;
-            let mut line = format!("{tag:20} it {:3} (F {:3})", sol.cg_iterations, res.itcg);
+            let mut line = format!("{tag:20} it {:3} (F {:3})", sol.inner_iterations, res.itcg);
             if let Some(rows) = d.fields.get(&key) {
                 let Grid {
                     el,
@@ -720,10 +720,10 @@ fn t_t2_end_to_end_tight() {
             .iter()
             .filter(|&&s| s == ElementState::Slip)
             .count();
-        if (nadh, nslip) != (res.nadh, res.nslip) || sol.cg_iterations.abs_diff(res.itcg) > 1 {
+        if (nadh, nslip) != (res.nadh, res.nslip) || sol.inner_iterations.abs_diff(res.itcg) > 1 {
             errs.push(format!(
                 "{tag}: A/S {nadh}/{nslip} it {}，Fortran {}/{} it {}",
-                sol.cg_iterations, res.nadh, res.nslip, res.itcg
+                sol.inner_iterations, res.nadh, res.nslip, res.itcg
             ));
         }
         if let Some(rows) = d.fields.get(&key) {
@@ -946,8 +946,8 @@ fn t_t5_preconditioner_none_consistent() {
             let dq = max_abs_diff(&a.px, &b.px).max(max_abs_diff(&a.py, &b.py));
             println!(
                 "{name}/{run}: Fft {} 次，None {} 次，|Δq|/qmax {:.2e}",
-                a.cg_iterations,
-                b.cg_iterations,
+                a.inner_iterations,
+                b.inner_iterations,
                 dq / qmax
             );
             if a.state != b.state {

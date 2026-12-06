@@ -1,22 +1,9 @@
 use super::operators::{dot, length, rms, scalar, Kernel};
-use super::{ElementState, Pair, TangCgIteration, TangentialSolverParams};
+use super::solve::Fields;
+use super::{ElementState, Pair, TangentialIteration, TangentialSolverParams};
 use crate::influence::InfluenceMatrix;
 
-pub(super) struct Fields {
-    pub traction: Vec<Pair>,
-    pub state: Vec<ElementState>,
-    pub slip: Vec<Pair>,
-}
-
 impl Fields {
-    pub fn new(n: usize) -> Self {
-        Self {
-            traction: vec![[0.0; 2]; n],
-            state: vec![ElementState::Adhesion; n],
-            slip: vec![[0.0; 2]; n],
-        }
-    }
-
     fn compute_slip(&mut self, kernel: &Kernel<'_>, rhs: &[Pair]) {
         kernel.apply(&self.traction, &mut self.slip);
         for (s, w) in self.slip.iter_mut().zip(rhs) {
@@ -135,7 +122,7 @@ pub(super) fn run(
     params: TangentialSolverParams,
     preconditioner: Option<&InfluenceMatrix>,
     call: usize,
-    history: &mut Vec<TangCgIteration>,
+    history: &mut Vec<TangentialIteration>,
 ) -> (f64, bool) {
     let n = kernel.sites.len();
     let facnel = f64::from(((kernel.npot as f32) / (n as f32)).sqrt());
@@ -220,7 +207,7 @@ pub(super) fn run(
                 nslip = fields.slip_count();
             }
         }
-        history.push(TangCgIteration {
+        history.push(TangentialIteration {
             call,
             iteration: it,
             adhesion: n - nslip,

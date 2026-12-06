@@ -1,12 +1,18 @@
-//! 给定法向压力和刚体平移的切向接触问题。对应 `m_stang.f90:369–517` 的
-//! TANG 循环和 `m_solvpt.f90:1342–1943` 的 TangCG，采用直接卷积和常数库仑摩擦。
+//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS）切向接触问题。采用直接卷积和常数库仑摩擦，
+//! 对应 `m_stang.f90:369–517` 的 TANG 循环及 `m_solvpt.f90:1342–1943,2326–2755`。
 
 use crate::influence::InfluenceMatrix;
 use crate::normal::{Preconditioner, UniformGrid};
 use std::fmt;
 
 mod cg;
+mod element;
 mod operators;
+mod rolling;
+mod sweep;
+pub use rolling::{
+    solve_steady_rolling, Creepage, SteadyRollingProblem, SteadyRollingSolverParams,
+};
 mod solve;
 pub use solve::solve_shift;
 
@@ -86,12 +92,12 @@ pub enum ElementState {
     Slip,
 }
 
-/// 每次 TangCG 更新结束后的统计量（`m_solvpt.f90:1813–1823`）。
+/// 一次 TangCG 迭代或 SteadyGS 扫描结束后的统计量（`m_solvpt.f90:1813–1823,2638–2669`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TangCgIteration {
+pub struct TangentialIteration {
     /// 从 1 起的 TANG 轮次。
     pub call: usize,
-    /// 本次 TangCG 调用内从 1 起的迭代序号。
+    /// 本次内层调用中从 1 起的迭代或扫描序号。
     pub iteration: usize,
     /// 粘着单元数。
     pub adhesion: usize,
@@ -112,9 +118,9 @@ pub struct TangentialSolution {
     pub py: Vec<f64>,
     /// 潜在接触区内所有单元的状态。
     pub state: Vec<ElementState>,
-    /// x 滑移量（mm），仅在滑移单元上输出。
+    /// x 相对滑移 ss/dq，仅在滑移单元上输出。平移时 dq = 1，滚动时 dq = dx。
     pub sx: Vec<f64>,
-    /// y 滑移量（mm），仅在滑移单元上输出。
+    /// y 相对滑移 ss/dq，仅在滑移单元上输出。平移时 dq = 1，滚动时 dq = dx。
     pub sy: Vec<f64>,
     /// 面力积分的 x 分量（N）。
     pub fx: f64,
@@ -122,16 +128,16 @@ pub struct TangentialSolution {
     pub fy: f64,
     /// 绕原点的力矩（N·mm）。
     pub mz: f64,
-    /// 全部 TangCG 调用的迭代数之和。
-    pub cg_iterations: usize,
+    /// 各次内层调用的迭代或扫描总数。
+    pub inner_iterations: usize,
     /// 实际执行的 TANG 轮数。
     pub tang_iterations: usize,
-    /// 末次 TangCG 退出时的 dif。
+    /// 末次内层求解退出时的 dif。
     pub err: f64,
-    /// 外层约束检查和末次 TangCG 停止判据均满足。
+    /// 外层 TANG 已就绪且末次内层求解达到了收敛容差。
     pub converged: bool,
     /// 按调用、迭代先后排列的完整记录。
-    pub history: Vec<TangCgIteration>,
+    pub history: Vec<TangentialIteration>,
 }
 
 /// 切向求解输入或预条件器错误（`m_solvpt.f90:1419–1459`）。
@@ -155,6 +161,12 @@ pub enum TangentialError {
     InvalidPressure,
     /// 自身项的切向交叉系数超过允许阈值。
     NonDiagonalSelfTerm,
+    /// 稳态滚动的尾缘列含有接触单元（`m_stang.f90:179–184`）。
+    TrailingEdgeContact,
+    /// 稳态滚动方向超出 0 或 π 附近允许的范围（`m_sdis.f90:160–174`）。
+    InvalidRollingDirection,
+    /// 稳态滚动要求两体材料相同，切向与法向不耦合（`m_stang.f90:829–928`）。
+    CouplingNotSupported,
 }
 
 impl fmt::Display for TangentialError {
@@ -168,6 +180,9 @@ impl fmt::Display for TangentialError {
             Self::InvalidSolverParams => "迭代参数无效或无法构造切向逆核",
             Self::InvalidFriction => "库仑摩擦系数须为正",
             Self::InvalidPressure => "接触区内的法向压力须为正",
+            Self::TrailingEdgeContact => "SteadyGS 要求尾缘列全部位于接触区外",
+            Self::InvalidRollingDirection => "滚动方向须与 0 或 π 相差小于 0.01 rad",
+            Self::CouplingNotSupported => "稳态滚动要求法向与切向的耦合系数为零",
             Self::NonDiagonalSelfTerm => "自身项的切向非对角分量超过阈值",
         })
     }

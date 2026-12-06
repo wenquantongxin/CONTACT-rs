@@ -1,17 +1,34 @@
-use super::cg::{self, Fields};
-use super::operators::{length, scalar, validate, Kernel};
+use super::cg;
+use super::operators::{length, scalar, validate, ContactData, Kernel};
 use super::{ElementState, Pair, ShiftProblem, TangentialError, TangentialSolution};
 use crate::influence::{fft_preconditioner_tangential, InfluenceError};
 use crate::normal::Preconditioner;
 use std::f64::consts::SQRT_2;
 
-// 返回外层约束是否满足。若 T5 已经改变集合，T7 留待下次 TangCG 后再检查。
+pub(super) struct Fields {
+    pub traction: Vec<Pair>,
+    pub state: Vec<ElementState>,
+    pub slip: Vec<Pair>,
+}
+
+impl Fields {
+    pub fn new(n: usize) -> Self {
+        Self {
+            traction: vec![[0.0; 2]; n],
+            state: vec![ElementState::Adhesion; n],
+            slip: vec![[0.0; 2]; n],
+        }
+    }
+}
+
+// T5 改变集合时先返回。SteadyGS 达到扫描上限时，仍须执行 T7，再结束本轮（m_stang.f90:511）。
 pub(super) fn check_outer(
     kernel: &Kernel<'_>,
     fields: &mut Fields,
     mu: f64,
     err: f64,
     unit: Pair,
+    stop_after_t7: bool,
 ) -> bool {
     let tol = SQRT_2 * err;
     let mut ready = true;
@@ -51,34 +68,26 @@ pub(super) fn check_outer(
             }
         }
     }
-    ready
+    ready || stop_after_t7
 }
 
 /// 给定法向解，求刚体平移引起的切向面力、滑移量和粘滑划分。
 /// 对应 `m_stang.f90:369–517`、`m_solvpt.f90:1342–1943`，输出见 `m_soutpt.f90:445–498`。
 /// 空接触区返回零解。达到迭代上限时保留当前解及其收敛标志。
 pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, TangentialError> {
-    validate(p)?;
-    let n = p.in_contact.len();
-    let mut sol = TangentialSolution {
-        px: vec![0.0; n],
-        py: vec![0.0; n],
-        state: vec![ElementState::Exterior; n],
-        sx: vec![0.0; n],
-        sy: vec![0.0; n],
-        fx: 0.0,
-        fy: 0.0,
-        mz: 0.0,
-        cg_iterations: 0,
-        tang_iterations: 0,
-        err: 0.0,
-        converged: true,
-        history: Vec::new(),
-    };
+    let data = ContactData::from(p);
+    validate(
+        &data,
+        [p.shift.cksi, p.shift.ceta, p.shift.cphi],
+        p.solver.maxcg,
+        p.solver.maxin,
+        p.solver.eps,
+    )?;
+    let mut sol = TangentialSolution::empty(p.in_contact.len());
     if !p.in_contact.iter().any(|&c| c) {
         return Ok(sol);
     }
-    let kernel = Kernel::new(p)?;
+    let kernel = Kernel::new(&data)?;
     let prec = match p.solver.preconditioner {
         Preconditioner::None => None,
         Preconditioner::Fft => Some(
@@ -96,7 +105,7 @@ pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, Tangentia
     };
     let rhs = kernel.rhs(p);
     // H、S 的切换不会改变 C 与 areas 的行范围，中心单元对单位载荷的响应可复用。
-    let unit = kernel.unit_displacement(p);
+    let unit = kernel.unit_displacement();
     let mut fields = Fields::new(kernel.sites.len());
     for call in 1..=p.solver.maxin {
         let (err, converged) = cg::run(
@@ -108,7 +117,7 @@ pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, Tangentia
             call,
             &mut sol.history,
         );
-        let ready = check_outer(&kernel, &mut fields, p.friction, err, unit);
+        let ready = check_outer(&kernel, &mut fields, p.friction, err, unit, false);
         sol.err = err;
         sol.tang_iterations = call;
         sol.converged = ready && converged;
@@ -116,25 +125,51 @@ pub fn solve_shift(p: &ShiftProblem<'_>) -> Result<TangentialSolution, Tangentia
             break;
         }
     }
-    sol.cg_iterations = sol.history.len();
-    let (mut sum_x, mut sum_y, mut sum_xy, mut sum_yx) = (0.0, 0.0, 0.0, 0.0);
-    for (j, site) in kernel.sites.iter().enumerate() {
-        let i = site.index;
-        let [px, py] = fields.traction[j];
-        sol.px[i] = px;
-        sol.py[i] = py;
-        sol.state[i] = fields.state[j];
-        if fields.state[j] == ElementState::Slip {
-            [sol.sx[i], sol.sy[i]] = fields.slip[j];
-        }
-        sum_x += px;
-        sum_y += py;
-        sum_xy += px * site.xy[1];
-        sum_yx += py * site.xy[0];
-    }
-    let area = p.grid.dx * p.grid.dy;
-    sol.fx = area * sum_x;
-    sol.fy = area * sum_y;
-    sol.mz = -(area * sum_xy) + area * sum_yx;
+    sol.finish(&kernel, &fields, p.grid.dx * p.grid.dy, 1.0);
     Ok(sol)
+}
+
+impl TangentialSolution {
+    pub(super) fn empty(n: usize) -> Self {
+        Self {
+            px: vec![0.0; n],
+            py: vec![0.0; n],
+            state: vec![ElementState::Exterior; n],
+            sx: vec![0.0; n],
+            sy: vec![0.0; n],
+            fx: 0.0,
+            fy: 0.0,
+            mz: 0.0,
+            inner_iterations: 0,
+            tang_iterations: 0,
+            err: 0.0,
+            converged: true,
+            history: Vec::new(),
+        }
+    }
+
+    // m_soutpt.f90:445–498、contact_addon.f90 的 GetFieldData：仅输出滑移区的 ss/dq。
+    pub(super) fn finish(&mut self, kernel: &Kernel<'_>, fields: &Fields, area: f64, dq: f64) {
+        let inv_dq = 1.0 / dq;
+        self.inner_iterations = self.history.len();
+        let (mut sum_x, mut sum_y, mut sum_xy, mut sum_yx) = (0.0, 0.0, 0.0, 0.0);
+        for (j, site) in kernel.sites.iter().enumerate() {
+            let i = site.index;
+            let [px, py] = fields.traction[j];
+            self.px[i] = px;
+            self.py[i] = py;
+            self.state[i] = fields.state[j];
+            if fields.state[j] == ElementState::Slip {
+                self.sx[i] = inv_dq * fields.slip[j][0];
+                self.sy[i] = inv_dq * fields.slip[j][1];
+            }
+            sum_x += px;
+            sum_y += py;
+            sum_xy += px * site.xy[1];
+            sum_yx += py * site.xy[0];
+        }
+        self.fx = area * sum_x;
+        self.fy = area * sum_y;
+        self.mz = -(area * sum_xy) + area * sum_yx;
+    }
 }

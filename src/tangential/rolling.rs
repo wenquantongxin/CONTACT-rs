@@ -1,0 +1,141 @@
+use super::operators::{validate, ContactData, Kernel};
+use super::solve::{check_outer, Fields};
+use super::sweep::{Direction, Sweep};
+use super::{Pair, TangentialError, TangentialSolution};
+use crate::influence::InfluenceMatrix;
+use crate::normal::UniformGrid;
+
+/// 纵向、横向蠕滑率及绕原点的自旋（`m_sdis.f90:531–579`）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Creepage {
+    /// 纵向蠕滑率（无量纲）。
+    pub cksi: f64,
+    /// 横向蠕滑率（无量纲）。
+    pub ceta: f64,
+    /// 自旋（rad/mm）。
+    pub cphi: f64,
+}
+
+/// 稳态滚动 SteadyGS 和外层 TANG 的迭代参数（`m_solvpt.f90:2450,2638–2640`）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SteadyRollingSolverParams {
+    /// 单次 SteadyGS 调用的扫描上限。
+    pub maxgs: usize,
+    /// 外层 TANG 轮数上限。
+    pub maxin: usize,
+    /// 面力更新量的相对容差。
+    pub eps: f64,
+}
+
+impl Default for SteadyRollingSolverParams {
+    /// 缺省值取自 `solv_init`（`m_hierarch_data.f90:1781–1782,1786`）。
+    fn default() -> Self {
+        Self {
+            maxgs: 999,
+            maxin: 20,
+            eps: 1e-5,
+        }
+    }
+}
+
+/// 已知法向解、蠕滑率和滚动方向的稳态问题（`m_stang.f90:131–217`、`m_sdis.f90:160–186`）。
+#[derive(Clone, Copy, Debug)]
+pub struct SteadyRollingProblem<'a> {
+    /// 均匀网格，场下标为 ix + mx·iy。滚动步长 dq = dx。
+    pub grid: UniformGrid,
+    /// 首个单元中心的 x 坐标（mm）。
+    pub x0: f64,
+    /// 首个单元中心的 y 坐标（mm）。
+    pub y0: f64,
+    /// 未平移的弹性系数 cs，要求 (1,3)、(2,3) 均为零。
+    pub influence: &'a InfluenceMatrix,
+    /// 组合剪切模量 G。
+    pub shear_modulus: f64,
+    /// 法向压力，接触单元内须为正。
+    pub normal_pressure: &'a [f64],
+    /// 固定的接触单元掩码。
+    pub in_contact: &'a [bool],
+    /// 常数库仑摩擦系数 μ。
+    pub friction: f64,
+    /// 给定的蠕滑率与自旋。
+    pub creepage: Creepage,
+    /// 滚动方向（rad），与 0 或 π 相差须小于 0.01。
+    pub chi: f64,
+    /// 迭代上限和收敛容差。
+    pub solver: SteadyRollingSolverParams,
+}
+
+/// 按滚动方向逐行扫描，求给定法向解的切向面力、相对滑移 ss/dq 和粘滑划分。
+/// 对应 `m_solvpt.f90:2326–2755,2779–3308` 的稳态弹性解及 `m_stang.f90:369–517` 的 TANG 循环。
+/// 尾缘须至少留一列外部单元。达到扫描上限时可从返回值读取近似解和收敛标志。
+pub fn solve_steady_rolling(
+    p: &SteadyRollingProblem<'_>,
+) -> Result<TangentialSolution, TangentialError> {
+    let data = ContactData::from(p);
+    let c = p.creepage;
+    let params = p.solver;
+    validate(
+        &data,
+        [c.cksi, c.ceta, c.cphi],
+        params.maxgs,
+        params.maxin,
+        params.eps,
+    )?;
+    let dir = Direction::from_angle(p.chi)?;
+    let tail = dir.tail(p.grid.mx);
+    if p.in_contact.chunks_exact(p.grid.mx).any(|row| row[tail]) {
+        return Err(TangentialError::TrailingEdgeContact);
+    }
+    let mut cross = p
+        .influence
+        .block(1, 3)
+        .iter()
+        .chain(p.influence.block(2, 3));
+    if cross.clone().any(|v| !v.is_finite()) {
+        return Err(TangentialError::NonFiniteInput);
+    }
+    if cross.any(|&v| v != 0.0) {
+        return Err(TangentialError::CouplingNotSupported);
+    }
+    let mut sol = TangentialSolution::empty(p.in_contact.len());
+    if !p.in_contact.iter().any(|&c| c) {
+        return Ok(sol);
+    }
+    let kernel = Kernel::new(&data)?;
+    let unit = kernel.unit_displacement();
+    let mut fields = Fields::new(kernel.sites.len());
+    let sweep = Sweep::new(p, &kernel, dir);
+    let mut diverged = false;
+    for call in 1..=params.maxin {
+        let stop = sweep.run(&kernel, &mut fields, params, call, &mut sol.history);
+        diverged |= stop.info == 3;
+        let ready = check_outer(
+            &kernel,
+            &mut fields,
+            p.friction,
+            stop.dif,
+            unit,
+            stop.info > 0,
+        );
+        sol.err = stop.dif;
+        sol.tang_iterations = call;
+        sol.converged = ready && stop.dif < stop.difid && !diverged;
+        if ready {
+            break;
+        }
+    }
+    sol.finish(&kernel, &fields, p.grid.dx * p.grid.dy, p.grid.dx);
+    Ok(sol)
+}
+
+pub(super) fn relaxation(ncon: usize, aspect: f64) -> Pair {
+    if ncon <= 25 {
+        [1.0, 1.0]
+    } else if aspect <= 5.0 {
+        [0.9, 1.0]
+    } else if aspect <= 15.0 {
+        [0.8, 0.8]
+    } else {
+        [0.8, 0.6]
+    }
+}

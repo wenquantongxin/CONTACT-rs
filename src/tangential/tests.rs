@@ -60,7 +60,7 @@ fn zero_shift_and_empty_contact() {
     let mut p = problem(&m, &[2.0; 12], &[true; 12]);
     let s = solve_shift(&p).unwrap();
     assert_eq!(
-        (s.cg_iterations, s.tang_iterations, s.err, s.converged),
+        (s.inner_iterations, s.tang_iterations, s.err, s.converged),
         (1, 1, 0.0, true)
     );
     assert_eq!(s.state, [ElementState::Adhesion; 12]);
@@ -75,7 +75,7 @@ fn zero_shift_and_empty_contact() {
     let empty = solve_shift(&p).unwrap();
     assert_eq!(
         (
-            empty.cg_iterations,
+            empty.inner_iterations,
             empty.tang_iterations,
             empty.err,
             empty.converged
@@ -173,28 +173,25 @@ fn both_preconditioners_resolve_the_same_coupled_shift() {
     p.solver.maxcg = 1;
     let limited = solve_shift(&p).unwrap();
     assert!(!limited.converged);
-    assert_eq!(limited.history.len(), limited.cg_iterations);
+    assert_eq!(limited.history.len(), limited.inner_iterations);
     assert_eq!(limited.history.last().unwrap().iteration, 1);
 }
 
 #[test]
 fn outer_t5_projects_before_t7_releases() {
-    use cg::Fields;
+    use solve::Fields;
     let m = matrix(2, 1, 0.0, 0.0, 0.0);
     let p = problem(&m, &[2.7, 1.0], &[true; 2]);
-    let k = operators::Kernel::new(&p).unwrap();
+    let k = operators::Kernel::new(&operators::ContactData::from(&p)).unwrap();
+    let check = |fields: &mut Fields, err, capped| {
+        solve::check_outer(&k, fields, p.friction, err, [1.0, 2.0], capped)
+    };
     let mut f = Fields::new(2);
     f.traction = [[3.1, -1.7], [0.3, 0.0]].to_vec();
     f.slip = [[0.0; 2], [2.0, 0.0]].to_vec();
     f.state[1] = ElementState::Slip;
     let norm = (3.1_f64 * 3.1 + 1.7 * 1.7).sqrt();
-    assert!(!solve::check_outer(
-        &k,
-        &mut f,
-        p.friction,
-        0.01,
-        [1.0, 2.0]
-    ));
+    assert!(!check(&mut f, 0.01, true));
     assert_eq!(f.state, [ElementState::Slip; 2]);
     assert_eq!(
         f.traction[0],
@@ -203,22 +200,20 @@ fn outer_t5_projects_before_t7_releases() {
             -1.7 * p.friction * 2.7 / norm
         ]
     );
-    assert!(!solve::check_outer(
-        &k,
-        &mut f,
-        p.friction,
-        0.01,
-        [1.0, 2.0]
-    ));
+    assert!(!check(&mut f, 0.01, false));
     assert_eq!(f.state, [ElementState::Slip, ElementState::Adhesion]);
-    assert!(solve::check_outer(&k, &mut f, p.friction, 0.01, [1.0, 2.0]));
+    // 扫描达到上限仍执行 T7；释放粘着后直接返回就绪。
+    f.state[1] = ElementState::Slip;
+    assert!(check(&mut f, 0.01, true));
+    assert_eq!(f.state, [ElementState::Slip, ElementState::Adhesion]);
+    assert!(check(&mut f, 0.01, false));
     // T5 在恰好达到上界时也切换，T7 在功恰好等于容差时保留滑移状态。
     f.state.fill(ElementState::Adhesion);
     f.traction = [[k.sites[0].bound, 0.0], [0.0, 0.0]].to_vec();
     f.slip = [[0.0, 1.0], [0.0, 0.0]].to_vec();
-    assert!(!solve::check_outer(&k, &mut f, p.friction, 0.0, [1.0, 2.0]));
+    assert!(!check(&mut f, 0.0, false));
     assert_eq!(f.state[0], ElementState::Slip);
-    assert!(solve::check_outer(&k, &mut f, p.friction, 0.0, [1.0, 2.0]));
+    assert!(check(&mut f, 0.0, false));
 }
 
 #[test]
@@ -229,8 +224,8 @@ fn unit_load_uses_expanded_area_including_narrow_empty_rows() {
         contact[mx + mx - 1] = true;
         let pn = vec![1.0; mx * 3];
         let p = problem(&m, &pn, &contact);
-        let k = operators::Kernel::new(&p).unwrap();
-        let actual = k.unit_displacement(&p);
+        let k = operators::Kernel::new(&operators::ContactData::from(&p)).unwrap();
+        let actual = k.unit_displacement();
         let cx = (mx / 2).saturating_sub(1) as isize;
         for (d, &got) in actual.iter().enumerate() {
             let mut total = 0.0;
@@ -377,3 +372,6 @@ fn validates_every_public_error() {
         NonFiniteInput,
     );
 }
+
+#[path = "rolling_tests.rs"]
+mod rolling_tests;
