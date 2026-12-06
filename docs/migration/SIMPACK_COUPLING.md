@@ -132,7 +132,7 @@ Hertz 模式：
 
   有几位控制数字不能由这个文件修改：C1（CONFIG）、P（PVTIME）、N（NORM）、F1（FORCE）、H（HEAT）、S（STRESS）、I（IESTIM）。它们由宿主一侧决定。
 - `CNTC_un_spck`：SIMPACK 的单位约定。长度、速度用国际单位，而且输出的力改为作用在另一个物体上（`scl%body = −1`）。
-- `m_profile.f90` 能直接读 SIMPACK 的型面文件（`read_spck`）。
+- `m_profile.f90` 的 `read_simpack_profile` 能直接读 SIMPACK 的型面文件（钢轨 .prr、车轮 .prw）。
 - module 1 的接口：
   - 输入：轮对位置 `cntc_setwheelsetposition`（s、y、z、侧滚、摇头、点头）、速度 `cntc_setwheelsetvelocity`、轨道尺寸 `cntc_settrackdimensions`（轨距、超高、曲率、轨道不平顺，以及无质量钢轨模型）、型面 `cntc_setprofileinputfname`；
   - 输出：总力 `cntc_getglobalforces`（轨道坐标系和轮对坐标系中的力与绕型面标记点的力矩，共 12 个分量）、接触斑数 `cntc_getnumcontactpatches`、接触参考点 `cntc_getcontactlocation`。
