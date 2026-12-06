@@ -37,10 +37,13 @@ pub struct TangentialSolverParams {
 }
 
 impl Default for TangentialSolverParams {
+    /// `maxcg = 999` 取自 `solv_init` 的 `maxgs`（`m_hierarch_data.f90:1781`），
+    /// `maxin = 20` 和 `eps = 1e-5` 分别取自 `m_hierarch_data.f90:1782` 和 `m_hierarch_data.f90:1786`。
+    /// 预条件器取 [`Preconditioner::Fft`]，对应启用 MKL FFT 的弹性 TangCG 路径（`m_solvpt.f90:1378–1381`）。
     fn default() -> Self {
         Self {
             maxcg: 999,
-            maxin: 100,
+            maxin: 20,
             eps: 1e-5,
             preconditioner: Preconditioner::Fft,
         }

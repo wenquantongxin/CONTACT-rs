@@ -51,7 +51,7 @@ fn zero_shift_and_empty_contact() {
         TangentialSolverParams::default(),
         TangentialSolverParams {
             maxcg: 999,
-            maxin: 100,
+            maxin: 20,
             eps: 1e-5,
             preconditioner: Preconditioner::Fft,
         }
