@@ -204,7 +204,9 @@ Hertz 模式：
 ### 7.1 RE 83 的定位【SIMPACK 文档】
 
 - "Simpack Interface to Kalker Contact" 是 SIMPACK Rail 的附加模块，许可功能只有一项：**Result Element 83**。
-- 它需要 VORtech 提供的 CONTACT 库，放在 `<安装目录>/partners/vortech/contact/<平台>/contact_addon.dll`（平台为 win64 或 linux64），不需要完整安装 CONTACT。这就是我们用作基线的那个库。
+- 它需要 VORtech 提供的 CONTACT 库，放在 `<安装目录>/partners/vortech/contact/<平台>/contact_addon.dll`（平台为 win64 或 linux64；文档对两个平台写的是同一个文件名），不需要完整安装 CONTACT。
+- 模块本身按 SIMPACK Token 许可；CONTACT 库及其许可证要向 VORtech 索取。为 SIMPACK 9.9 以前版本提供的库不能使用。
+- 我们的基线库 `bin/contact_addon_linux64.so` 与之同名同类（CONTACT 的 add-on 库）。但 RE 83 能否加载开源构建，文档没有涉及，也未实测。
 - 原文："This Result Element calls the CONTACT software during the Measurements for recalculating the contact patches found by the Simpack rail-wheel contact during the previous Time Integration. It uses the non-Hertzian quasistatic analysis provided by CONTACT."
 - 原文："The CONTACT algorithm is slow compared to the specialized multibody approaches used in Simpack. This is the reason why CONTACT is not (yet) available for the actual simulation but only for the Measurements."
 - 每个轮轨副要单独定义一个 RE 83。
@@ -224,7 +226,7 @@ Hertz 模式：
 
 **潜在接触区**：CONTACT 自动取一个比 SIMPACK 接触斑大得多的潜在接触区，放大倍数即"Area safety factor"。
 
-**局部距离的算法**（"Notes on Usage"）：在网格点上沿钢轨与车轮表面的公共法向求距离。找不到公共法向的点，会给出"impossible distance evaluation"的提示信息。也就是说，**未变形距离 h 由 SIMPACK 计算**，CONTACT 只接收逐单元的 h。
+**局部距离的算法**（"Notes on Usage"）：在网格点上沿钢轨与车轮表面的公共法向求距离。找不到公共法向的点，会给出"impossible distance evaluation"的提示信息。也就是说，**未变形距离 h 由 SIMPACK 计算**，CONTACT 接收的是网格点上的距离，即逐单元的 h。
 
 **多接触斑**：潜在接触区可能盖住多个 SIMPACK 接触斑，有两种处理：
 - **分离**：每个接触斑单独计算，删去不属于本斑的穿透；
@@ -245,6 +247,8 @@ Hertz 模式：
 | 15 | 多接触斑处理：分离或合并（推荐） | 1【推断：即合并】 |
 | 16、17 | 合并的距离阈值 Δy_w 与接触角阈值 Δδ_w | 1 mm、1 rad |
 | 20–23 | GNUPLOT 输出：距离、表面速度、法向与切向表面应力 | 未设 |
+
+表中两处推断的理由：文档只列出选项名称，没有给出数值编码。参数 5 和 15 的取值 1 都对应文档列出的第二个选项（总法向力、合并）；模型还给出了只对合并有效的参数 16、17，与"合并"相符。
 
 ### 7.4 RE 83 的结果通道【SIMPACK 文档】
 
@@ -269,10 +273,18 @@ Hertz 模式：
   - 轮对载荷 `$_WheelsetForce = 160000 N`，即论文所说的 16 t；
   - E = 2.1·10¹¹ Pa、ν = 0.28、μ = 0.3；
   - 名义滚动圆半径 460 mm，轮背距 1360 mm，轨距 1435 mm（测量点在 14 mm 处）；
-  - 钢轨型面 `MBench_UIC60_v3.prr`、车轮型面 `MBench_S1002_v3.prw`，与 CONTACT `examples/` 中的同名文件同一版本；
+  - 钢轨型面 `MBench_UIC60_v3.prr`、车轮型面 `MBench_S1002_v3.prw`。与 CONTACT `examples/` 中的同名文件逐行比较：
+    - 行尾不同（CRLF 与 LF）；
+    - SIMPACK 版启用了 `units.len = 'mm'`、`units.ang = 'rad'` 两行，CONTACT 版把它们注释掉了；
+    - 车轮型面的数据点完全相同；
+    - 钢轨型面在点列起点多两个点（CONTACT 版有，SIMPACK 版没有）：(−43.704898, 38.510726) 和 (−43.704896, 38.510675)。它们与 SIMPACK 版的首点相距不到 0.2 µm，位于轨顶以下约 38.5 mm 处（轨顶在 z ≈ 0），远离接触区；
   - 直线轨道。
-- 驱动：阶跃函数每 10 s 升一级，横移每级 0.5 mm、摇头每级 1.2 mrad，共 20 级，到 10 mm 和 24 mrad。测量从 9 s 开始，落在每一级保持段的末尾，即准静态点。
-- 动力学一侧：FASTSIM（轮轨接触类型 6，初始网格 mx = my = 11）；法向用等效弹性接触，`rwpair.fn.kind = 2`【推断：Hertz 法】，参考刚度 5·10⁸ N/m，参考阻尼 1·10⁵。
+- 驱动：输入函数 `StepDriver.if2` 按线性插值，从 10 s 起每 10 s 升一级（1 s 内升完，保持 9 s），共升 20 级。横移每级 0.5 mm、摇头每级 1.2 mrad，到 10 mm 和 24 mrad。
+- 测量：积分到 220 s，输出步长 1 s；测量每 10 个输出步一次，从 9 s 到 219 s，共 22 个时刻，都落在保持段末尾，即准静态点。第 0 至 20 级各测一次，第 20 级在 209 s 和 219 s 各测一次【推断：驱动表在 210 s 结束，末段斜率为零】。
+- 动力学一侧：切向用 FASTSIM（轮轨接触类型 6，初始网格 mx = my = 11）。
+  - 轮轨副中 `rwpair.cont.kind = 3`、`rwpair.fn.kind = 2`。帮助库只列出选项名称（接触搜索：等效弹性或离散弹性；法向力：Hertz 或线性），没有给出数值编码，这两个值的含义未能确认。
+  - RE 83 的说明是按等效弹性接触写的，据此推断示例用等效弹性接触【推断】。法向力用 Hertz 法还是线性法，未定。
+  - 另设线性接触刚度 `fn.c = 5·10⁸ N/m`（只在线性法中使用）和参考阻尼 `fn.dref = 1·10⁵`。
 - 文档中的对比图说明："The differences in Tx above y = 7 mm are due to the missing spin influence on the longitudinal forces in FASTSIM"。这与论文图 5 的说法一致。
 
 ### 7.6 SIMPACK 等效弹性接触与 FASTSIM 的要点（ORVD 对标时需要）【SIMPACK 文档】
@@ -296,9 +308,10 @@ Hertz 模式：
 
 ### 7.8 对复现计划的含义
 
-1. **h 的分工**：SIMPACK 自己沿公共法向计算局部距离，CONTACT 只接收逐单元的 h。对 ORVD 而言，与之对标的做法是由 ORVD 计算并导出 h。
+1. **h 的分工**：SIMPACK 自己沿公共法向计算网格点上的局部距离，CONTACT 接收逐单元的 h。对 ORVD 而言，与之对标的做法是由 ORVD 计算并导出 h。
 2. **最直接的复现路径**：在本机 SIMPACK 2021x 中运行 RE_083，并打开参数 7，为每个输出步写出 CONTACT 的 .inp 文件。
    - 这样可以得到 SIMPACK 交给 CONTACT 的全部输入，用 Fortran CONTACT 和 CONTACT-rs 分别重放，逐步对照 RE 83 的结果通道。
    - 同时还得到 SIMPACK 自己的 EEC 加 FASTSIM 结果，作为 ORVD 的 KP 加 FASTSIM 的对标。
-   - 前提：本机 SIMPACK 安装中目前没有 `partners/vortech`，需要放入 CONTACT 库；开源版本是否与 SIMPACK 2021x 的 RE 83 兼容，尚未验证。
+   - 前提：本机 SIMPACK 安装中目前没有 `partners/vortech`，需要放入 CONTACT 库；SIMPACK 一侧还需要该附加模块的 Token 许可。开源构建能否被 SIMPACK 2021x 的 RE 83 加载，尚未验证。
+   - 重放时应使用 RE_083 自带的型面文件。它们与 CONTACT `examples/` 中的版本有小差别（见 7.5）。
 3. **CONTACT-rs 需要补的输出**：按 7.4 节的通道定义补齐 A、A_adh、A_slip、p_max、τ_max、磨耗数。y_w、δ_w、Q_p、Y_p 由宿主依接触坐标系换算。
