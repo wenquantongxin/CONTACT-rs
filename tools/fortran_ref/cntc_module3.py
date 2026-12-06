@@ -73,6 +73,11 @@ def _run_in_process(case: dict) -> dict:
     if case["tang"] in (2, 3):
         from python_intfc import setreferencevelocity  # type: ignore
         setreferencevelocity(iwhe, icp, case.get("veloc", 1.0))
+        if "chi" in case:
+            # rolling direction chi [rad] and step dq [mm]; SteadyGS forces dq = dx (check_roll_stepsize)
+            from ctypes import c_double
+            cntc.cntc_dll.cntc_setrollingstepsize(c_int(iwhe), c_int(icp), c_double(case["chi"]),
+                                                  c_double(case.get("dq", case["dx"])))
     if case["norm"] == 1:
         cntc.setnormalforce(iwhe, icp, case["fn"])
     else:
@@ -125,12 +130,12 @@ def _num(s: str) -> float:
 def parse_log(text: str) -> dict:
     """Iteration counts and per-iteration history from a flow>=6 log of one case.
 
-    Returns normcg (list of NormCG iteration counts), tangcg (list of TangCG iteration counts, one per
-    call), tang_outer (list of (nadh, nslip) at the start of each TANG iteration), tang_history (list
+    Returns normcg (list of NormCG iteration counts), tangcg and stdygs (lists of TangCG / SteadyGS
+    iteration counts, one per call; SteadyGS prints its count only when it converges), tang_outer (list of (nadh, nslip) at the start of each TANG iteration), tang_history (list
     of (itcg, nadh, nslip, dif, difid) over all TangCG calls in order; dif, difid with 3 significant
     digits), norm_history likewise for NormCG, and fft_prec (whether TangCG reported the FFT-based
     preconditioner)."""
-    res = {"normcg": [], "tangcg": [], "tang_outer": [], "tang_history": [], "norm_history": [],
+    res = {"normcg": [], "tangcg": [], "stdygs": [], "tang_outer": [], "tang_history": [], "norm_history": [],
            "fft_prec": "TangCG(4): using FFT-based preconditioner" in text}
     for line in text.splitlines():
         m = _TANG_ITER.match(line)
@@ -153,6 +158,9 @@ def parse_log(text: str) -> dict:
         m = re.search(r"TangCG:\s*(\d+) iterations", line)
         if m:
             res["tangcg"].append(int(m.group(1)))
+        m = re.search(r"StdyGS:\s*(\d+) iterations", line)
+        if m:
+            res["stdygs"].append(int(m.group(1)))
     return res
 
 

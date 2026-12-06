@@ -1,0 +1,388 @@
+# 规格：稳态滚动 SteadyGS（切向阶段第二、三步：Carter 与三维稳态滚动）
+
+- 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C7）
+- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+  - `m_solvpt.f90:2326-2755`（`stdygs`），`:2779-3308`（`plstrc`），`:2759-2775`（`elmtrc`）。下文不带文件名的行号都指 m_solvpt.f90
+  - `m_stang.f90:28-517`：求解器选择 :153-184，松弛参数 :191-217，TANG 循环 :369-517
+  - `m_sdis.f90:140-202`（`check_roll_stepsize`，dq = dx），`:497-583`（`set_tang_rhs`，含 1/6 偏移）
+  - `m_leadedge.f90:92-332`（`sxbnd`；SteadyGS 下前缘放在末个接触单元之后 2·dx，因而接触单元的 facdt 都等于 1）
+  - `m_aijpj.f90:97-254`（`gf3_AijPj`），`m_gridfunc.f90:580-637`（`areas`）
+- 依赖：[specs/tangential_shift.md](tangential_shift.md) v1.1。复用其中的 `ElementState`、`TangentialSolution`、T5/T7、`AijPj1`、rms、facnel 等定义。
+- 方法来源：CONTACT 的 SteadyGS，即按滚动方向逐行扫描、以面力差 dp 为未知量的非线性块 Gauss-Seidel 法。算法细节以源码为准。
+
+## 1 问题与范围
+
+稳态滚动：物体以蠕滑率 ξ = cksi、η = ceta 和自旋 φ = cphi（rad/mm）滚过接触区，滚动方向 χ 为 0 或 π。法向解给定，求切向面力、滑移量和粘滑划分。
+
+- 每走一步 dq，刚体滑移为 W·dq。
+- 弹性位移差在前后两个时刻之差为 u(x) − u(x + dq·e_χ)，其中 e_χ 是滚动方向的单位向量。
+- 离散后用面力沿滚动方向的差 dp 表示，见 3.4 节。
+
+**范围**：对应 Fortran 在以下取值时的执行路径。
+
+| 数字/参数 | 取值 | 说明 |
+|---|---|---|
+| T | 3 | 稳态滚动 |
+| F | 0 | 蠕滑率给定 |
+| P | 2 | 无前一时刻 |
+| I | 0 | 切向面力初值为零，接触单元全部为粘着 |
+| L | 0 | 库仑摩擦，μ = fstat |
+| M | 0 | 纯弹性。plstrc 中的塑性分支对 M=0 没有作用，见 3.5 节 |
+| G | 0 | 求解器为 SteadyGS（m_stang.f90:164-165），松弛参数按 :191-217 取缺省值 |
+| K | 0 | 两体材料相同。K≠0 时右端还有一项 uvn，要用平移后的影响系数 cv，本版不实现，返回错误 |
+| χ | 0 或 π | 与之相差 0.01 rad 以内即可 |
+| dq | dx | SteadyGS 强制取 dx（check_roll_stepsize） |
+| maxout | 1 | 不做 Panagiotopoulos 往复 |
+
+**不包括**：
+- ConvexGS：接触区触及尾缘列时 Fortran 改用它（m_stang.f90:179-184），本版返回错误；
+- GDsteady（G=5）；
+- 固定松弛参数（G=3）；
+- 力控制；
+- 塑性、第三体层；
+- 速度相关摩擦；
+- K≠0。
+
+## 2 公共 API（契约）
+
+```rust
+pub mod tangential {
+    // 已有类型保持不变，以下两处改名：
+    //   TangCgIteration → TangentialIteration（字段不变；对 SteadyGS，iteration 是扫描序号）
+    //   TangentialSolution::cg_iterations → inner_iterations（各次内层求解的迭代数之和）
+
+    /// 蠕滑率（无量纲）和自旋（rad/mm）
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Creepage { pub cksi: f64, pub ceta: f64, pub cphi: f64 }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct SteadyRollingSolverParams {
+        /// SteadyGS 单次调用的扫描次数上限（Fortran 的 maxgs）
+        pub maxgs: usize,
+        /// TANG 循环的次数上限（maxin）
+        pub maxin: usize,
+        pub eps: f64,
+    }
+    // Default：maxgs 999，maxin 20，eps 1e-5（solv_init）
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct SteadyRollingProblem<'a> {
+        pub grid: UniformGrid,
+        pub x0: f64,
+        pub y0: f64,
+        /// 未平移的影响系数 cs（xshift = yshift = 0）。K 必须为 0
+        pub influence: &'a InfluenceMatrix,
+        pub shear_modulus: f64,
+        pub normal_pressure: &'a [f64],
+        pub in_contact: &'a [bool],
+        pub friction: f64,
+        pub creepage: Creepage,
+        /// 滚动方向（rad），须在 0 或 π 的 0.01 以内
+        pub chi: f64,
+        pub solver: SteadyRollingSolverParams,
+    }
+
+    pub fn solve_steady_rolling(problem: &SteadyRollingProblem)
+        -> Result<TangentialSolution, TangentialError>;
+
+    // TangentialError 增加三个变体，见第 4 节：
+    //   TrailingEdgeContact, InvalidRollingDirection, CouplingNotSupported
+}
+```
+
+- 两处改名同时适用于 `solve_shift`。
+- 输出 `sx`、`sy` 的定义统一为 **ss/dq**，即相对滑移。平移问题 dq = 1，所以 `solve_shift` 的结果不变。
+- 稳态滚动按 Fortran 输出层的算法计算：fl(fl(1.0/dq)·ss)，只在滑移单元非零。
+
+## 3 兼容语义
+
+### 3.1 记号
+
+沿用 tangential_shift.md 3.1 节：npot、ncon、C、坐标 x_i、y_i、cf、rms、facnel（单精度）、count()。另外：
+
+- **dq = dx**。
+- **(ixsta, ixinc, ixend)**：|χ| < 0.01 时为 (0, +1, mx−1)，|χ−π| < 0.01 时为 (mx−1, −1, 0)。ixsta 是尾缘列，ixinc 是滚动方向，ixend 是前缘列。
+- **单元状态**：E、H、S。Fortran 的 Plast 状态只在 3.5 节的元素求解中作为过渡出现，最终不会留下。
+- **前一单元**：i 的"前一单元"是同一行中 ix − ixinc 处的单元，记为 i−；"后一单元"是 ix + ixinc 处的单元，记为 i+。
+
+### 3.2 前置检查（m_stang.f90:131-184,191-217）
+
+1. **尾缘护带**：任一行的 ixsta 列单元属于 C 时，返回 `Err(TrailingEdgeContact)`。Fortran 在这种情况下改用 ConvexGS。
+2. **滚动方向**：χ 不在 0 或 π 的 0.01 以内时，返回 `Err(InvalidRollingDirection)`。Fortran 会把 χ 静默改为 0（m_sdis.f90:160-174），这是有意偏离，见 LEDGER L-035。
+3. **耦合**：影响系数的 (1,3)、(2,3) 平面不全为零（K≠0）时，返回 `Err(CouplingNotSupported)`。
+4. **松弛参数**：
+
+   | 条件 | (omegah, omegas) |
+   |---|---|
+   | ncon ≤ 25 | (1.0, 1.0) |
+   | dx/dy ≤ 5 | (0.9, 1.0) |
+   | dx/dy ≤ 15 | (0.8, 0.8) |
+   | 其他 | (0.8, 0.6) |
+
+   条件按表中顺序依次判断，dx/dy 以 f64 计算后比较。
+
+### 3.3 右端项（m_sdis.f90:531-579，m_stang.f90:829-928）
+
+```text
+xofs = fl(fl(cos(χ)·dq)·(1.0/6.0))，yofs = fl(fl(sin(χ)·dq)·(1.0/6.0))
+x′ = fl(x_i + xofs)，y′ = fl(y_i + yofs)
+W_ix = fl(dq · fl(fl((−y′)·cphi) + cksi))
+W_iy = fl(dq · fl(fl(x′·cphi) + ceta))
+```
+
+- 只对 C 中的单元计算，其余为 0。
+- 用到的 cos、sin 就是 f64 的 cos(χ)、sin(χ)。χ = π 时 sin 不为零，照样使用。
+- 生成器已核对：库内的 fld_wx = fl(fl(1/dq)·(−fl(dq·u_x))) 与此逐位相同（23 个算例、两次运行，只计接触单元）。
+- K=0 时 usn = uvn = 0；P=2 时 uvt = 0。所以 ws = W。
+
+### 3.4 SteadyGS（:2326-2755）
+
+**状态**：
+- 面力 p（第一次调用时为 0，后续调用沿用）；
+- 单元状态（第一次调用时 C 全为 H）；
+- dp、ss，以及本次调用的扫描计数。
+
+**行范围**：(row1st, rowlst) 由 C 按 `areas` 的规则确定，与 tangential_shift.md 3.4 节的 AijPj1 相同。由于 C 不变，它也不变。
+
+**初始化**（:2402-2446）：
+
+1. 对全部单元：
+   - 若 ix ≠ ixend：dp_i = p_i − p_{i+}；
+   - 否则 dp_i = p_i。
+
+   第一次调用时 dp 全为 0。
+
+2. facnel = `((npot as f32)/(ncon as f32)).sqrt() as f64`（:2442，单精度）。
+3. itgs = 0，dif = 2，difid = 1。
+
+**主循环**：当 dif ≥ difid 且 itgs < maxgs 时执行（:2450，注意是 ≥）。
+
+1. itgs += 1，dif = 0，nadh = nslip = 0。
+
+2. **逐元素处理**：对每一行 iy = 0..my−1，ix 从 ixsta 起按 ixinc 走到 ixend，处理 C 中的单元 i：
+
+   1. **找起点 jx**（:2476-2481）：
+      - 从 ix − ixinc 开始，只要该处为 H 且 jx ≠ ixsta，就继续后退一格；
+      - 停在第一个非 H 单元处，或停在 ixsta。
+   2. **系数**（:2485-2489）：k, l ∈ {1,2}：
+
+      ```text
+      coef_kl = fl(fl(1/G) · fl(cf(0,0,k,l) − cf(jx−ix, 0, k, l)))
+      ```
+
+      这里乘的是预先算好的 1/G（Fortran 的 ga_inv）。
+   3. **当前滑移**（:2501-2502）：k ∈ {1,2}：
+
+      ```text
+      s_k = ws_ik + AijPj(i, k, dp)
+      AijPj(i, k, dp) = fl(1/G) · Σ_jy ( Σ_{l=1,2} rowsum(jy, l) )
+      rowsum(jy, l) = Σ_{jx = max(0, row1st(jy)−1) .. min(mx−1, rowlst(jy)+1)} cf(ix−jx, iy−jy, k, l)·dp_{(jx,jy),l}
+      ```
+
+      - 累加顺序：先对 jy，再对 l，最后对 jx。即每个 (jy, l) 先求出 rowsum，再累加到 partsum。
+      - 最后乘以 1/G，得到 0 + partsum·(1/G)。
+      - 这与 tangential_shift 的 T(v) 不同：这里只用到 dp，而且按行范围求和。
+   4. **元素求解**：pr = (p_ix, p_iy)，state_i 作初始状态。按 3.5 节求得新的 pr、状态和 s。
+   5. 按新状态计数：H 计入 nadh，S 计入 nslip。
+   6. **更新量**（:2558）：dif = fl(fl(dif + (pr1 − p_ix)²) + (pr2 − p_iy)²)。
+   7. **差分更新**（:2568-2575）：
+      - dp_ix ← fl(fl(dp_ix + pr1) − p_ix)，y 分量同样；注意是先加 pr 再减旧值；
+      - p_i ← pr；
+      - ss_i ← s（3.5 节返回的 s）。
+   8. **向尾缘传播**（:2590-2609）：jx 从 ix − ixinc 起，按 −ixinc 走到 ixsta（含两端），对单元 j：
+      - j 为 H：
+        - p_j = p_{j+} + dp_j，逐分量；
+        - ptabs = √(px² + py²)，ptbnd = μ·pn_j；
+        - 若 ptabs > ptbnd：p_j ← fl(fl(p_j·ptbnd)/ptabs)，dp_j = p_j − p_{j+}。
+      - j 为 S：dp_j = p_j − p_{j+}。
+      - j 为 E 且 j+ 属于 C：dp_j = −p_{j+}。
+      - 其余情况不变。
+
+      Fortran 这里的 ptbnd 是 min(μ·pn, taucs)。M=0 时，凡是用到它的单元，taucs 都已在本轮被 plstrc 置为 1e20，所以等于 μ·pn。upls、uplv、taucs 的其余更新对 M=0 没有作用，不实现。
+
+3. **收敛量**（:2638-2640）：
+
+   ```text
+   dif = √(dif/(2·ncon))
+   difid = eps·max(1e-6, facnel·rms(p))
+   ```
+
+   若 itgs == 1，记 dif1 = dif。
+
+4. **记录**：向 history 追加 (call, itgs, nadh, nslip, dif, difid)。
+
+**退出**（:2712-2735）：
+
+```text
+conv = 1
+若 dif·dif1 ≠ 0 且 itgs > 1：conv = exp(ln(dif/dif1)/(itgs−1))
+err = dif
+info = 0
+若 itgs ≥ maxgs：info = 1；若同时 conv > 0.997：info = 2；若同时 conv > 1：info = 3
+```
+
+### 3.5 元素求解 plstrc，M=0（:2779-3308）
+
+**输入**：
+- pr = (pr1, pr2)、pn、μ、状态 el、coef、s；
+- eps、omegah、omegas。
+
+**准备**：
+
+```text
+pold = (pr1, pr2)
+g = μ·pn                       // Fortran 的 trc_bound = mus*pr(3)
+si0_1 = fl(fl(s1 − fl(c11·pr1)) − fl(c12·pr2))
+si0_2 = fl(fl(s2 − fl(c21·pr1)) − fl(c22·pr2))
+```
+
+**尝试循环**：itry 从 1 起，最多 4 次。violat 初值为 1，仍为 1 时继续下一次尝试。
+
+**H 分支**（:2912-2991）：
+
+```text
+detinv = 1/fl(fl(c11·c22) − fl(c12·c21))
+dp1 = fl(fl(fl(−c22·s1) + fl(c12·s2))·detinv)     // 用输入的 s，不是 si0
+dp2 = fl(fl(fl(c21·s1) − fl(c11·s2))·detinv)
+pr = pold + omegah·dp                              // 逐分量 fl(pold + fl(omegah·dp))
+pabs2 = √(pr1² + pr2²)
+```
+
+- 若 pabs2 ≤ g：violat = 0。
+- 否则令 pabs1 = √((pold1+dp1)² + (pold2+dp2)²)：
+  - 若 pabs1 ≤ g：pr ← fl(fl(pr·g)/pabs2)，violat = 0；
+  - 否则 violat = 1。
+- 无论哪种情况，最后都计算：
+
+  ```text
+  si_k = fl(fl(si0_k + fl(c_k1·pr1)) + fl(c_k2·pr2))
+  ```
+
+**S 分支**（:2993-3166）：
+
+1. violat = 0。
+2. 初值：
+
+   ```text
+   sabs = √(si0_1² + si0_2²)
+   pr_k = fl(fl(−g·si0_k)/sabs)
+   si 按 H 分支末尾的公式计算
+   fk1 = fl(fl(pr2·si1) − fl(pr1·si2))
+   fk2 = fl(fl(fl(pr1²) + fl(pr2²)) − fl(g²))
+   ```
+
+3. **Newton 迭代**：当 itnr == 0，或 itnr < 10 且 |fk1| + |fk2| ≥ fl(fl(1e-4·eps)·g) 时：
+
+   ```text
+   itnr += 1
+   g11 = −2·c21·pr1 − si0_2 + (c11 − c22)·pr2
+   g12 =  2·c12·pr2 + si0_1 + (c11 − c22)·pr1
+   g21 = 2·pr1，g22 = 2·pr2
+   det = g11·g22 − g12·g21
+   若 det == 0：itnr = 10，保留 pr
+   否则：
+      d1 = −(g22·fk1 − g12·fk2)/det
+      d2 = −(−g21·fk1 + g11·fk2)/det
+      pr += d
+   按初值步骤的公式重算 si、fk1、fk2
+   ```
+
+   各式按 Fortran 书写顺序从左到右计算，见 :3042-3045、:3055、:3065-3066。
+
+4. **方向松弛**（:3113-3120）：
+
+   ```text
+   a0 = atan2(pold2, pold1)，a1 = atan2(pr2, pr1)
+   da = a1 − a0；若 da < −π：da += 2π；若 da > π：da −= 2π
+   a1 = a0 + omegas·da
+   pr = (g·cos a1, g·sin a1)
+   ```
+
+5. **方向检查**（:3162-3166）：
+   - 若 |pr1| > |pr2|：pr1·si1 > 0 时 violat = 1；
+   - 否则：pr2·si2 > 0 时 violat = 1。
+
+   这里的 si 是松弛前最后一次 Newton 迭代算出的值，Fortran 不在松弛后重算。
+
+**P 分支**（:3175-3271）：M=0 时它总是得到 violat = 1。它对 pr、si、dupl 的改动都会被下一次尝试覆盖，所以 Rust 可以直接视为"violat = 1，无其他作用"。
+
+**状态转移**（:3276-3290）：若 itry ≤ 3 且 violat == 1：
+- H → S；
+- S → P；
+- P → H。
+
+因此：
+- 从 H 出发的尝试序列为 H、S、P、H；
+- 从 S 出发为 S、P、H、S；
+- 第 4 次尝试的结果无论是否违反约束都会保留。
+
+**输出**：s ← 最后执行的那个分支的 si；状态取最后的 el；pr 取最后的值。
+
+### 3.6 TANG 循环与输出
+
+TANG 循环与 tangential_shift.md 3.4 节相同。区别有三点：
+
+1. 内层求解改为 SteadyGS，返回 (itgs, err, info)；
+2. 若 info ≥ 3，记录发散；
+3. T7 之后若 info > 0，则 zready = true（m_stang.f90:511）。
+
+Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，循环还会继续，计数器从 −1 起算。这个边角行为不复现：Rust 照常计数，只报告 converged = false。
+
+**输出**：
+- px、py、state、fx、fy、mz 同 tangential_shift.md 3.5 节；
+- sx、sy 按第 2 节的定义；
+- inner_iterations = 各次 SteadyGS 的 itgs 之和；
+- converged = zready && 末次 SteadyGS 满足 dif < difid。恰好在 maxgs 时收敛的情形算作收敛；这时 Fortran 的 info = 1，只影响 TANG 循环的 zready。
+
+**空接触集**：返回零解，与平移问题相同。
+
+## 4 错误契约
+
+在 tangential_shift.md 第 4 节的基础上：
+
+| 情况 | 错误 |
+|---|---|
+| 尾缘列有接触单元 | `TrailingEdgeContact` |
+| χ 不在 0 或 π 的 0.01 以内，或不是有限值 | `InvalidRollingDirection`（非有限值时也可以返回 NonFiniteInput） |
+| (1,3)、(2,3) 平面不全为零 | `CouplingNotSupported` |
+| maxgs、maxin 为 0，或 eps 不在 (0,1) | `InvalidSolverParams` |
+
+## 5 测试与质量要求（Codex 负责）
+
+**模块内单元测试**，至少覆盖：
+
+- plstrc 的 H、S 分支，以及两条四步尝试序列（H、S、P、H 和 S、P、H、S），包括第 4 次尝试仍违反约束的情形；
+- 方向松弛跨越 ±π 时的角度回绕；
+- 起点 jx 的查找：经过一串粘着单元回退到滑移单元、外部单元，或回退到 ixsta；
+- 传播循环的四种情形；
+- χ = π 时得到 χ = 0 结果的镜像（构造关于 x 对称的网格）；
+- 四档松弛参数的选择；
+- 每个新的错误变体；
+- 改名后 `solve_shift` 的结果不变。
+
+**质量要求**：
+
+- 以下命令全部通过：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo doc --no-deps`。
+- 不引入外部依赖。
+- 单个文件不超过约 400 行。
+- rustdoc 用中文，注明 Fortran 行号。
+
+**文件分工**：`tests/`、`docs/`、`tools/` 由 Claude 负责，你不要修改。
+
+改名会使 `tests/tangential_acceptance.rs` 暂时无法编译（它用到 `cg_iterations`），这由我在验收时同步修改。你运行 cargo test 和 clippy 时，可以先在本地临时改那一处确认通过，但交付前要还原，不要留下改动。
+
+## 6 验收（Claude 负责，tests/rolling_acceptance.rs）
+
+数据在 `tests/data/rolling/`，由 `tools/fortran_ref/gen_roll_golden.py` 生成：
+- 23 个算例：二维 Carter 条带（三种网格）、三维圆形和椭圆、覆盖四档松弛参数的算例、Kalker 线性区算例、未收敛算例、触及尾缘的算例；
+- 每个算例两次运行：r1 的 eps = 1e-8，r2 的 eps = 1e-12。
+
+**容差依据**：1 ulp 输入扰动下，Fortran 自身的解最多变化 2.0e-13·qmax（r1）和 2.3e-13·qmax（r2），单元状态从未改变。沿用 100·eps 的规则，与 C4、C6 相同。
+
+| 编号 | 内容 | 判据 |
+|---|---|---|
+| T-R1 | 用 Fortran 的 pn 和接触集作输入（除 G1 外有法向场数据的全部运行） | 单元状态逐个相同；inner_iterations 相差 ≤ 1；每次扫描的 (nadh, nslip) 与日志相同；dif 只在 dif ≥ 1e-6·difid/eps 时比较，允许 0.6% 加 100·eps·qmax；\|Δq\| ≤ 100·eps·qmax；滑移单元的 sx、sy（即 ss/dq）\|Δ\| ≤ 100·eps·smax（smax 取 Fortran 输出与 W/dq 的较大者）；力与力矩同 T-T1 |
+| T-R2 | 端到端，r2：Rust NormCG（无初值）的结果送入 solve_steady_rolling，maxgs = 999 的算例 | 接触集与单元状态相同，\|Δq\| ≤ 100·eps·qmax，力同上 |
+| T-R3 | 独立的库仑条件：测试中另写一份按 dp 定义的滑移计算 | 滑移区 \|\|q\|−μpn\| ≤ 8ε·μpn；粘着区 \|q\| ≤ μpn·(1+8ε)；滑移方向和粘着区残差不劣于 Fortran 解在同一方法下的值（2 倍加 1e-12 的下限） |
+| T-R4 | 解析参照：Carter（二维）、Kalker 线性理论 C11、C22、C23（ν=0.25 的圆形接触） | 偏离解析值不超过 Fortran 的偏离 + 100·eps；Carter 偏离随网格加密不增；C11 在 48×48 上比 24×24 更接近表值 |
+| T-R5 | 错误路径 | G1 返回 TrailingEdgeContact；χ = 1 返回 InvalidRollingDirection；K≠0 返回 CouplingNotSupported |

@@ -1,0 +1,30 @@
+# steady rolling cases (T=3): creepages cksi, ceta [-], spin cphi [rad/mm], rolling direction
+# chi [rad]; normal: key of the normal solution in normal_fields.csv
+# generator: tools/fortran_ref/gen_roll_golden.py
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; library API via python_intfc (tools/fortran_ref/cntc_module3.py), one process per run
+# flags: I=0 P=2 N=1 T=3 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; dq = dx; maxgs=999 unless stated, maxin=100; r1: eps=1e-8, r2: eps=1e-12
+# date: 2026-12-06
+case,problem,normal,mu,cksi,ceta,cphi,chi,maxgs,maxin,note
+C1_carter036,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00012,0.0,0.0,0.0,999,100,Carter F/muFn = 0.36
+C2_carter064,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00024,0.0,0.0,0.0,999,100,Carter 0.64 (example)
+C3_carter091,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00042,0.0,0.0,0.0,999,100,Carter 0.91
+C4_carter_full,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00072,0.0,0.0,0.0,999,100,full slip
+C5_carter_pos,Q1_strip_dx04,Q1_strip_dx04,0.3,0.00024,0.0,0.0,0.0,999,100,opposite creepage
+C6_carter_chipi,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00024,0.0,0.0,3.141592653589793,999,100,rolling in -x
+C7_carter_dx02,Q2_strip_dx02,Q2_strip_dx02,0.3,-0.00024,0.0,0.0,0.0,999,100,refined
+C8_carter_dx01,Q3_strip_dx01,Q3_strip_dx01,0.3,-0.00024,0.0,0.0,0.0,999,100,refined twice
+D1_xi,Q4_circle,Q4_circle,0.3,0.0005,0.0,0.0,0.0,999,100,longitudinal creepage
+D2_mixed,Q4_circle,Q4_circle,0.3,0.001,0.0005,0.0002,0.0,999,100,creepages and spin
+D3_full,Q4_circle,Q4_circle,0.3,0.004,0.0,0.0,0.0,999,100,full slip
+D4_spin,Q4_circle,Q4_circle,0.3,0.0,0.0,0.0004,0.0,999,100,spin only
+D5_chipi,Q4_circle,Q4_circle,0.3,0.001,0.0005,0.0002,3.141592653589793,999,100,as D2; rolling in -x
+D6_ellipse,Q7_ellipse,Q7_ellipse,0.25,0.0008,-0.0004,0.0001,0.0,999,100,ellipse
+D7_dxdy6,Q8_dxdy6,Q8_dxdy6,0.3,0.0003,0.0001,0.0,0.0,999,100,omega 0.8 / 0.8
+D8_dxdy20,Q9_dxdy20,Q9_dxdy20,0.3,0.0003,0.0001,0.0,0.0,999,100,omega 0.8 / 0.6
+D9_small,Q10_small,Q10_small,0.3,0.0003,0.0,0.0,0.0,999,100,omega 1 / 1
+D10_maxgs10,Q4_circle,Q4_circle_maxgs10,0.3,0.001,0.0005,0.0002,0.0,10,100,maxgs = 10: NormCG and SteadyGS stop unconverged
+K1_c11,Q5_circle_nu25,Q5_circle_nu25,0.3,1e-06,0.0,0.0,0.0,999,100,Kalker linear regime: C11
+K2_c22,Q5_circle_nu25,Q5_circle_nu25,0.3,0.0,1e-06,0.0,0.0,999,100,Kalker linear regime: C22
+K3_c23,Q5_circle_nu25,Q5_circle_nu25,0.3,0.0,0.0,1e-06,0.0,999,100,Kalker linear regime: C23 (spin)
+K4_c11_n48,Q6_circle_nu25_n48,Q6_circle_nu25_n48,0.3,1e-06,0.0,0.0,0.0,999,100,C11 on 48 x 48; results only
+G1_guard,Q11_guard,Q11_guard,0.3,0.0005,0.0,0.0,0.0,999,100,ConvexGS fallback; results only
