@@ -7,7 +7,8 @@
   - 【SIMPACK 文档】SIMPACK 2021x 的帮助库 `/opt/Simpack-2021x/doc/spckdoc.qch` 中 Result Element 83 与轮轨副各章，只读提取；
   - 【示例模型】SIMPACK 用户示例 RE_083.zip（帮助库中也收录），只读查看；
   - 【CONTACT 文档】CONTACT 仓库自带的用户手册 `doc/user-guide.tex` 及其文献库 `doc/ug_contact.bib`；
-  - 【既有工作】CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/manchester_three_way/`（2026-07-10），只读引用，未重跑；
+  - 【既有工作】CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/manchester_three_way/`（2026-07-10）。用户说明它是随手生成的，未严格按手册计算，结果不可信；8.3 节已撤回对它的引用；
+  - 【运行】我在本机用 Fortran 基线构建实际运行的结果，运行目录在 contact_Assist 的 `runs/` 下；
   - 【用户】用户在对话中的说明；
   - 【推断】我的推测，附理由。
 - **时间差**：论文描述的是 2011 年的初版接口，源码是 2026 年的版本，中间有约 15 年的演进。两者要分开看。
@@ -353,33 +354,24 @@ Hertz 模式：
   - 对车轮竖向力、横向力的贡献 Qp、Yp；
   - a/b，最大几何穿透 pengeomax，相对速度等。
 
-这些都是每个接触斑的标量，没有距离网格；h 只在 RE 83 内部计算（7.2 节）。所以 CONTACT 一侧只能从 SIMPACK 的轮对状态出发，由 CONTACT 自己的 module 1 完成接触搜索，并计算 h 和蠕滑率。
+这些都是每个接触斑的一个个标量。CONTACT 求解非 Hertz 接触，需要的是潜在接触区网格上每个单元的未变形距离 h，是一个二维数组（例见 8.5 节）。它只在 RE 83 内部计算（7.2 节），SIMPACK 不导出。所以 CONTACT 一侧只能从 SIMPACK 的轮对状态出发，由 CONTACT 自己的 module 1 完成接触搜索，并计算 h 和蠕滑率。
 
 这与论文的做法有两点不同【推断】：
 
 - **几何**：论文中的 h 是 SIMPACK 沿公共法向求出的距离；这里是 module 1 自己的几何处理结果。
 - **法向条件**：RE 83 可以按接触斑传入法向力（参数 5）。module 1 只能给定轮对位置（N = 0），或给定每侧的竖向力、迭代轮对的 z（N = 1）。
 
-### 8.3 已有的工作【既有工作】
+### 8.3 撤回：benchmark_outputs 中的既有结果【用户】
 
-CONTACT 仓库中有一个未纳入版本管理的目录 `benchmark_outputs/manchester_three_way/`，生成于 2026-07-10，说明见其中的 `REPORT.md` 和 `COLUMN_MAPPING.md`。以下均引自这两份文件，我没有重跑。
+上一版本节引用了 CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/manchester_three_way/`（2026-07-10）。用户说明：该目录是用户自己随手生成的，没有严格按照手册计算，结果不可信。
 
-- **官方算例 Manchester A-2.2**（`examples/mbench_a22_left.inp`、`mbench_a22_right.inp`）：
-  - 每侧 21 个工况，每侧竖向力 10 kN；
-  - 稳态滚动 T = 3，平面接触 D = 2，网格 dx = ds = 0.2 mm；
-  - 本机重跑的计算结果与仓库的参考输出一致，只差平台标识行和计时行。
-- **RE_083 已在 SIMPACK 中运行过**（不含 RE 83）。结果在另一个项目中：`/home/yaoyao/Documents/myProjects/wheel-rail-lab/mbs_simpack/irw_4WDB/main_model/Vehicle4WDB_R300mV60kmph.output/align_with_simpack/simpack-assist.wXcBbo/RE_083`。审计从结果文件中读出 Joint 7 的状态与速率、RE 78 的 `Pair.Q`、RE 80 的 `Qp`。
-- **两种 module 1 重放**，都取 9–209 s 的 21 个状态：
-  - B1：按 SIMPACK 的状态给定轮对位置（N = 0），由 CONTACT 给出载荷和接触；
-  - B2：给定每侧的 `Pair.Q`（N = 1），由 CONTACT 求轮对的 z。
-- **记录的事实**：
-  - 实际横移只有 0–7.035 mm，不是驱动名义上的 0–10 mm；
-  - 每侧载荷约 80 kN，B2 的目标值右侧 80.000–84.153 kN、左侧 76.160–80.000 kN；
-  - 型面差别与 7.5 节相同；
-  - 右侧在第 11 个状态附近，SIMPACK 有两个接触斑。
-- **列映射**：逐项说明 CONTACT 输出与 RE 79/80 的对应关系，并标出不能直接比较的量（面积、长宽、压入量等）。
+因此撤回上一版从中引用的全部内容，包括：
+- 官方算例重跑一致的结论；
+- 在 SIMPACK 状态上的两种 module 1 重放（B1、B2）；
+- "实际横移只有 0–7.035 mm"和各侧载荷范围；
+- 列映射。
 
-该目录还涉及第三方模型 rwc_core 的对照；这次复现不用这一部分。
+该目录引用了 wheel-rail-lab 项目中 SIMPACK 运行 RE_083 的结果，其可信度同样未经确认。需要 SIMPACK 数据时，由用户在 SIMPACK 中按约定重新导出。官方算例能否在本机重现，改由我自己重跑核实，见 8.5 节。
 
 ### 8.4 对 CONTACT-rs 的含义【推断】
 
@@ -396,10 +388,26 @@ CONTACT 仓库中有一个未纳入版本管理的目录 `benchmark_outputs/manc
 
   相关 Fortran 源码约 3.2 万行（`m_wr_*`、`m_profile`、`m_varprof`、`m_spline*`、`m_grids`、`m_markers`、`m_interp*`），其中不少分支这条路径用不到。
 - 参照数据分三层：
-  1. 官方 A-2.2 算例：开源，可公开复现，适合作为进入仓库的回归算例；
-  2. B1、B2：SIMPACK 状态下的 Fortran module 1 重放，可以用现有脚本重新生成；
-  3. SIMPACK 的 RE 79、RE 80：用于论文式的对比（等效弹性加 FASTSIM 对非 Hertz），不作为数值容差的依据。
+  1. CONTACT 自带的官方算例（`examples/mbench_a22_*.inp` 及参考输出 `.ref_out`）：开源，可公开复现，适合作为进入仓库的回归算例。左轮算例已在本机重现（8.5 节）；
+  2. 按本项目的约定（`tools/fortran_ref`）自己生成的 Fortran module 1 运行结果，例如在用户从 SIMPACK 导出的轮对状态上计算；
+  3. 用户从 SIMPACK 导出的 RE 79、RE 80：用于论文式的对比（等效弹性加 FASTSIM 对非 Hertz），不作为数值容差的依据。
 - 可以分三步：
   1. 用 Fortran module 1 经库接口给出的逐接触斑数据（`cntc_getpotcontact` 的网格、`cntc_getfielddata` 的 h、`cntc_getcreepages` 的蠕滑率），检验 CONTACT-rs 现有的 module 3 求解器，暂不移植几何；
   2. 移植几何，逐单元对照 h；
-  3. 移植总力迭代与多接触斑，端到端对照 A-2.2 和 B1、B2。
+  3. 移植总力迭代与多接触斑，端到端对照官方算例和第 2 层的运行结果。
+
+### 8.5 示例：一个轮轨接触斑上的 h【运行】
+
+**重现官方算例**：用本机基线构建运行 `examples/mbench_a22_left.inp`，21 个工况，约 0.6 s。输出与官方参考 `mbench_a22_left.ref_out` 逐行比较，只有三处不同：版本行（linux64 与 win64）、参考运行的线程数说明、末尾的计时表。其余计算输出逐行相同。
+
+**取出 h**：把输入副本中第 11 个工况（横移 5 mm、摇头 12 mrad、竖向力 10 kN）的 MATFIL 由 1 改为 2，让它写出潜在接触区全部单元的结果。运行目录为 contact_Assist 的 `runs/mbench_a22_full.*`，画图脚本 `plot_h_grid.py` 也放在那里。
+
+- 潜在接触区共 49 × 43 = 2107 个单元，每个 0.2 mm × 0.2 mm，合 9.8 mm × 8.6 mm。
+- 每个单元有一个 h，即该单元中心处两表面在未变形状态下的距离。本例 h 从 0（最近点）到 0.052 mm（角上）。
+- 求得压入量 pen = 0.02232 mm。
+  - 692 个单元接触，其上 h + un = pen，un 为弹性压缩，差值在 MAT 文件的六位有效数字之内；
+  - 其余单元 h + un > pen，不接触。
+
+这个二维数组就是 CONTACT 求解一个接触斑所需的几何输入：
+- Hertz 情形下，它是二次函数 h = A·x² + B·y²；
+- 轮轨情形下，它由型面和轮对位姿算出（module 1 中为 `m_wr_undefdist.f90` 的 `wr_ud_planar`），接触斑因此不必是椭圆。
