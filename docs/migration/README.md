@@ -16,5 +16,6 @@ CONTACT 的 Fortran 到 Rust 迁移按"数值核"逐个推进。每个核都要�
 | [TANG_REPORT.md](TANG_REPORT.md) | 切向阶段闸门报告 |
 | [LOG_PERF.md](LOG_PERF.md) | 性能阶段时间线 |
 | [PERF_REPORT.md](PERF_REPORT.md) | 性能阶段闸门报告 |
+| [SIMPACK_COUPLING.md](SIMPACK_COUPLING.md) | 论文分析：CONTACT 如何接入 SIMPACK（IAVSD 2011），以及对 ORVD 接入层级的含义 |
 | [specs/](specs/) | 各个核的实现规格 |
 | [dossiers/](dossiers/) | 各个核的验证档案，说明"为什么算得对" |
