@@ -12,5 +12,7 @@ CONTACT 的 Fortran 到 Rust 迁移按"数值核"逐个推进。每个核都要�
 | [CALIBRATION_REPORT.md](CALIBRATION_REPORT.md) | 校准阶段的闸门报告：结论、卡点、待决事项 |
 | [LOG_LAYER_C.md](LOG_LAYER_C.md) | C 层时间线 |
 | [LAYER_C_REPORT.md](LAYER_C_REPORT.md) | C 层闸门报告 |
+| [LOG_TANG.md](LOG_TANG.md) | 切向阶段时间线 |
+| [TANG_REPORT.md](TANG_REPORT.md) | 切向阶段闸门报告 |
 | [specs/](specs/) | 各个核的实现规格 |
 | [dossiers/](dossiers/) | 各个核的验证档案，说明"为什么算得对" |
