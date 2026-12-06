@@ -27,9 +27,50 @@
 - 调用约定：所有参数都按引用传递，integer 为 4 字节，`eli` 返回 real(8)。【运行】已通过 ctypes 调通 `eli`、`hzcalc3d`、`bisec`。
 - 已实测的返回值：`eli(0)` 恰好为 1.0，K 和 E 都等于 π/2；`eli(1)` 恰好为 0.0，此时 K = 38.1754758413625，E = 1.0。【运行】
 
+## 复现方法
+
+以下步骤只修改所选的运行目录，不修改两个仓库。
+
+**1. 准备环境变量**
+
+```sh
+F=/home/yaoyao/Documents/myProjects/CONTACT
+export LD_LIBRARY_PATH=/home/yaoyao/anaconda3/envs/contact-oneapi/lib
+export OMP_NUM_THREADS=1
+```
+
+**2. 复现上游示例**（以 fastsim 为例）
+
+```sh
+cd <运行目录>
+cp "$F/examples/fastsim.inp" "$F/examples/fastsim.ref_out" .
+"$F/bin/contact_linux64" 2 fastsim
+diff fastsim.out fastsim.ref_out
+```
+
+预期的差异只有以下几处：
+- 版本串：本机为 linux64，ref_out 为 win64；
+- 线程数声明：ref_out 用 2 个线程；
+- 计时表；
+- 若干空行。
+
+**3. 重新生成黄金数据**（在 CONTACT-rs 仓库根目录执行）
+
+```sh
+python3 -I tools/fortran_ref/gen_hertz_golden.py --out-dir <目录> --report <目录>
+```
+
+两个参数都接受目录。生成后与 `tests/data/hertz3d/` 逐文件比较，忽略 `# date:` 行。
+
+**4. 运行 Rust 测试**
+
+先执行 `source …/contact_Assist/activate-rust.sh`，再运行 `cargo test`。若要求只读运行，用 `CARGO_TARGET_DIR` 把构建目录指到运行目录。
+
+以上步骤已由用户的 Codex 线程在 C2 中独立走通。
+
 ## 复现上游参考输出
 
-2026-12-06，在 `contact_Assist/runs/baseline_hertz/` 中运行：`OMP_NUM_THREADS=1 bin/contact_linux64 2 <name>`。【运行】
+2026-12-06，在 `contact_Assist/runs/baseline_hertz/` 中按上节第 2 步运行。【运行】
 
 | 示例 | Hertz 选项 | 耗时 | 与 ref_out 的差异 |
 |---|---|---|---|

@@ -42,7 +42,8 @@
 |---|---|---|
 | T1 | Rust 与 Fortran 的二分判定序列相同 | 各输出相对差 ≤ 16 ulp（暂定，用实测标定） |
 | T2 | 判定序列不同 | 落在 mpmath 给出的二分误差带内，并记录第一个翻转点 |
-| T3 | 与 mpmath 对照 | 二分误差带再加 4 ulp；-3 分支没有二分，≤ 8 ulp（暂定） |
+| T3 | 与"精确输入的物理解"（mpmath 的 t_\*）对照 | 相对误差 ≤ 1.05·band + 32ε。band 由 mpmath 逐例计算：曲率分支计入二分步长 2⁻ⁿ 及 eli 舍入造成的根偏移，两个分支都计入 mc 在双精度下约 2ε 的舍入。说明：极扁的半轴分支中，仅 mc 的舍入就会让 a1 偏离 t_\* 约 1.5e-8，所以这里不能用固定的 ulp 限值（2026-12-06 根据 C2 的意见修订，原写法与测试不一致） |
+| T3' | 与"同一组 double 中间量下的精确公式值"（a_\*）对照 | ≤ 8 ulp。这一项单独验证算术精度，不依赖 Fortran。依据：Fortran 对 a_\* 实测最大 6 ulp |
 | T4 | 与上游 ref_out 对照 | 相对 5e-4（ref_out 用 G12.4 格式，只有 4 位有效数字） |
 | T5 | 内部关系 | 交换输入：逐位相等（Fortran 实测：两个分支都逐位相等）<br>载荷齐次：≤ 8 ulp（Fortran 实测 1 ulp）<br>单位缩放：≤ 16 ulp（Fortran 实测 pen 为 8 ulp）<br>N=0/N=1 往返：≤ 8 ulp（Fortran 实测 1 ulp）<br>分支往返：不超过 4 倍二分误差带 |
 
@@ -54,8 +55,9 @@
 
 ## 通信通道
 
-- Claude 用 `codex exec` 派发任务：非交互模式，`-s workspace-write`，最终报告按 JSON Schema 结构化输出。
-- 用户现有的 Codex 线程只接收里程碑通知，通过 `codex queue` 发送，不加 `--resume`。
+- 从 2026-12-06 起（D-013），Claude 用 `codex queue --thread <用户线程> --message … --resume` 把任务投进用户的 Codex 线程，用户可以在应用里直接看到执行过程。
+- 每个任务的说明写明背景、文件所有权和完成信号。Codex 完成后把报告写到 `contact_Assist/orchestration/<任务>/report.json`，字段沿用同目录的 schema.json。Claude 在后台等待这个文件出现。
+- 校准阶段早期（C1、C1b）曾改用 `codex exec` 非交互会话执行，用户在自己的线程里看不到，此后不再采用。
 
 ## 文件存放
 

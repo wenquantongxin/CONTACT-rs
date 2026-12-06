@@ -1,6 +1,6 @@
 # CONTACT-rs
 
-CONTACT-rs 是一个处于起步阶段的 Rust 轮轨接触力学库。项目计划以现有 Fortran CONTACT 为数值对照，逐步实现和验证接触求解功能。首个预期使用方是 C++ 车辆动力学程序 OpenRailVehicleDynamics（ORVD），具体接入位置和调用接口待定。当前仓库提供可构建的 Cargo 库骨架，求解器尚待实现。
+CONTACT-rs 是一个处于起步阶段的 Rust 轮轨接触力学库。项目计划以现有 Fortran CONTACT 为数值对照，逐步实现和验证接触求解功能。首个预期使用方是 C++ 车辆动力学程序 OpenRailVehicleDynamics（ORVD），具体接入位置和调用接口待定。目前已实现三维 Hertz 点接触核（`contact_rs::hertz`），并与 Fortran 基线及独立的高精度参照完成了对照验收，证据见 [docs/migration/dossiers/hertz3d.md](docs/migration/dossiers/hertz3d.md)。其余求解器尚待实现，迁移进度见 [docs/migration/](docs/migration/README.md)。
 
 ## 本地开发
 

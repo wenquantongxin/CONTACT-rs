@@ -166,7 +166,8 @@ fn h0_assoc_bd_vs_oracle_and_fortran() {
     assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));
 }
 
-/// eli = (E-B)/B 的舍入误差约为一个 ε（绝对量），所以 eli 用绝对容差：对 mpmath 不超过 8ε，
+/// eli 按二进制行为计算，即 mc·D/B（规格附录 v1.1；源码写作 (E−B)/B）。用绝对容差比较：
+/// 极扁时 eli 很小，按源码写法的舍入误差约为 1ε（绝对量）。容差为：对 mpmath 不超过 8ε，
 /// 对 Fortran 不超过 16ε。K、E 对 mpmath 不超过 8 ulp，对 Fortran 不超过 16 ulp。
 #[test]
 fn h0_eli_vs_oracle_and_fortran() {
@@ -299,6 +300,38 @@ fn h1_h6_hertz3d_vs_fortran_and_truth() {
         .collect();
     keys.sort_by(|a, b| a.0.cmp(b.0));
     println!("  对真值误差 / 容差 的最大比值: {keys:?}");
+    assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));
+}
+
+/// T3'：算术精度的独立验收，与 Fortran 无关。a_* 是 mpmath 在 Fortran 的同一组 double 中间量上
+/// 计算的精确公式值：曲率分支取二分末点 x，半轴分支取 fl(1−fl(k·k))。Rust 与 Fortran 的判定
+/// 序列相同时（见 H1–H6），两者的中间量逐位相同，所以 a_* 也就是 Rust 的"无舍入"值。
+/// 容差 8 ulp 的依据：Fortran 对 a_* 的实测最大偏差为 6 ulp；C2 独立核查测得半轴分支的 Rust 最大 3 ulp。
+/// 这一项与 T2/T3 不同：T2/T3 对照的是"精确输入的物理解"，其中计入了 mc 舍入和二分步长。
+#[test]
+fn h1_h6_arithmetic_vs_oracle_at_same_intermediates() {
+    let t = Table::read("cases.csv");
+    let mut worst: HashMap<&str, f64> = HashMap::new();
+    let mut fails = Vec::new();
+    for r in &t.rows {
+        let id = t.s(r, "case");
+        let (sol, trace) = hertz::hertz3d_traced(&case_input(&t, r)).expect("合法输入");
+        if decisions_string(&trace) != t.s(r, "f_decisions") {
+            continue; // 中间量不同，a_* 不适用；这种情况由 T2 的误差带覆盖
+        }
+        for k in KEYS {
+            let want = t.f(r, &format!("a_{k}"));
+            let u = ulps(get(&sol, k), want);
+            let w = worst.entry(k).or_insert(0.0);
+            *w = w.max(u);
+            if u > 8.0 {
+                fails.push(format!("{id} {k}: 对同中间量精确值 {u:.0} ulp（T3' 限 8）"));
+            }
+        }
+    }
+    let mut keys: Vec<_> = worst.iter().collect();
+    keys.sort_by(|a, b| a.0.cmp(b.0));
+    println!("T3' 对同中间量精确值的最大 ulp: {keys:?}");
     assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));
 }
 

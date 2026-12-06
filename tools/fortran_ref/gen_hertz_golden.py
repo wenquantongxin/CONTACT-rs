@@ -36,17 +36,42 @@ OUT_DIR = os.path.join(ROOT, "tests", "data", "hertz3d")
 EPS_HZSOL = float(ctypes.c_float(1e-9).value)  # m_hertz.f90:43, default-real literal
 E_STAR = 82000.0 / (1.0 - 0.28)                # G = 82000 N/mm^2, nu = 0.28 (fastsim.inp)
 KEYS = orc.OUT_KEYS
-BANNER = "open(linux64), $Revision: 2781 $, $Date:: 2026-06-02 (strings of bin/contact_addon_linux64.so)"
+LIB_ID = "unknown"  # set in main() from the loaded library itself
+
+
+def library_identity(path: str) -> str:
+    """Describe the Fortran library by what it contains (version banner, compiler
+    string), not by a hash (NO SHA convention)."""
+    import re
+
+    with open(path, "rb") as fh:
+        blob = fh.read()
+    banner = re.search(rb"Version: [^\x00$]*\$Revision: \d+ \$, \$Date:: [0-9-]+", blob)
+    compiler = re.search(rb"Intel\(R\) Fortran [0-9][0-9.\-]*", blob)
+    parts = [banner.group().decode(errors="replace") if banner else "version banner not found"]
+    parts.append(compiler.group().decode(errors="replace") if compiler else "compiler string not embedded")
+    return f"{os.path.basename(path)}: " + "; ".join(parts)
 
 
 def f(x) -> str:
     return repr(float(x))
 
 
+def finite_json(obj):
+    """Replace non-finite floats so the diagnostic report is strict JSON."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return repr(obj)
+    if isinstance(obj, dict):
+        return {k: finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [finite_json(v) for v in obj]
+    return obj
+
+
 def header(fh, title: str, columns: list[str]) -> None:
     fh.write(f"# {title}\n")
     fh.write("# generator: tools/fortran_ref/gen_hertz_golden.py\n")
-    fh.write(f"# fortran: CONTACT {BANNER}; built with Intel Fortran (ifx), -O3; loaded via ctypes\n")
+    fh.write(f"# fortran: CONTACT {LIB_ID}; loaded via ctypes\n")
     fh.write(f"# oracle: tools/oracle/hertz_oracle.py, mpmath {mp.__version__}, dps={mp.mp.dps}\n")
     fh.write(f"# date: {datetime.date.today().isoformat()}\n")
     fh.write(",".join(columns) + "\n")
@@ -112,7 +137,8 @@ def gen_elliptic(h: ContactHertz, rep: dict) -> None:
         rows.append([f(k), f(ef), f(kf), f(eef), f(eli_o), f(bx + dx), f(bx + mp.mpf(mc) * dx)])
         del bm, dm
     with open(os.path.join(OUT_DIR, "eli.csv"), "w") as fh:
-        header(fh, "eli(k) = (E-B)/B with K = B+D, E = B+mc*D, mc = 1-k*k (double)",
+        header(fh, "eli(k) = mc*D/B as computed by the compiled Fortran (source writes (E-B)/B, "
+                   "see spec addendum v1.1), K = B+D, E = B+mc*D, mc = 1-k*k (double)",
                ["k", "fortran_eli", "fortran_k", "fortran_e", "oracle_eli", "oracle_k", "oracle_e"])
         for r in rows:
             fh.write(",".join(r) + "\n")
@@ -176,7 +202,7 @@ def gen_cases(h: ContactHertz, rep: dict) -> None:
     cols = ["case", "group", "ipotcn", "norm", "e_star", "epshz", "a1_in", "b1_in", "aa_in", "bb_in",
             "pen_in", "fn_in"]
     cols += [f"f_{k}" for k in KEYS] + ["f_x", "f_decisions"]
-    cols += [f"t_{k}" for k in KEYS] + [f"band_{k}" for k in KEYS]
+    cols += [f"t_{k}" for k in KEYS] + [f"band_{k}" for k in KEYS] + [f"a_{k}" for k in KEYS]
     worst_arith: dict[str, float] = {}
     worst_truth: dict[str, float] = {}
     rows = []
@@ -208,11 +234,12 @@ def gen_cases(h: ContactHertz, rep: dict) -> None:
         row = [c["id"], c["group"], str(c["ipotcn"]), str(c["norm"]), f(c["e_star"]), f(c["eps"]),
                f(c["a1"]), f(c["b1"]), f(c["aa"]), f(c["bb"]), f(c["pen"]), f(c["fn"])]
         row += [f(fo[k]) for k in KEYS] + [x, dec]
-        row += [f(tr[k]) for k in KEYS] + [f(bd[k]) for k in KEYS]
+        row += [f(tr[k]) for k in KEYS] + [f(bd[k]) for k in KEYS] + [f(arith[k]) for k in KEYS]
         rows.append(row)
     with open(os.path.join(OUT_DIR, "cases.csv"), "w") as fh:
-        header(fh, "hzcalc3d cases H1-H6 (f_* Fortran outputs, t_* exact truth, band_* relative "
-                   "spread of truth under bisection step and mc rounding)", cols)
+        header(fh, "hzcalc3d cases H1-H6 (f_* Fortran outputs, t_* exact truth for the exact inputs, "
+                   "band_* relative spread of t_* under bisection step and mc rounding, a_* exact "
+                   "formulas at the Fortran double intermediates: bisection x or fl(1-fl(k*k)))", cols)
         for r in rows:
             fh.write(",".join(r) + "\n")
     rep["cases"] = len(rows)
@@ -341,14 +368,16 @@ def main() -> None:
     OUT_DIR = args.out_dir
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)
+    global LIB_ID
     h = ContactHertz()
-    rep: dict = {"library": h.path, "eps_hzsol": EPS_HZSOL, "e_star": E_STAR}
+    LIB_ID = library_identity(h.path)
+    rep: dict = {"library": h.path, "library_identity": LIB_ID, "eps_hzsol": EPS_HZSOL, "e_star": E_STAR}
     gen_elliptic(h, rep)
     gen_cases(h, rep)
     gen_aspect(h, rep)
     gen_invalid(rep, args.report)
     with open(os.path.join(args.report, "report.json"), "w") as fh:
-        json.dump(rep, fh, indent=2, default=str)
+        json.dump(finite_json(rep), fh, indent=2, default=str, allow_nan=False)
     print(json.dumps({k: v for k, v in rep.items() if k != "invalid"}, indent=2, default=str))
     print({k: v["behavior"] for k, v in rep["invalid"].items()})
 
