@@ -4,6 +4,8 @@
 - **证据标注**：
   - 【论文】论文原文；
   - 【源码】本机 CONTACT 仓库（版本标识 "open(linux64), Revision 2781, 2026-06-02"），只读；
+  - 【SIMPACK 文档】SIMPACK 2021x 的帮助库 `/opt/Simpack-2021x/doc/spckdoc.qch` 中 Result Element 83 与轮轨副各章，只读提取；
+  - 【示例模型】SIMPACK 用户示例 RE_083.zip（帮助库中也收录），只读查看；
   - 【推断】我的推测，附理由。
 - **时间差**：论文描述的是 2011 年的初版接口，源码是 2026 年的版本，中间有约 15 年的演进。两者要分开看。
 - **日期**：2026-12-06，Claude 撰写。
@@ -19,10 +21,10 @@
 - 这相当于 CONTACT 的 **module 3（单接触斑的基本问题）**，以库的形式（"CONTACT add-on"）调用。
 - 当时只在 SIMPACK 的**结果计算步**（论文称"后处理模式"）中调用。CONTACT 的结果用于展示、轮轨疲劳和磨耗分析，不反馈到动力学积分；积分仍用等效弹性法加 Hertz 和 FASTSIM。
 
-**今天的源码**：接口已经演进到 **module 1（轮轨接触）**。
+**今天的源码**（另见第 7 节的修正）：接口已经演进到 **module 1（轮轨接触）**。
 - CONTACT 自己读入型面、轨道与轮对数据，做接触搜索和多接触斑求解。
 - 它以"SIMPACK 用户子程序"的形式嵌入，单位、受力物体、输入文件格式都有 SIMPACK 专用的约定。
-- 从接口设计看（灵敏度、由宿主控制的初值和时间推进），它面向的是积分回路内的调用【推断】。
+- 从接口设计看（灵敏度、由宿主控制的初值和时间推进），它为积分回路内的调用做了准备【推断】。但 SIMPACK 2021x 的官方接口（Result Element 83）仍只在测量步中调用 CONTACT，见第 7 节。
 
 **对 ORVD 的含义**：存在两个接入层级。
 - **层级 A**：ORVD 自己做接触搜索，CONTACT-rs 作单接触斑求解器，对应论文中的 2011 年做法。CONTACT-rs 现有的核已覆盖大部分需要。
@@ -157,7 +159,8 @@ Hertz 模式：
 |---|---|---|---|---|
 | 2011 年（论文） | 结果计算步，即按固定输出步长的后处理【论文】 | 单向：SIMPACK → CONTACT → 展示、疲劳、磨耗 | SIMPACK（等效弹性法） | module 3 |
 | 论文的计划 | 动力学积分内部，每次求右端项时都调用，要求给定压入量【论文】 | 双向：力回到运动方程 | 论文未说明 | — |
-| 今天的源码 | SIMPACK 用户子程序【源码】；从接口设计看是积分回路内的力元【推断】 | 双向 | CONTACT（module 1） | module 1（其中每个接触斑仍按 module 3 的方法求解） |
+| SIMPACK 2021x 官方接口 | Result Element 83，测量步【SIMPACK 文档】 | 单向 | SIMPACK（等效弹性法），CONTACT 只做非 Hertz 计算 | 逐接触斑的非 Hertz 计算，与 2011 年的非 Hertz 模式一致 |
+| CONTACT 源码中的另一条路径 | "Simpack 用户子程序"的 module 1 入口【源码】；SIMPACK 2021x 文档未提及其宿主一侧【第 7.7 节】 | 双向【推断】 | CONTACT（module 1） | module 1（其中每个接触斑仍按 module 3 的方法求解） |
 
 **积分回路内调用的代价**【推断】：
 - 变步长积分器每秒物理时间可能调用成百上千次，每个车轮一次。论文因此把"大幅提速"列为前提。
@@ -193,3 +196,109 @@ Hertz 模式：
 - SIMPACK 内部的调用位置（Result Element、用户力元）是根据接口命名和论文描述推断的，需要 SIMPACK 的文档或其用户子程序样例来证实。
 - 论文没有说明 2011 年 CONTACT 的求解器版本和控制数字（如 T、B、I 的取值）。"T = 3 稳态滚动"是根据"给定蠕滑率、输出局部滑移速度"推断的。
 - 今天 SIMPACK 是否仍保留论文中的 module 3 后处理用法，从 CONTACT 源码看不出来。但两套接口（module 3 和 module 1）在库中并存。
+
+## 7 SIMPACK 2021x 文档与示例模型 RE_083 的证据
+
+本节在用户提供示例模型 RE_083.zip 后补充（2026-12-06）。示例模型解压在 contact_Assist 外的临时目录，只读查看；帮助库按 SQLite 只读打开，提取 Result Element 83 与轮轨副相关的 13 个页面。
+
+### 7.1 RE 83 的定位【SIMPACK 文档】
+
+- "Simpack Interface to Kalker Contact" 是 SIMPACK Rail 的附加模块，许可功能只有一项：**Result Element 83**。
+- 它需要 VORtech 提供的 CONTACT 库，放在 `<安装目录>/partners/vortech/contact/<平台>/contact_addon.dll`（平台为 win64 或 linux64），不需要完整安装 CONTACT。这就是我们用作基线的那个库。
+- 原文："This Result Element calls the CONTACT software during the Measurements for recalculating the contact patches found by the Simpack rail-wheel contact during the previous Time Integration. It uses the non-Hertzian quasistatic analysis provided by CONTACT."
+- 原文："The CONTACT algorithm is slow compared to the specialized multibody approaches used in Simpack. This is the reason why CONTACT is not (yet) available for the actual simulation but only for the Measurements."
+- 每个轮轨副要单独定义一个 RE 83。
+
+这直接证实了第 3.1 节对 `ire`（"result element ID"）的推断。
+
+### 7.2 每个输出步传给 CONTACT 的数据【SIMPACK 文档】
+
+时间积分中只用 SIMPACK 自带的轮轨接触。到测量步时，RE 83 才在每个输出步把下列数据交给 CONTACT：
+
+1. 该轮轨副的接触斑数；
+2. 各接触斑的接触参考位置；
+3. 接触斑尺寸（宽度和长度）；
+4. 压入量，或法向力；
+5. 接触斑周围钢轨与车轮表面的局部空间距离；
+6. 几何与材料参数，以及其他 CONTACT 参数。
+
+**潜在接触区**：CONTACT 自动取一个比 SIMPACK 接触斑大得多的潜在接触区，放大倍数即"Area safety factor"。
+
+**局部距离的算法**（"Notes on Usage"）：在网格点上沿钢轨与车轮表面的公共法向求距离。找不到公共法向的点，会给出"impossible distance evaluation"的提示信息。也就是说，**未变形距离 h 由 SIMPACK 计算**，CONTACT 只接收逐单元的 h。
+
+**多接触斑**：潜在接触区可能盖住多个 SIMPACK 接触斑，有两种处理：
+- **分离**：每个接触斑单独计算，删去不属于本斑的穿透；
+- **合并**：把相近的接触斑放在同一个潜在接触区中一起计算。文档推荐合并，代价是 CONTACT 的接触斑数可能与 SIMPACK 不同。
+
+**法向**：可以传 SIMPACK 的等效压入量，由 CONTACT 求法向力；也可以传 SIMPACK 的法向力，由 CONTACT 反求压入量（N = 1）。文档推荐后者："a little slower but more realistic"。
+
+### 7.3 RE 83 的参数【SIMPACK 文档】，及示例模型中的取值【示例模型】
+
+| 编号 | 含义 | 示例取值 |
+|---|---|---|
+| 1 | 所属轮轨副 | `$RWP_Right` / `$RWP_Left` |
+| 4 | 潜在接触区的离散步长 dx = dy | 0.5 mm |
+| 5 | 法向输入：压入量，或总法向力（推荐） | 1【推断：即总法向力】 |
+| 6 | 面积放大系数 f_A，推荐 4 至 5 | 4.2 |
+| 7 | 是否为每个输出步写出 CONTACT 的 .inp 文件，便于单独重算 | 未设 |
+| 8–10 | CONTACT 的 FLOW、OUTPUT、MATFIL 标志 | OUTPUT = 0 |
+| 15 | 多接触斑处理：分离或合并（推荐） | 1【推断：即合并】 |
+| 16、17 | 合并的距离阈值 Δy_w 与接触角阈值 Δδ_w | 1 mm、1 rad |
+| 20–23 | GNUPLOT 输出：距离、表面速度、法向与切向表面应力 | 未设 |
+
+### 7.4 RE 83 的结果通道【SIMPACK 文档】
+
+每个接触斑 20 个通道，最多 8 个接触斑。
+
+| 通道 | 量 | 说明 |
+|---|---|---|
+| 1 | N | 法向力。视参数 5 而定，是 CONTACT 的输入或输出 |
+| 2、3、4 | Tx、Ty、Mz | 纵向、横向蠕滑力，绕接触法向的蠕滑力矩 |
+| 5、6 | y_w、δ_w | 车轮型面坐标系中的横向接触位置和接触角 |
+| 7、8、9 | A、A_adh、A_slip | 实际（非椭圆）接触斑面积，粘着区与滑移区面积 |
+| 10、11 | p_max、τ_max | 最大压力、最大剪应力（纯弹性） |
+| 12 | 磨耗数 | 逐单元计算蠕滑率与切向力的点积并求和 |
+| 13 | p | 最大压入量 |
+| 14、15 | Q_p、Y_p | 该接触斑对车轮竖向力 Q 和横向力 Y 的贡献 |
+| 20 | t_W | CONTACT 的计算用时；−1 表示失败、本步无结果 |
+
+### 7.5 示例模型就是论文的算例 2【示例模型】【SIMPACK 文档】
+
+- 文档："The example model is derived from the Manchester Contact Benchmark, case 2–2"。驱动轮对横移和摇头，左右轮都在 SIMPACK 与 CONTACT 之间对比。
+- 模型数据：
+  - 轮对载荷 `$_WheelsetForce = 160000 N`，即论文所说的 16 t；
+  - E = 2.1·10¹¹ Pa、ν = 0.28、μ = 0.3；
+  - 名义滚动圆半径 460 mm，轮背距 1360 mm，轨距 1435 mm（测量点在 14 mm 处）；
+  - 钢轨型面 `MBench_UIC60_v3.prr`、车轮型面 `MBench_S1002_v3.prw`，与 CONTACT `examples/` 中的同名文件同一版本；
+  - 直线轨道。
+- 驱动：阶跃函数每 10 s 升一级，横移每级 0.5 mm、摇头每级 1.2 mrad，共 20 级，到 10 mm 和 24 mrad。测量从 9 s 开始，落在每一级保持段的末尾，即准静态点。
+- 动力学一侧：FASTSIM（轮轨接触类型 6，初始网格 mx = my = 11）；法向用等效弹性接触，`rwpair.fn.kind = 2`【推断：Hertz 法】，参考刚度 5·10⁸ N/m，参考阻尼 1·10⁵。
+- 文档中的对比图说明："The differences in Tx above y = 7 mm are due to the missing spin influence on the longitudinal forces in FASTSIM"。这与论文图 5 的说法一致。
+
+### 7.6 SIMPACK 等效弹性接触与 FASTSIM 的要点（ORVD 对标时需要）【SIMPACK 文档】
+
+- **接触搜索**（力元 78）：在钢轨型面参考坐标的 y/z 平面内，找钢轨轮廓与车轮外廓的相交区。车轮外廓随摇头角而变，大摇头角时出现的"钩"被忽略。
+- **等效弹性接触**：引用 [Vollebregt2011a]，即本文。
+  - 每个连续的相交区换成一个等效椭圆，力与面积都与实际接触斑可比；
+  - 等效压入量是与等效椭圆相配的合成值，再乘以 1/0.55；
+  - 法向力可选 Hertz 公式 N = f(a, b, p_eqv, E*, ν)（推荐），或线性刚度 N = c·p_eqv；
+  - 另加阻尼，按 d = d_ref·c/c_ref 随刚度缩放，c_ref = 5·10⁸ N/m；法向力限制为非负。
+- **接触参考点**：取穿透截面积的形心。
+- **接触坐标系**：x 沿钢轨，y 沿型面切向，z 为型面在参考点处的法向；车轮接触坐标系的 z 轴与之重合。
+- **FASTSIM**：在椭圆内划 mx×my 网格，自旋极点在接触斑内时，在其附近沿横向加密；不计算 Mz（置零）。
+
+### 7.7 对先前推断的修正
+
+- 第 1、3.3、4 节曾把 CONTACT 源码中的"Simpack 用户子程序"入口理解为"今天的 SIMPACK 用法"。
+- SIMPACK 2021x 的文档表明，官方产品 RE 83 仍然只在测量步中调用 CONTACT，做的是逐接触斑的非 Hertz 计算。论文中的 Hertz 模式在文档里已经不再出现。
+- 源码中的 module 1 入口（`inp_spck`、`un_spck`、`read_simpack_profile`）在 SIMPACK 2021x 文档中没有对应的宿主一侧说明。它可能用于更新的 SIMPACK 版本，也可能用于用户自建的力元，目前无法判断。
+- 第 3.1 节对 `ire` 的推断已被证实（见 7.1）。
+
+### 7.8 对复现计划的含义
+
+1. **h 的分工**：SIMPACK 自己沿公共法向计算局部距离，CONTACT 只接收逐单元的 h。对 ORVD 而言，与之对标的做法是由 ORVD 计算并导出 h。
+2. **最直接的复现路径**：在本机 SIMPACK 2021x 中运行 RE_083，并打开参数 7，为每个输出步写出 CONTACT 的 .inp 文件。
+   - 这样可以得到 SIMPACK 交给 CONTACT 的全部输入，用 Fortran CONTACT 和 CONTACT-rs 分别重放，逐步对照 RE 83 的结果通道。
+   - 同时还得到 SIMPACK 自己的 EEC 加 FASTSIM 结果，作为 ORVD 的 KP 加 FASTSIM 的对标。
+   - 前提：本机 SIMPACK 安装中目前没有 `partners/vortech`，需要放入 CONTACT 库；开源版本是否与 SIMPACK 2021x 的 RE 83 兼容，尚未验证。
+3. **CONTACT-rs 需要补的输出**：按 7.4 节的通道定义补齐 A、A_adh、A_slip、p_max、τ_max、磨耗数。y_w、δ_w、Q_p、Y_p 由宿主依接触坐标系换算。
