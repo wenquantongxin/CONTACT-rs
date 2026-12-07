@@ -1,0 +1,11 @@
+# generator: tools/fortran_ref/gen_wr_geometry_golden.py
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90; z from an N=1 solve (Fz = 10 kN, eps 1e-5), then
+# one N=0 evaluation at that z; library output conventions (left wheel mirrored back); one process
+# per solve
+# date: 2026-12-07
+state,side,step,y_ws,yaw_ws,roll_ws,vpitch,vs,z_ws,ierror,npatch
+L11,L,11,5.0,0.011999999999999999,-0.0003554,-4.3353637,2000.0,0.0018582609401900513,0,1
+R11,R,11,5.0,0.011999999999999999,-0.0003554,-4.3353637,2000.0,0.001519286262634645,0,1
+R14,R,14,6.5,0.0156,-0.004376,-4.2748834,2000.0,-3.046792266463269,0,1
+R21,R,21,10.0,0.023999999999999997,-0.01126431,-4.2436375,2000.0,-8.266766058161714,0,1
