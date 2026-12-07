@@ -9,3 +9,4 @@ pub mod normal;
 pub mod profile;
 pub mod spline;
 pub mod tangential;
+pub mod wheelrail;

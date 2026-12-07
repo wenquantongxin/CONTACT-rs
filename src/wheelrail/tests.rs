@@ -1,0 +1,265 @@
+use super::{grid::Grid, interpolate, marker::*, *};
+use crate::{
+    profile::{Profile, ProfileKind},
+    spline::Spline2,
+};
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 2e-13, "{actual} != {expected}");
+}
+
+#[test]
+fn markers_compose_in_column_order_and_recover_euler_angles() {
+    let (roll, yaw, pitch) = (0.3, -0.4, 0.25);
+    let rot = RotMat::rx(roll) * RotMat::rz(yaw) * RotMat::ry(pitch);
+    close(rot.roll(), roll);
+    close(rot.yaw(), yaw);
+    close(rot.pitch(), pitch);
+    let parent = Marker::new(Vec3::new(7., -3., 1.), rot);
+    let child = Marker::new(Vec3::new(0.5, 4., -2.), RotMat::rz(0.8));
+    let p = Vec3::new(-1., 5., 9.);
+    let world = child.to_global(parent);
+    let g = parent.point_to_global(child.point_to_global(p));
+    for result in [
+        world.point_to_local(g),
+        world.transpose().point_to_global(g),
+        world
+            .to_local(parent)
+            .point_to_local(parent.point_to_local(g)),
+    ] {
+        close(result.x, p.x);
+        close(result.y, p.y);
+        close(result.z, p.z);
+    }
+}
+
+fn frame() -> PatchFrame {
+    PatchFrame {
+        x: 0.,
+        y: 100.,
+        z: 0.,
+        delta: 0.,
+        mx: 3,
+        my: 2,
+        xc1: -2.,
+        yc1: -0.75,
+        dx: 2.,
+        dy: 0.75,
+    }
+}
+
+#[test]
+fn warped_quadrilateral_inverts_in_both_directions_and_preserves_coverage() {
+    let a = Vec3::new(0., 0., -1.);
+    let b = Vec3::new(4., 0., 3.);
+    let c = Vec3::new(3., 4., 7.);
+    let d = Vec3::new(0., 2., -3.);
+    let grid = |x, y| {
+        Grid::new(
+            &PatchFrame {
+                xc1: x,
+                yc1: y,
+                mx: 2,
+                my: 1,
+                dx: 8.,
+                ..frame()
+            },
+            Side::Right,
+        )
+        .unwrap()
+    };
+    for nodes in [[a, b, d, c], [d, c, a, b]] {
+        // 原单元的逻辑坐标 (u,v) = (1/4,1/2)。
+        let z = interpolate::heights(&nodes, 2, &grid(0.875, 1.25)).unwrap();
+        close(z[0].unwrap(), -0.25);
+        assert_eq!(z[1], None);
+        let edge = interpolate::heights(&nodes, 2, &grid(b.x, b.y)).unwrap();
+        close(edge[0].unwrap(), b.z);
+    }
+    // 首单元退化；与它共边的第二个单元仍有解。
+    let nodes = [a, a, b, d, d, c];
+    let z = interpolate::heights(&nodes, 3, &grid(0., 1.)).unwrap();
+    close(z[0].unwrap(), -2.);
+    // 同一区域有两层正向单元时，先遇到的单元保留所有权。
+    let mut layers = Vec::new();
+    for y in [0., 1.] {
+        for (x, z) in [(0., 1.), (2., 1.), (0., 5.), (2., 5.)] {
+            layers.push(Vec3::new(x, y, z));
+        }
+    }
+    let z = interpolate::heights(&layers, 4, &grid(1., 0.5)).unwrap();
+    assert_eq!(z[0], Some(1.));
+}
+
+fn flat_profile(kind: ProfileKind) -> Profile {
+    let s = vec![-20., 0., 20.];
+    let y = if kind == ProfileKind::Rail {
+        s.clone()
+    } else {
+        vec![20., 0., -20.]
+    };
+    let z = vec![0.; 3];
+    let sections = vec![0, 2];
+    let spline = Spline2::interpolate(&s, &y, &z, &sections).unwrap();
+    Profile {
+        kind,
+        y,
+        z,
+        s,
+        sections,
+        spline,
+        max_omit: 0.,
+    }
+}
+fn track() -> TrackParams {
+    TrackParams {
+        gauge_height: 10.,
+        track_gauge: 160.,
+        cant: 0.,
+        rail_dy: 0.,
+        rail_dz: 0.,
+        rail_roll: 0.,
+    }
+}
+fn wheelset() -> WheelsetParams {
+    WheelsetParams {
+        flange_back_dist: 200.,
+        flange_back_pos: 0.,
+        nominal_radius: 16.,
+    }
+}
+
+#[test]
+fn placement_uses_canted_gauge_and_mirrors_only_the_lateral_deviations() {
+    let (rail, wheel) = (
+        flat_profile(ProfileKind::Rail),
+        flat_profile(ProfileKind::Wheel),
+    );
+    let tr = TrackParams {
+        cant: 0.1,
+        rail_roll: 0.03,
+        rail_dy: 0.75,
+        rail_dz: 0.5,
+        ..track()
+    };
+    let st = WheelsetState {
+        y: 3.,
+        z: 1.,
+        roll: -0.12,
+        yaw: 0.15,
+        pitch: 0.8,
+        ..Default::default()
+    };
+    for (side, sign) in [(Side::Left, -1.), (Side::Right, 1.)] {
+        let p = place(side, &rail, &wheel, &tr, &wheelset(), &st).unwrap();
+        let r = p.rail_in_track;
+        close(r.origin.y, 80. + 20. * tr.cant.cos() + sign * tr.rail_dy);
+        close(r.origin.z, 20. * tr.cant.sin() + tr.rail_dz);
+        close(r.rotation.roll(), -tr.cant + sign * tr.rail_roll);
+        assert_eq!(p.wheel_in_wheelset.origin, Vec3::new(0., 100., 16.));
+        let w = p.wheelset_in_track;
+        assert_eq!(w.origin, Vec3::new(0., sign * 3., -15.));
+        close(w.rotation.roll(), sign * st.roll);
+        close(w.rotation.yaw(), sign * st.yaw);
+        close(w.rotation.pitch(), 0.);
+    }
+}
+
+#[test]
+fn cylinder_on_flat_rail_has_exact_sagitta_and_signed_rigid_creepages() {
+    let (rail, wheel) = (
+        flat_profile(ProfileKind::Rail),
+        flat_profile(ProfileKind::Wheel),
+    );
+    let st = WheelsetState {
+        z: 0.25,
+        vs: 32.,
+        vpitch: -2.,
+        vy: 3.,
+        vz: 0.125,
+        vroll: 0.25,
+        vyaw: 0.5,
+        ..Default::default()
+    };
+    let pl = place(Side::Right, &rail, &wheel, &track(), &wheelset(), &st).unwrap();
+    let solve = |s: &WheelsetState| {
+        patch_geometry(
+            &pl,
+            Side::Right,
+            &rail,
+            &wheel,
+            &wheelset(),
+            s,
+            &frame(),
+            0.375,
+        )
+        .unwrap()
+    };
+    let g = solve(&st);
+    let sag = 16. - (16_f64.powi(2) - 4.).sqrt();
+    assert_eq!(g.h.len(), frame().mx * frame().my);
+    for row in g.h.chunks_exact(frame().mx) {
+        close(row[0], sag);
+        assert_eq!(row[1], 0.);
+        close(row[2], sag);
+    }
+    close(g.pen, 0.25);
+    assert_eq!(g.dq, 0.75);
+    close(g.veloc, 25.);
+    assert_eq!(g.chi, 0.);
+    close(g.cksi, 2.);
+    close(g.ceta, 0.04);
+    close(g.cphi, -0.02);
+    let rev = solve(&WheelsetState {
+        vs: -st.vs,
+        vpitch: -st.vpitch,
+        vy: -st.vy,
+        vz: -st.vz,
+        vroll: -st.vroll,
+        vyaw: -st.vyaw,
+        ..st
+    });
+    assert_eq!(rev.chi, std::f64::consts::PI);
+    close(rev.veloc, g.veloc);
+    close(rev.cksi, -g.cksi);
+    close(rev.ceta, -g.ceta);
+    close(rev.cphi, -g.cphi);
+    let slow = solve(&WheelsetState {
+        vs: 1e-6,
+        vy: 10.,
+        ..Default::default()
+    });
+    close(slow.veloc, 5e-7);
+    assert_eq!([slow.cksi, slow.ceta, slow.cphi], [0.; 3]);
+}
+
+#[test]
+fn published_rail_coordinates_recover_the_original_spline_parameter() {
+    let mut rail = flat_profile(ProfileKind::Rail);
+    rail.y[1] = -4.;
+    rail.z = vec![1., 0., 3.];
+    rail.spline = Spline2::interpolate(&rail.s, &rail.y, &rail.z, &rail.sections).unwrap();
+    let wheel = flat_profile(ProfileKind::Wheel);
+    let rail_marker = Marker::new(Vec3::new(0., 300., 1.), RotMat::rx(0.19));
+    let identity = Marker::new(Vec3::default(), RotMat::IDENTITY);
+    let pl = Placement {
+        rail_in_track: rail_marker,
+        wheelset_in_track: identity,
+        wheel_in_wheelset: identity,
+    };
+    for sr in [-17.3, -11.7, -4e-9, 0., 4e-9, 9.6, 15.4] {
+        let p = rail.spline.eval(sr, None);
+        let q = rail_marker.point_to_global(Vec3::new(0., p.y, p.z));
+        let f = PatchFrame {
+            y: q.y,
+            z: q.z,
+            delta: -0.1,
+            ..frame()
+        };
+        let l = contact_location(&pl, Side::Right, &rail, &wheel, &f).unwrap();
+        close(l[7], sr);
+        for i in [15, 16, 17, 18, 19, 20, 29, 39] {
+            assert!(l[i - 1].is_nan());
+        }
+    }
+}

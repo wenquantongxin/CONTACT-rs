@@ -126,6 +126,30 @@ impl Spline2 {
         }
     }
 
+    // m_wr_locatecp.f90:4202-4211 的参考点含回代后的 y(s)。从该坐标恢复 s 时，
+    // 在 C9 反求选中的段内再校正一步，消除第二次 Newton 的停止误差。节点处用该段的系数。
+    pub(crate) fn s_at_evaluated_y(&self, y: f64) -> Result<f64, SplineError> {
+        let s = self.s_at_y(y)?;
+        let n = self.s.len();
+        let j = locate(n, |i| self.ay[i][0], y);
+        if j == 0 || j == n {
+            return Ok(s);
+        }
+        let bounds = self.s[j - 1]..=self.s[j];
+        let t = s - self.s[j - 1];
+        let a = self.ay[j - 1];
+        let dy = slope(a, t);
+        if dy == 0. || !bounds.contains(&s) {
+            return Ok(s);
+        }
+        let refined = s + (y - value(a, t)) / dy;
+        Ok(if bounds.contains(&refined) {
+            refined
+        } else {
+            s
+        })
+    }
+
     /// 逐项复制两个下标之间的节点和系数，两端均保留（m_spline_def.f90:237-299）。
     pub fn trim(&self, first: usize, last: usize) -> Result<Self, SplineError> {
         if first > last || last >= self.s.len() {
@@ -159,7 +183,11 @@ impl Spline2 {
 
     /// 绕 (yc, zc) 旋转 roll 弧度，同时变换各阶系数（m_spline_def.f90:1715-1770）。
     pub fn rotate(&mut self, roll: f64, yc: f64, zc: f64) {
-        let (sn, cs) = roll.sin_cos();
+        self.rotate_components(roll.sin_cos(), yc, zc);
+    }
+
+    // 已知标记的旋转分量时直接使用，避免再经角度提取和三角函数。
+    pub(crate) fn rotate_components(&mut self, (sn, cs): (f64, f64), yc: f64, zc: f64) {
         for (y, z) in self.ay.iter_mut().zip(&mut self.az) {
             let (yr, zr) = (y[0] - yc, z[0] - zc);
             y[0] = yc + cs * yr - sn * zr;
