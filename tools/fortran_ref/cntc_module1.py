@@ -11,7 +11,8 @@ A case is a dict:
   side                       0 left wheel, 1 right wheel (C1 digit)
   s_ws, y_ws, z_ws, roll_ws, yaw_ws, pitch_ws   wheelset position [mm, rad] (E=2)
   vs, vy, vz, vroll, vyaw, vpitch                wheelset velocity [mm/s, rad/s]
-  fz                         prescribed vertical force [N] (N=1)
+  fz                         prescribed vertical force [N] (N=1, the default)
+  norm                       0: wheelset height z_ws prescribed instead (N=0)
   rail, wheel                profile file names (absolute paths)
   gg, nu, fstat, fkin        material (both bodies) and Coulomb friction
   dx, ds, a_sep, d_sep, d_comb, dqrel   discretisation and patch separation (ipotcn=-1)
@@ -77,7 +78,11 @@ def _run_in_process(case: dict) -> dict:
     cntc.setprofileinputfname(iwhe, c["wheel"], [-1, 2, 0], [1.0, 0.0])
     cntc.setwheelsetposition(iwhe, 2, [c["s_ws"], c["y_ws"], c["z_ws"], c["roll_ws"], c["yaw_ws"], c["pitch_ws"]])
     cntc.setwheelsetvelocity(iwhe, 2, [c["vs"], c["vy"], c["vz"], c["vroll"], c["vyaw"], c["vpitch"]])
-    cntc.setverticalforce(iwhe, c["fz"])
+    if c.get("norm", 1) == 1:
+        cntc.setverticalforce(iwhe, c["fz"])  # N = 1: the library iterates z_ws
+    else:
+        # N = 0: wheelset height z_ws as given in the position
+        cntc.setflags(iwhe, icp, np.array([CNTC["ic_norm"]], dtype=c_int), np.array([0], dtype=c_int))
     ierr = cntc.calculate(iwhe, icp)
     out = {"ierror": int(ierr)}
     npatch = int(cntc.getnumcontactpatches(iwhe))
@@ -101,6 +106,7 @@ def _run_in_process(case: dict) -> dict:
         cntc.cntc_dll.cntc_getparameters(c_int(iwhe), c_int(jcp), c_int(2), c_int(7),
                                          mat.ctypes.data_as(POINTER(c_double)))
         p.update(ga=float(mat[2]), nu=float(mat[5]), ak=float(mat[6]))
+        p["location"] = [float(v) for v in cntc.getcontactlocation(iwhe, jcp)]
         p["pen"] = float(cntc.getpenetration(iwhe, jcp))
         fn, fx, fy, mz = cntc.getcontactforces(iwhe, jcp)
         p.update(fn=float(fn), fx=float(fx), fy=float(fy), mz=float(mz))
@@ -118,6 +124,68 @@ def _run_in_process(case: dict) -> dict:
     if c["flow"] > 0 and os.path.exists(logf):
         with open(logf, errors="replace") as fh:
             out["log"] = fh.read()
+    return out
+
+
+def _profile_in_process(case: dict) -> dict:
+    """Load the rail and wheel profiles and read them back with cntc_getProfileValues, without calculate.
+
+    case: rail, wheel (paths); optional rail_iparam / wheel_iparam (default [-1, 2, 0], as test_mbench),
+    rail_rparam / wheel_rparam (default [1.0, 0.0]); side (C1, default 1); samplings: list of
+    [isampl, ds_out] (default [[-1, 1.0], [2, 1.0], [1, 0.5]]).
+    Returns per profile ("rail", "wheel"): ierror pair (itask -1) and per sampling the arrays
+    y, z (itask 1), s (itask 4), angle (itask 5); for the rail also the gauge-point values (itask 3).
+    """
+    import numpy as np
+    from ctypes import POINTER, c_double, c_int
+
+    sys.path.insert(0, CONTACT_DIR)
+    import python_intfc as cntc  # noqa: E402
+
+    c = dict(DEFAULTS, **case)
+    wrk = os.getcwd()
+    CNTC, _ifcver, ierror = cntc.initlibrary(wrk, wrk, "case", 0)
+    if ierror:
+        raise RuntimeError(f"initlibrary ierror={ierror}")
+    cntc.setglobalflags(np.array([CNTC["if_idebug"]], dtype=c_int), np.array([0], dtype=c_int))
+    iwhe, icp = 1, -1
+    cntc.initialize(iwhe, 1, wrk, 0)
+    names = ["if_units", "ic_config", "ic_discns"]
+    vals = [CNTC["un_cntc"], c.get("side", 1), 2]
+    cntc.setflags(iwhe, icp, np.array([CNTC[n] for n in names], dtype=c_int), np.array(vals, dtype=c_int))
+    cntc.settrackdimensions(iwhe, 3, [c["gauge_height"], 0.0, c["gauge_width"], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                                      0.0, 0.0])
+    cntc.setwheelsetdimensions(iwhe, 3, [c["flback_dist"], c["flback_pos"], c["nom_radius"]])
+    cntc.setprofileinputfname(iwhe, c["rail"], c.get("rail_iparam", [-1, 2, 0]), c.get("rail_rparam", [1.0, 0.0]))
+    cntc.setprofileinputfname(iwhe, c["wheel"], c.get("wheel_iparam", [-1, 2, 0]), c.get("wheel_rparam", [1.0, 0.0]))
+
+    def getvals(itask, itype, isampl, ds_out, n):
+        ip = np.array([itype, isampl], dtype=c_int)
+        rp = np.array([ds_out], dtype=c_double)
+        val = np.zeros(max(n, 1), dtype=c_double)
+        cntc.cntc_dll.cntc_getprofilevalues(c_int(iwhe), c_int(itask), c_int(2), ip.ctypes.data_as(POINTER(c_int)),
+                                            c_int(1), rp.ctypes.data_as(POINTER(c_double)), c_int(max(n, 1)),
+                                            val.ctypes.data_as(POINTER(c_double)))
+        return val
+
+    out = {}
+    for name, itype in (("rail", 0), ("wheel", 1)):
+        p: dict = {"ierror": [float(v) for v in getvals(-1, itype, 0, 1.0, 2)]}
+        p["samplings"] = []
+        for isampl, ds_out in c.get("samplings", [[-1, 1.0], [2, 1.0], [1, 0.5]]):
+            n = int(getvals(0, itype, isampl, ds_out, 1)[0])
+            entry = {"isampl": isampl, "ds_out": ds_out, "n": n}
+            if n > 0:
+                yz = getvals(1, itype, isampl, ds_out, 2 * n)
+                entry.update(y=[float(v) for v in yz[:n]], z=[float(v) for v in yz[n:]],
+                             s=[float(v) for v in getvals(4, itype, isampl, ds_out, n)],
+                             angle=[float(v) for v in getvals(5, itype, isampl, ds_out, n)])
+            p["samplings"].append(entry)
+        if itype == 0:
+            p["gauge"] = [float(v) for v in getvals(3, 0, 0, 1.0, 6)]
+        out[name] = p
+    cntc.finalize(iwhe)
+    cntc.closelibrary()
     return out
 
 
@@ -142,7 +210,8 @@ def run_isolated(case: dict, timeout: float = 600.0) -> dict:
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--child":
         with open(sys.argv[2]) as fh:
-            res = _run_in_process(json.load(fh))
+            case_in = json.load(fh)
+        res = _profile_in_process(case_in) if case_in.get("mode") == "profile" else _run_in_process(case_in)
         with open(sys.argv[3], "w") as fh:
             json.dump(res, fh)
     else:

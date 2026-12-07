@@ -1,0 +1,25 @@
+! synthetic SIMPACK profile written by tools/fortran_ref/gen_profile_golden.py
+  header.begin
+    version       =  1
+    type          =  0
+  header.end
+  spline.begin
+    approx.smooth  = +0.000000000000000e+00
+    point.dist.min = +0.000000000000000e+00
+    shift.y        = +0.000000000000000e+00
+    shift.z        = +0.000000000000000e+00
+    rotate         = +0.000000000000000e+00
+    bound.y.min    = +1.000000000000000e+00
+    bound.y.max    = +0.000000000000000e+00
+    bound.z.min    = +1.000000000000000e+00
+    bound.z.max    = +0.000000000000000e+00
+    mirror.y       = 0
+    mirror.z       = 0
+    inversion      = 0
+    units.len.f    = +1.000000000000000e+03
+    units.ang.f    = +1.000000000000000e+00
+    point.begin
+-1.4504537000E+00	3.5351654000E-03
+2.3126776000E-01	8.4530419000E-05
+    point.end
+  spline.end

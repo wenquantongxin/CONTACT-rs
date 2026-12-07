@@ -1,0 +1,32 @@
+# generator: tools/fortran_ref/gen_profile_golden.py
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# library API via python_intfc (tools/fortran_ref/cntc_module1.py, mode profile), one process per case;
+# cntc_setProfileInputFname then cntc_getProfileValues without calculate; units mm (CNTC_un_cntc)
+# date: 2026-12-07
+# code, ierror: itask -1 values (code 0 = loaded, else -32 with the profile error in ierror);
+# nodes: points after processing; file paths relative to this directory
+case,kind,file,iparam,rparam,code,ierror,nodes,note
+mbench_uic60,rail,profiles/MBench_UIC60_v3.prr,-1 2 0,1.0 0.0,0,0,495,CONTACT/examples/MBench_UIC60_v3.prr as distributed
+mbench_s1002,wheel,profiles/MBench_S1002_v3.prw,-1 2 0,1.0 0.0,0,0,399,CONTACT/examples/MBench_S1002_v3.prw as distributed
+rail_coarse,rail,profiles/rail_coarse.prr,-1 2 0,1.0 0.0,0,0,125,UIC60; every 4th point
+wheel_coarse,wheel,profiles/wheel_coarse.prw,-1 2 0,1.0 0.0,0,0,101,S1002; every 4th point
+rail_dup,rail,profiles/rail_dup.prr,-1 2 0,1.0 0.0,0,0,125,point 5e-7 mm after point 40: removed (point.dist.min = max(1e-6; 0))
+rail_close_key0,rail,profiles/rail_close_key0.prr,-1 2 0,1.0 0.0,0,0,126,point 5e-5 mm after point 40; point.dist.min = 0: kept
+rail_close_nokey,rail,profiles/rail_close_nokey.prr,-1 2 0,1.0 0.0,0,0,124,same points; no point.dist.min key: default 1e-4 removes it
+rail_zigzag,rail,profiles/rail_zigzag.prr,-1 2 0,1.0 0.0,0,0,126,zig-zag of two ~180 deg turns after point 41
+rail_kink,rail,profiles/rail_kink.prr,-1 2 0,1.0 0.0,0,0,119,45 deg corner at y=20: two spline sections
+rail_bigangle,rail,profiles/rail_bigangle.prr,-1 2 0,1.0 0.0,0,0,120,turns of 70 and 20 deg at consecutive points: large-angle arc-length correction
+rail_bound_y,rail,profiles/rail_bound_y.prr,-1 2 0,1.0 0.0,0,0,48,points outside y in [-35; 25] removed
+rail_bound_z,rail,profiles/rail_bound_z.prr,-1 2 0,1.0 0.0,0,0,125,z clamped to [0; 30]
+rail_shift,rail,profiles/rail_shift.prr,-1 2 0,1.0 0.0,0,0,125,shift.y = 1.5; shift.z = -0.25
+rail_units_m,rail,profiles/rail_units_m.prr,-1 2 0,1.0 0.0,0,0,123,coordinates in m; units.len.f = 1
+wheel_autoinv,wheel,profiles/wheel_autoinv.prw,-1 2 0,1.0 0.0,0,0,101,no inversion key: automatic inversion
+wheel_inv0,wheel,profiles/wheel_inv0.prw,-1 2 0,1.0 0.0,-32,211,0,inversion = 0 although reversed: order error
+rail_mirror_opt,rail,profiles/rail_mirror_opt.prr,-1 2 1,1.0 0.0,-32,212,0,mirrory = 1 in the call: y negated; order error
+rail_scale2,rail,profiles/rail_scale2.prr,-1 2 0,2.0 0.0,0,0,125,sclfac = 2
+rail_scale_small,rail,profiles/rail_scale_small.prr,-1 2 0,0.0001 0.0,0,0,125,sclfac <= 5e-4: unit convention used
+err_noend,rail,profiles/err_noend.prr,-1 2 0,1.0 0.0,-32,100,0,no spline.end
+err_type,rail,profiles/err_type.prr,-1 2 0,1.0 0.0,-32,112,0,header type 1 in a .prr file
+err_rotate,rail,profiles/err_rotate.prr,-1 2 0,1.0 0.0,-32,182,0,rotate != 0 is not supported
+err_short,rail,profiles/err_short.prr,-1 2 0,1.0 0.0,-32,241,0,arc length below 5 mm
+err_bowtie,rail,profiles/err_bowtie.prr,-1 2 0,1.0 0.0,-32,323,0,points 61 and 65 swapped: self-intersection
