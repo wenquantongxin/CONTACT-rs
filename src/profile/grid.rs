@@ -201,19 +201,33 @@ pub(super) fn prepare(
 
 // m_profile.f90:2986-3174。遇到首个超出半径的点停止向该侧检查。
 pub(super) fn sections(points: &[Point], opts: &ProfileOptions) -> Vec<usize> {
+    section_indices(points, opts, 1., None)
+}
+
+pub(crate) fn section_indices(
+    points: &[Point],
+    opts: &ProfileOptions,
+    scale: f64,
+    spacing: Option<(&[f64], f64)>,
+) -> Vec<usize> {
     let n = points.len();
     let mut delta = vec![0.0; n];
     for (i, p) in points.windows(3).enumerate() {
-        delta[i + 1] = turn(heading(p[1], p[2]) - heading(p[0], p[1]));
+        let direction = |a: Point, b: Point| ((b.1 - a.1) * scale).atan2(b.0 - a.0);
+        delta[i + 1] = turn(direction(p[1], p[2]) - direction(p[0], p[1]));
     }
     let mut sections = vec![0];
     for i in 1..n - 1 {
-        if delta[i].abs() <= opts.kink_high || sections.len() >= 97 {
+        let wide =
+            spacing.is_some_and(|(s, limit)| s[i] - s[i - 1] > limit || s[i + 1] - s[i] > limit);
+        if (!wide && delta[i].abs() <= opts.kink_high) || sections.len() >= 97 {
             continue;
         }
         let nearby = |j: &usize| distance2(points[i], points[*j]).sqrt() < opts.kink_width;
         let high = |j| f64::abs(delta[j]) > opts.kink_low;
-        if (1..i).rev().take_while(nearby).any(high) || (i + 1..n - 1).take_while(nearby).any(high)
+        if !wide
+            && ((1..i).rev().take_while(nearby).any(high)
+                || (i + 1..n - 1).take_while(nearby).any(high))
         {
             continue;
         }

@@ -8,31 +8,35 @@ impl Spline2 {
     /// （m_spline_def.f90:1165-1378）。多支型面可先截取。与库的常规路径相同，若 Newton 达到
     /// 上限仍使用最后一次近似。需要判定收敛时可在同一段调用 [solve_cubic_newton]。
     pub fn s_at_y(&self, y: f64) -> Result<f64, SplineError> {
-        self.invert(&self.ay, y)
+        let (lo, hi) = self
+            .top
+            .as_ref()
+            .map_or((0, self.s.len() - 1), |view| view.section(y));
+        Self::invert(&self.s[lo..=hi], &self.ay[lo..=hi], y)
     }
 
     /// 在所选单调支上由垂向坐标反求参数，与 [Self::s_at_y] 使用同一收敛约定
     /// （m_spline_def.f90:1165-1378）。
     pub fn s_at_z(&self, z: f64) -> Result<f64, SplineError> {
-        self.invert(&self.az, z)
+        Self::invert(&self.s, &self.az, z)
     }
 
-    fn invert(&self, a: &[[f64; 4]], target: f64) -> Result<f64, SplineError> {
+    fn invert(s: &[f64], a: &[[f64; 4]], target: f64) -> Result<f64, SplineError> {
         if !target.is_finite() {
             return Err(SplineError::InvalidCoordinate);
         }
-        let n = self.s.len();
+        let n = s.len();
         let seg = locate(n, |i| a[i][0], target);
         if seg == 0 {
-            return Ok(self.s[0] - 1e-9);
+            return Ok(s[0] - 1e-9);
         }
         if seg == n {
-            return Ok(self.s[n - 1] + 1e-9);
+            return Ok(s[n - 1] + 1e-9);
         }
         let i = seg - 1;
-        let root = solve_cubic_newton(a[i], a[i + 1][0], self.s[i + 1] - self.s[i], target)?;
+        let root = solve_cubic_newton(a[i], a[i + 1][0], s[i + 1] - s[i], target)?;
         // 生产路径保留 sl，包括区间外的根和达到迭代上限时的近似值。
-        Ok(self.s[i] + root.offset())
+        Ok(s[i] + root.offset())
     }
 
     /// 先定位最低节点，再在斜率指向的相邻段求 z 极小值的参数

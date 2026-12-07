@@ -1,13 +1,18 @@
-//! 轮轨放置、平面接触斑几何与稳态刚体蠕滑率（m_wr_profiles、m_wr_undefdist、m_wr_rigslip）。
+//! 等截面钢轨与旋转对称车轮的放置、平面接触搜索及稳态刚体蠕滑率
+//! （m_wr_profiles、m_wr_locatecp、m_wr_undefdist、m_wr_rigslip）。长度为 mm，角度为 rad，时间为 s。
 //!
-//! 单位采用 mm、rad 和 s。给定左右侧的库输出网格及参考点，计算平面接触（D=2）、
-//! 稳态滚动（T=3）下的几何与刚体运动学。钢轨等截面、车轮绕轴旋转对称、轨道为直线。
-//! [PatchGeometry::h] 覆盖整个矩形潜在接触区；IPLAN=4 的子斑形状由接触搜索阶段提供。
+//! 给定轮对高度，[contact_search] 返回真实接触斑与近失斑。[ContactPatch::geometry] 使用搜索保存的
+//! 参考弧长，按库的左右行序返回未变形距离，并将子斑形状外的单元置为 1e30。
+//! 已有网格及参考点时，[patch_geometry] 可计算整个矩形潜在区的未变形距离。
 mod grid;
 mod interpolate;
 pub mod marker;
 mod patch;
 mod place;
+mod search;
+pub use search::{
+    contact_search, planform_mask, ContactPatch, NearMiss, Planform, SearchParams, SearchResult,
+};
 #[cfg(test)]
 mod tests;
 use crate::{profile::ProfileError, spline::SplineError};
@@ -168,6 +173,12 @@ pub enum GeometryError {
     InvalidInput,
     /// 网格或车轮采样范围无效，或无法分配网格。
     InvalidGrid,
+    /// 车轮投影折返，裁掉的节点超过型面许可范围（m_wr_locatecp.f90:5776-5786）。
+    WheelFoldback,
+    /// 首次搜索的最深局部极小位于钢轨端点（m_wr_locatecp.f90:2685-2692）。
+    ProfileEndpoint,
+    /// 局部极小数超过 Fortran 搜索数组可用容量（m_wr_locatecp.f90:5321-5331）。
+    TooManyMinima,
     /// 钢轨量规点计算失败。
     Profile(ProfileError),
     /// 样条窗口或反求失败。

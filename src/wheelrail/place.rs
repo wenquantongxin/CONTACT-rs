@@ -73,8 +73,20 @@ pub fn contact_location(
     wheel: &Profile,
     frame: &PatchFrame,
 ) -> Result<[f64; 43], GeometryError> {
-    let sign = side.sign();
     let reference = frame.marker(side)?;
+    let (mut values, yr, yw) = location_coordinates(placement, side, frame, reference);
+    values[7] = rail.spline.s_at_evaluated_y(yr)?;
+    values[12] = wheel.spline.s_at_y(yw)?;
+    Ok(values)
+}
+
+pub(super) fn location_coordinates(
+    placement: &Placement,
+    side: Side,
+    frame: &PatchFrame,
+    reference: Marker,
+) -> ([f64; 43], f64, f64) {
+    let sign = side.sign();
     let wheel_in_track = placement.wheel_in_track();
     // 接触点在车轮中的坐标先减去轮心再旋转（vec_2loc）；反求弧长与车轮切片共用这个锚点。
     let ref_in_wheel = Marker::new(
@@ -99,8 +111,6 @@ pub fn contact_location(
         values[i..i + 3].copy_from_slice(&coords(p));
         values[i + 4] = sign * p.rotation.roll();
     }
-    values[7] = rail.spline.s_at_evaluated_y(ref_in_rail.origin.y)?;
-    values[12] = wheel.spline.s_at_y(ref_in_wheel.origin.y)?;
     values[20..23].copy_from_slice(&coords(wheel_in_track));
     values[23..28].copy_from_slice(&[
         sign * wheel_in_track.rotation.roll(),
@@ -118,5 +128,5 @@ pub fn contact_location(
         values[i + 3] = sign * p.rotation.roll();
     }
     values[37] = sign * wheel_in_wheelset.rotation.yaw();
-    Ok(values)
+    (values, ref_in_rail.origin.y, ref_in_wheel.origin.y)
 }

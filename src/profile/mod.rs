@@ -2,6 +2,7 @@
 mod arc;
 mod gauge;
 mod grid;
+pub(crate) use grid::section_indices;
 mod simpack;
 #[cfg(test)]
 mod tests;

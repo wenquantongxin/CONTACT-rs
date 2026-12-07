@@ -60,22 +60,47 @@ fn rail_heights(
     Ok(z)
 }
 
-// v1 用整个潜在区的四个边角代替搜索产生的嵌入区范围，采样锚点仍为 mpot 原点。
+// 搜索阶段保存的嵌入区边界与实际采样锚点（m_wr_undefdist.f90:273-365）。
+#[derive(Clone, Debug)]
+pub(super) struct SearchSampling {
+    pub x_track: [f64; 2],
+    pub y_track: [f64; 2],
+    pub sp: [f64; 2],
+    pub sw: f64,
+}
+
+// C10 用整个潜在区的四个边角代替搜索产生的嵌入区范围，采样锚点仍为 mpot 原点。
 fn wheel_nodes(
     wheel: &Spline2,
     wheel_in_track: Marker,
     pot: Marker,
     grid: &Grid,
     radius: f64,
+    sampling: Option<&SearchSampling>,
 ) -> Result<(Vec<Vec3>, usize), GeometryError> {
-    let center = wheel_in_track.point_to_local(pot.origin);
+    let center = if sampling.is_some() {
+        pot.to_local(wheel_in_track).origin
+    } else {
+        wheel_in_track.point_to_local(pot.origin)
+    };
     let mut xmin = f64::INFINITY;
     let mut xmax = f64::NEG_INFINITY;
     let mut ymin = f64::INFINITY;
     let mut ymax = f64::NEG_INFINITY;
-    for x in grid.x.edges() {
-        for y in grid.y.edges() {
-            let p = wheel_in_track.point_to_local(pot.point_to_global(Vec3::new(x, y, 0.)));
+    let xe = grid.x.edges();
+    let ye = grid.y.edges();
+    for (i, x) in xe.into_iter().enumerate() {
+        for (j, y) in ye.into_iter().enumerate() {
+            let point = if let Some(b) = sampling {
+                Vec3::new(
+                    b.x_track[i],
+                    b.y_track[j],
+                    pot.origin.z + b.sp[j] * pot.rotation.columns[1].z,
+                )
+            } else {
+                pot.point_to_global(Vec3::new(x, y, 0.))
+            };
+            let p = wheel_in_track.point_to_local(point);
             xmin = xmin.min(p.x);
             xmax = xmax.max(p.x);
             ymin = ymin.min(p.y);
@@ -84,7 +109,10 @@ fn wheel_nodes(
     }
     let (dx, ds) = (grid.x.step, grid.y.step);
     let sw_sta = wheel.s_at_y(ymin - 2. * ds)?;
-    let sw_mid = wheel.s_at_y(center.y)?;
+    let sw_mid = match sampling {
+        Some(b) => b.sw,
+        None => wheel.s_at_y(center.y)?,
+    };
     let sw_end = wheel.s_at_y(ymax + 2. * ds)?;
     let k1 = ((sw_sta - sw_mid) / ds).round();
     let k2 = ((sw_mid - sw_end) / ds).round();
@@ -156,22 +184,14 @@ fn kinematics(
     }
 }
 
-/// 对等截面钢轨和旋转对称车轮计算平面接触斑的 h、pen 与刚体蠕滑率。
-/// 输入和结果采用库的输出约定（m_wr_undefdist.f90:25-735、m_wr_rigslip.f90:67-428）。
-#[allow(clippy::too_many_arguments)]
-pub fn patch_geometry(
-    placement: &Placement,
-    side: Side,
-    rail: &Profile,
-    wheel: &Profile,
-    wheelset: &WheelsetParams,
+pub(super) fn validate_motion(
+    radius: f64,
     state: &WheelsetState,
-    frame: &PatchFrame,
     dqrel: f64,
-) -> Result<PatchGeometry, GeometryError> {
-    if wheelset.nominal_radius <= 0.
+) -> Result<(), GeometryError> {
+    if radius <= 0.
         || [
-            wheelset.nominal_radius,
+            radius,
             state.vs,
             state.vy,
             state.vz,
@@ -185,15 +205,57 @@ pub fn patch_geometry(
     {
         return Err(GeometryError::InvalidInput);
     }
-    let pot = frame.marker(side)?;
-    let grid = Grid::new(frame, side)?;
-    let rail_z = rail_heights(&rail.spline, pot.to_local(placement.rail_in_track), grid.y)?;
-    let (nodes, nx) = wheel_nodes(
+    Ok(())
+}
+
+/// 对等截面钢轨和旋转对称车轮计算平面接触斑的 h、pen 与刚体蠕滑率。
+/// 输入和结果采用库的输出约定（m_wr_undefdist.f90:25-735、m_wr_rigslip.f90:67-428）。
+#[allow(clippy::too_many_arguments)]
+pub fn patch_geometry(
+    placement: &Placement,
+    side: Side,
+    rail: &Profile,
+    wheel: &Profile,
+    wheelset: &WheelsetParams,
+    state: &WheelsetState,
+    frame: &PatchFrame,
+    dqrel: f64,
+) -> Result<PatchGeometry, GeometryError> {
+    validate_motion(wheelset.nominal_radius, state, dqrel)?;
+    geometry_on_grid(
+        placement,
+        side,
+        &rail.spline,
         &wheel.spline,
+        wheelset.nominal_radius,
+        state,
+        frame.marker(side)?,
+        Grid::new(frame, side)?,
+        dqrel,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn geometry_on_grid(
+    placement: &Placement,
+    side: Side,
+    rail: &Spline2,
+    wheel: &Spline2,
+    radius: f64,
+    state: &WheelsetState,
+    pot: Marker,
+    grid: Grid,
+    dqrel: f64,
+    sampling: Option<&SearchSampling>,
+) -> Result<PatchGeometry, GeometryError> {
+    let rail_z = rail_heights(rail, pot.to_local(placement.rail_in_track), grid.y)?;
+    let (nodes, nx) = wheel_nodes(
+        wheel,
         placement.wheel_in_track(),
         pot,
         &grid,
-        wheelset.nominal_radius,
+        radius,
+        sampling,
     )?;
     let wheel_z = interpolate::heights(&nodes, nx, &grid)?;
     let mut hmin: f64 = 999.;

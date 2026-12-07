@@ -3,6 +3,7 @@ mod interpolate;
 mod query;
 #[cfg(test)]
 mod tests;
+mod topview;
 
 pub use query::{solve_cubic_newton, CubicRoot};
 
@@ -32,6 +33,7 @@ pub struct Spline2 {
     s: Vec<f64>,
     ay: Vec<[f64; 4]>,
     az: Vec<[f64; 4]>,
+    top: Option<topview::TopView>,
 }
 
 /// 样条的位置及其对参数的一、二阶导数（m_spline_def.f90:579-584）。
@@ -157,6 +159,7 @@ impl Spline2 {
         }
         let range = first..=last;
         Ok(Self {
+            top: None,
             s: self.s[range.clone()].to_vec(),
             ay: self.ay[range.clone()].to_vec(),
             az: self.az[range].to_vec(),
@@ -175,6 +178,7 @@ impl Spline2 {
 
     /// 平移样条坐标，只修改常数项（m_spline_def.f90:1589-1621）。
     pub fn translate(&mut self, dy: f64, dz: f64) {
+        self.top = None;
         for (y, z) in self.ay.iter_mut().zip(&mut self.az) {
             y[0] += dy;
             z[0] += dz;
@@ -188,6 +192,7 @@ impl Spline2 {
 
     // 已知标记的旋转分量时直接使用，避免再经角度提取和三角函数。
     pub(crate) fn rotate_components(&mut self, (sn, cs): (f64, f64), yc: f64, zc: f64) {
+        self.top = None;
         for (y, z) in self.ay.iter_mut().zip(&mut self.az) {
             let (yr, zr) = (y[0] - yc, z[0] - zc);
             y[0] = yc + cs * yr - sn * zr;

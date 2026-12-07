@@ -1,6 +1,6 @@
 # 规格：轮轨接触搜索（module 1 第 2 步，任务 C11）
 
-- 版本：v1，2026-12-07，Claude 起草，交给用户的 Codex 线程实现（任务 C11）。任务期间冻结。
+- 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C11）；v1.1 为验收后的附录，见文末。
 - 决策：D-026。依赖 C9（`spline`、`profile`）与 C10（`wheelrail`），见 [wr_profile.md](wr_profile.md)、[wr_patch_geometry.md](wr_patch_geometry.md)。
 - 调研报告（只读参考，**主要依据**，详细到行号和公式）：contact_Assist 的 `orchestration/step2-survey/contact_search.md`。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
@@ -116,3 +116,25 @@ pub fn planform_mask(frame: &PatchFrame, planform: &Planform, side: Side) -> Vec
 - C9、C10 的验收测试必须照样通过。
 - 每个公开项写中文 rustdoc，注明 Fortran 位置。
 - 有意的偏离逐条写进报告的 `deviations_from_spec`。
+
+## 附录 v1.1（C11 验收后，2026-12-07）
+
+1. **标定后的判据**【运行】。实测值取自完整数据：166 个状态、169 个真实接触斑、315,786 个单元。
+
+   | 编号 | 判据 | 实测最大 |
+   |---|---|---|
+   | T-S1 | 完全相同，不变 | 接触斑数、网格大小、平面形状及其掩码全部相同 |
+   | T-S2 | ≤ 5e-12 mm 或 rad（原为 1e-12），与 C10 的 T-H2 相同 | 2.7e-12，出现在 S6.50b（有偏航、分离成两个接触斑） |
+   | T-S3 | 端到端从 ContactPatch 出发，h 含 1e30 标记逐一相同；h、pen ≤ 1e-12 mm；veloc、cksi、ceta 同 C10；cphi ≤ 2e-15 rad/mm（原为 1e-16） | h 2.3e-13、pen 3.4e-13；cphi 4.4e-16 |
+   | T-S4 | 不变 | 33 对镜像，71,899 个 h 逐位相同 |
+
+2. **误差来源**（Codex 对照，Claude 复核了量级）：
+   - C10 放置中轮对旋转矩阵的三角函数，与库的 Intel 向量化 sin/cos 相差不到 4.4e-16，经间隙函数、加权中心与接触角放大。
+   - 只把轮对旋转矩阵换成库算出的那一个，其余照旧，三组数据的全部连续量都回到 v1 判据之内：sep 组的参考点逐位相同，mbench 组最大 8.4e-13。
+   - cphi 的标定依据：参考角由 Rust 自己求出，误差约 2e-13 rad，按 vpitch·Δδ/veloc 传到 cphi，约 5e-16。C10 的 1e-16 以库的参考角为输入，不适用于这里。
+3. **接受的偏离**：
+   - 局部极小超过 1000 个时，Fortran 继续计数而不保存下标，Rust 返回错误；
+   - npot_max = 100 且两个方向恰为 10 格时 Fortran 无法再加粗网格，Rust 返回错误；
+   - 三点抛物线拟合的二次项为零时，Fortran 除以零，Rust 保留当前采样点（前两条与第三条见 LEDGER L-041）；
+   - abort_run 一律改为返回错误。
+   - 俯视图与插入的断点只作用于本次搜索持有的型面副本，不修改调用方的型面。
