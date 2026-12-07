@@ -398,6 +398,8 @@ Hertz 模式：
 
   第 1 步已于 2026-12-07 完成（D-025，[dossiers/wr_patch_replay.md](dossiers/wr_patch_replay.md)）：42 个接触斑中 41 个单区域接触斑全部一致；合并子接触斑的 1 个（IPLAN = 4）留到第 3 步（LEDGER L-037）。
 
+  第 2 步已于 2026-12-07 完成（D-026）：C9 型面与样条、C10 放置与 h、C11 接触搜索，见 dossiers/wr_profile.md、wr_patch_geometry.md、wr_contact_search.md。在 166 个状态上，从型面文件与轮对状态出发，离散结果与库完全一致，h 相差不超过 2.3e-13 mm。
+
 ### 8.5 示例：一个轮轨接触斑上的 h【运行】
 
 **重现官方算例**：用本机基线构建运行 `examples/mbench_a22_left.inp`，21 个工况，约 0.6 s。输出与官方参考 `mbench_a22_left.ref_out` 逐行比较，只有三处不同：版本行（linux64 与 win64）、参考运行的线程数说明、末尾的计时表。其余计算输出逐行相同。
