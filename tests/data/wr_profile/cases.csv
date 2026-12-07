@@ -14,8 +14,8 @@ rail_dup,rail,profiles/rail_dup.prr,-1 2 0,1.0 0.0,0,0,125,point 5e-7 mm after p
 rail_close_key0,rail,profiles/rail_close_key0.prr,-1 2 0,1.0 0.0,0,0,126,point 5e-5 mm after point 40; point.dist.min = 0: kept
 rail_close_nokey,rail,profiles/rail_close_nokey.prr,-1 2 0,1.0 0.0,0,0,124,same points; no point.dist.min key: default 1e-4 removes it
 rail_zigzag,rail,profiles/rail_zigzag.prr,-1 2 0,1.0 0.0,0,0,126,zig-zag of two ~180 deg turns after point 41
-rail_kink,rail,profiles/rail_kink.prr,-1 2 0,1.0 0.0,0,0,119,45 deg corner at y=20: two spline sections
-rail_bigangle,rail,profiles/rail_bigangle.prr,-1 2 0,1.0 0.0,0,0,120,turns of 70 and 20 deg at consecutive points: large-angle arc-length correction
+rail_kink,rail,profiles/rail_kink.prr,-1 2 0,1.0 0.0,0,0,119,45 deg corner at y=20 (node 86) is a kink; the joins with the coarse rail add kinks too
+rail_bigangle,rail,profiles/rail_bigangle.prr,-1 2 0,1.0 0.0,0,0,120,70 and 20 deg turns at nodes 86-87: no kink there but large-angle arc length; the joins add kinks
 rail_bound_y,rail,profiles/rail_bound_y.prr,-1 2 0,1.0 0.0,0,0,48,points outside y in [-35; 25] removed
 rail_bound_z,rail,profiles/rail_bound_z.prr,-1 2 0,1.0 0.0,0,0,125,z clamped to [0; 30]
 rail_shift,rail,profiles/rail_shift.prr,-1 2 0,1.0 0.0,0,0,125,shift.y = 1.5; shift.z = -0.25
@@ -29,4 +29,6 @@ err_noend,rail,profiles/err_noend.prr,-1 2 0,1.0 0.0,-32,100,0,no spline.end
 err_type,rail,profiles/err_type.prr,-1 2 0,1.0 0.0,-32,112,0,header type 1 in a .prr file
 err_rotate,rail,profiles/err_rotate.prr,-1 2 0,1.0 0.0,-32,182,0,rotate != 0 is not supported
 err_short,rail,profiles/err_short.prr,-1 2 0,1.0 0.0,-32,241,0,arc length below 5 mm
+rail_comment_end,rail,profiles/rail_comment_end.prr,-1 2 0,1.0 0.0,0,0,125,comment-only line with spline.end among the points: skipped; reading continues
+rail_trailing_end,rail,profiles/rail_trailing_end.prr,-1 2 0,1.0 0.0,0,0,31,data line 31 carries a trailing comment with spline.end: reading stops after it
 err_bowtie,rail,profiles/err_bowtie.prr,-1 2 0,1.0 0.0,-32,323,0,points 61 and 65 swapped: self-intersection

@@ -1,6 +1,6 @@
 # 规格：SIMPACK 型面的读取、处理与样条（module 1 第 2 步，任务 C9）
 
-- 版本：v1，2026-12-07，Claude 起草，交给用户的 Codex 线程实现（任务 C9）。任务期间冻结。
+- 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C9）；v1.1 为 C9 验收后的附录，见文末。
 - 决策：D-026。第 2 步的拆分见第 6 节。
 - 调研报告（只读参考，详细到行号）：contact_Assist 的 `orchestration/step2-survey/profiles.md`。另有 `contact_search.md`、`undefdist_creepage.md`，说明后续任务如何使用样条查询。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
@@ -221,3 +221,32 @@ pub mod profile {
 | C11 | 接触搜索：轨迹、间隙、嵌入区、合并与转角、参考点、潜在接触区、俯视图 | `getContactLocation`、`getPotContact`、`getNumContactPatches`；x_locate ≥ 2 时的 `dump_gap1d.m` |
 
 已证实：在 N = 1 收敛的 z 上改用 N = 0 重算，几何量与 N = 1 的最后一次求值逐位相同。`getContactLocation` 中只有第 15、17 项不同，它们是求解后的压力中心【运行】。
+
+## 附录 v1.1（C9 验收后，2026-12-07）
+
+1. **更正 3 节第 9 条中的 `spline.end` 规则**：
+   - `getnonemptyline` 先跳过空行和只有注释的行（m_readline.f90:818-836）；
+   - 只有剩下的行的原文中出现子串 `spline.end`，才结束读取（m_profile.f90:1267-1270），这包括这些行的尾注释。
+
+   v1 写成"注释里的也算"，把只有注释的行也算了进去，与 Fortran 不符。新增两个合成算例锁定这条规则：
+   - `rail_comment_end`：数据中间夹一行只有注释的 `! spline.end`，库照常读完，得 125 个节点；
+   - `rail_trailing_end`：第 31 个数据行带尾注释 `! spline.end`，库读完该行即停，得 31 个节点。
+
+   C9 交付的实现在前者上停在第 10 个点，由任务 C9b 修正。
+2. **标定后的容差**【运行】：
+   - 节点、弧长 s、采样位置与采样值、轨距点：逐位相同。C9 实测全部 0 ulp。
+   - 倾角：≤ 2 ulp(π)。
+     - 依据：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2；同一对导数下，两者的结果实测相差不超过 2 ulp（按角度自身计）。
+     - Codex 用同一组导数分别调用系统 atan2 和 SVML，逐一复现了两边的全部 5908 个角度。
+     - 实测最大 0.6 ulp(π)。
+3. **T-PF5 的判据**：
+   - 斜率连续性：|Δ| ≤ 16ε·(|f|max/h + |a1|)。依据：a1 = Δf/h − …，舍入约为 ε·|f|/h；UIC60 末端 h = 1.9e-5 mm，实测残差 3.8e-10。
+   - 曲率连续性：≤ 1e-12·max|2a2|，实测不超过 1.2e-16。
+   - 分段两端二阶导数为零。
+   - 整体顺序按库的规则：钢轨 y(1) < y(n)，车轮 y(1) > y(n)；MBench 型面另外严格单调。
+   - 合成算例的预期按实际构造更正：插入段与粗化钢轨衔接处另有折点。
+4. **接受的偏离**（C9 报告）：
+   - abort_run 一律改为返回错误；没有库错误码的 Rust 错误用 −1；
+   - L-039：Newton 二次分支未给 df_ds 赋值，Rust 取多项式导数；
+   - L-040：短型面的平均走向未赋值，Rust 用 22 点窗口；
+   - 码 121 在已知种类上不会单独返回，库同样如此。

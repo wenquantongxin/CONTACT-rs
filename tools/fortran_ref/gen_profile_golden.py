@@ -68,9 +68,10 @@ HEADER_KEYS = ["point.dist.min", "shift.y", "shift.z", "rotate", "bound.y.min", 
                "bound.z.max", "mirror.y", "mirror.z", "inversion", "units.len.f", "units.ang.f"]
 
 
-def write_simpack(path: str, ptype: int, pts, spline: dict, drop=(), end=True) -> None:
+def write_simpack(path: str, ptype: int, pts, spline: dict, drop=(), end=True, before=None, trailing=None) -> None:
     """A SIMPACK profile file. spline: values for HEADER_KEYS (missing keys use the MBench values);
-    keys listed in drop are left out of the file."""
+    keys listed in drop are left out of the file. before: {k: raw line} inserted before data point k;
+    trailing: {k: text} appended to data line k."""
     vals = {"point.dist.min": 0.0, "shift.y": 0.0, "shift.z": 0.0, "rotate": 0.0, "bound.y.min": 1.0,
             "bound.y.max": 0.0, "bound.z.min": 1.0, "bound.z.max": 0.0, "mirror.y": 0, "mirror.z": 0,
             "inversion": 0, "units.len.f": 1000.0, "units.ang.f": 1.0}
@@ -84,7 +85,10 @@ def write_simpack(path: str, ptype: int, pts, spline: dict, drop=(), end=True) -
         v = vals[k]
         lines.append(f"    {k:<14} = {v:d}" if isinstance(v, int) else f"    {k:<14} = {v:+.15e}")
     lines.append("    point.begin")
-    lines += [f"{y:.10E}\t{z:.10E}" for y, z in pts]
+    for k, (y, z) in enumerate(pts):
+        if before and k in before:
+            lines.append(before[k])
+        lines.append(f"{y:.10E}\t{z:.10E}" + ((trailing or {}).get(k, "")))
     lines.append("    point.end")
     if end:
         lines.append("  spline.end")
@@ -98,10 +102,10 @@ def synthetic_cases(pdir: str) -> list[dict]:
     wspl = {"mirror.y": 1, "inversion": 1}
     cases = []
 
-    def add(name, kind, pts, spline=None, drop=(), end=True, opts=None, note=""):
+    def add(name, kind, pts, spline=None, drop=(), end=True, opts=None, note="", before=None, trailing=None):
         ext = "prr" if kind == "rail" else "prw"
         path = os.path.join(pdir, f"{name}.{ext}")
-        write_simpack(path, 0 if kind == "rail" else 1, pts, spline or {}, drop, end)
+        write_simpack(path, 0 if kind == "rail" else 1, pts, spline or {}, drop, end, before, trailing)
         cases.append(dict(name=name, kind=kind, file=os.path.relpath(path, os.path.dirname(pdir)),
                           path=path, opts=opts or {}, note=note))
 
@@ -124,7 +128,7 @@ def synthetic_cases(pdir: str) -> list[dict]:
     leg2 = [(yc + 0.5 * i * math.cos(math.radians(45)), zc + 0.5 * i * math.sin(math.radians(45))) for i in range(9)]
     keep_lo = [p for p in rail if p[0] < yc - 4.5]
     keep_hi = [p for p in rail if p[0] > leg2[-1][0] + 0.5 and p[1] > leg2[-1][1]]
-    add("rail_kink", "rail", keep_lo + leg1 + leg2 + keep_hi, note="45 deg corner at y=20: two spline sections")
+    add("rail_kink", "rail", keep_lo + leg1 + leg2 + keep_hi, note="45 deg corner at y=20 (node 86) is a kink; the joins with the coarse rail add kinks too")
     # a 70 degree turn followed by a 20 degree turn 0.5 mm further: large angle (cos < 0.5) but no kink
     t1, t2 = math.radians(70), math.radians(90)
     legs = [(yc - 4.0 + 0.5 * i, zc) for i in range(9)]
@@ -132,7 +136,7 @@ def synthetic_cases(pdir: str) -> list[dict]:
     legs2 = [(p1[0] + 0.5 * i * math.cos(t2), p1[1] + 0.5 * i * math.sin(t2)) for i in range(1, 9)]
     hi = [p for p in rail if p[0] > legs2[-1][0] + 0.5 and p[1] > legs2[-1][1]]
     add("rail_bigangle", "rail", keep_lo + legs + [p1] + legs2 + hi,
-        note="turns of 70 and 20 deg at consecutive points: large-angle arc-length correction")
+        note="70 and 20 deg turns at nodes 86-87: no kink there but large-angle arc length; the joins add kinks")
     add("rail_bound_y", "rail", rail, {"bound.y.min": -35.0, "bound.y.max": 25.0}, note="points outside y in [-35, 25] removed")
     add("rail_bound_z", "rail", rail, {"bound.z.min": 0.0, "bound.z.max": 30.0}, note="z clamped to [0, 30]")
     add("rail_shift", "rail", rail, {"shift.y": 1.5, "shift.z": -0.25}, note="shift.y = 1.5, shift.z = -0.25")
@@ -151,6 +155,10 @@ def synthetic_cases(pdir: str) -> list[dict]:
         fh.write(txt)
     add("err_rotate", "rail", rail, {"rotate": 0.01}, note="rotate != 0 is not supported")
     add("err_short", "rail", [p for p in rail if -1.5 <= p[0] <= 1.5], note="arc length below 5 mm")
+    add("rail_comment_end", "rail", rail, before={10: "! spline.end inside a comment-only line"},
+        note="comment-only line with spline.end among the points: skipped, reading continues")
+    add("rail_trailing_end", "rail", rail, trailing={30: "   ! spline.end"},
+        note="data line 31 carries a trailing comment with spline.end: reading stops after it")
     bow = list(rail)
     bow[60], bow[64] = bow[64], bow[60]
     add("err_bowtie", "rail", bow, note="points 61 and 65 swapped: self-intersection")
