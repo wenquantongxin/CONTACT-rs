@@ -3,7 +3,6 @@
 # generator: tools/fortran_ref/gen_roll_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; library API via python_intfc (tools/fortran_ref/cntc_module3.py), one process per run
 # flags: I=0 P=2 N=1 T=3 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; dq = dx; maxgs=999 unless stated, maxin=100; r1: eps=1e-8, r2: eps=1e-12
-# date: 2026-12-06
 problem,a1,b1,mx,my,dx,dy,x0,y0,ga,nu,ak,fn,note
 Q1_strip_dx04,0.001,0.0,55,1,0.04,200.0,-1.05,0.0,82000.0,0.28,0.0,35780.0,Carter; 55 elements; as examples/carter2d.inp
 Q2_strip_dx02,0.001,0.0,109,1,0.02,200.0,-1.05,0.0,82000.0,0.28,0.0,35780.0,Carter; 109 elements

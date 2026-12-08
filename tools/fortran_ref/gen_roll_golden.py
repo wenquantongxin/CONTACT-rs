@@ -18,7 +18,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
 import math
 import os
@@ -165,7 +164,6 @@ def main() -> None:
         "(tools/fortran_ref/cntc_module3.py), one process per run",
         "# flags: I=0 P=2 N=1 T=3 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; dq = dx; "
         f"maxgs={MAXGS} unless stated, maxin={MAXIN}; r1: eps=1e-8, r2: eps=1e-12",
-        f"# date: {datetime.date.today().isoformat()}",
     ]
     report = {"cases": {}, "problems": {}}
     results_rows, field_rows, normal_rows, hist_rows = [], [], [], []

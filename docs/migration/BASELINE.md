@@ -60,7 +60,7 @@ diff fastsim.out fastsim.ref_out
 python3 -I tools/fortran_ref/gen_hertz_golden.py --out-dir <目录> --report <目录>
 ```
 
-两个参数都接受目录。生成后与 `tests/data/hertz3d/` 逐文件比较，忽略 `# date:` 行。
+两个参数都接受目录。生成的文件与 `tests/data/hertz3d/` 中的逐字节相同。
 
 **4. 运行 Rust 测试**
 

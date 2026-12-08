@@ -3,7 +3,6 @@
 # module 1 with the setup of src/test_mbench.f90; z from an N=1 solve (Fz = 10 kN, eps 1e-5), then
 # one N=0 evaluation at that z; library output conventions (left wheel mirrored back); one process
 # per solve
-# date: 2026-12-07
 state,icp,ix,iy,h
 L11,1,0,0,0.05207499205162551
 L11,1,1,0,0.050012302468591945

@@ -2,7 +2,6 @@
 # generator: tools/fortran_ref/gen_normal_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; normcg via tools/fortran_ref/drivers/drv_normcg.f90 (matvec by MKL FFT)
 # material: G=82000.0, nu=0.28, K=0
-# date: 2026-12-06
 case,i,p,contact
 N1_circle_force_n12,0,0.0,0
 N1_circle_force_n12,1,0.0,0

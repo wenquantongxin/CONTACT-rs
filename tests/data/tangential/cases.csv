@@ -2,7 +2,6 @@
 # generator: tools/fortran_ref/gen_tang_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; library API via python_intfc (tools/fortran_ref/cntc_module3.py), one process per run
 # flags: I=0 P=2 N=1 T=1 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; maxgs=999 maxin=100; r1: eps=1e-8, r2: eps=1e-12
-# date: 2026-12-06
 # normal: key of the normal solution in normal_fields.csv (the problem, or the problem solved with
 # the case's maxgs when that differs from the default)
 case,problem,normal,mu,cksi,ceta,cphi,maxgs,maxin,note

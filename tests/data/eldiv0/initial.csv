@@ -4,7 +4,6 @@
 # fn, pen: the converged normal solution
 # generator: tools/fortran_ref/gen_eldiv0_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
-# date: 2026-12-06
 source,problem,norm,load,run,eps,ncon_initial,nexter_initial,itnorm,ncon_final,fn,pen,ierror
 tangential,P1_circle,1,10000.0,r1,1e-08,432,144,9,384,10000.0,0.021115687693687255,0
 tangential,P1_circle,1,10000.0,r2,1e-12,432,144,11,384,10000.0,0.021115687693668974,0

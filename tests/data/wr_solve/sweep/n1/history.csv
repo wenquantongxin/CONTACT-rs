@@ -2,7 +2,6 @@
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
 # module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
 # Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
-# date: 2026-12-07
 # k: iterate that follows the solve (-1: N=0, no iterate); z_ws, fz, dfz_dz as printed in the
 # Brent table (8 significant digits); c0,e0 / a0,s0: initial NormCG / SteadyGS element counts;
 # c,e,itcg / a,s,itgs: final counts and iterations

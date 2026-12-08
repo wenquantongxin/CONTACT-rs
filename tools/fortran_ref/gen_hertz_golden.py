@@ -9,14 +9,13 @@ Usage (from the repository root):
   LD_LIBRARY_PATH=$ONEAPI_ENV/lib \
     python3 -I tools/fortran_ref/gen_hertz_golden.py [--report DIR] [--out-dir DIR]
 
-Regenerating into --out-dir and diffing against tests/data/hertz3d (ignoring
-the "# date:" line) checks that the committed data are reproducible.
+Regenerating into --out-dir and diffing against tests/data/hertz3d checks that the
+committed data are reproducible.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes
-import datetime
 import json
 import math
 import os
@@ -73,7 +72,6 @@ def header(fh, title: str, columns: list[str]) -> None:
     fh.write("# generator: tools/fortran_ref/gen_hertz_golden.py\n")
     fh.write(f"# fortran: CONTACT {LIB_ID}; loaded via ctypes\n")
     fh.write(f"# oracle: tools/oracle/hertz_oracle.py, mpmath {mp.__version__}, dps={mp.mp.dps}\n")
-    fh.write(f"# date: {datetime.date.today().isoformat()}\n")
     fh.write(",".join(columns) + "\n")
 
 

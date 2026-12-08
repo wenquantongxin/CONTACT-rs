@@ -15,7 +15,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
 import math
 import os
@@ -141,7 +140,6 @@ def main() -> None:
         "# generator: tools/fortran_ref/gen_inflcf_golden.py",
         f"# fortran: CONTACT {library_identity()}; elascf_pcwcns via tools/fortran_ref/drivers/drv_elascf.f90",
         f"# oracle: tools/oracle/inflcf_oracle.py, mpmath {mp.__version__}, dps={mp.mp.dps}, tanh-sinh quadrature",
-        f"# date: {datetime.date.today().isoformat()}",
     ]
     rows, stats = [], {}
     with open(os.path.join(args.out_dir, "cases.csv"), "w") as fh:

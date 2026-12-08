@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import datetime
 import math
 import os
 import sys
@@ -137,8 +136,7 @@ def main() -> None:
     os.makedirs(args.out_dir, exist_ok=True)
     stamp = ("# generator: tools/fortran_ref/gen_hertz_patch_golden.py\n"
              f"# fortran: CONTACT {library_identity()}\n"
-             "# module 3, Hertzian geometry (cntc_setHertzContact), T=3, eps 1e-5; one process per case\n"
-             f"# date: {datetime.date.today().isoformat()}\n")
+             "# module 3, Hertzian geometry (cntc_setHertzContact), T=3, eps 1e-5; one process per case\n")
     heads = {
         "cases.csv": "# p1..p5: cntc_setHertzContact params [mx, my, x, y, scale] with (x, y) = (a1, b1) for ipotcn -1,\n"
                      "# (a1, aa/bb) for -2, (aa, bb) for -3; value: fn (norm 1) or pen (norm 0); grid: cntc_getPotContact;\n"

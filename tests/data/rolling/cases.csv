@@ -3,7 +3,6 @@
 # generator: tools/fortran_ref/gen_roll_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; library API via python_intfc (tools/fortran_ref/cntc_module3.py), one process per run
 # flags: I=0 P=2 N=1 T=3 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; dq = dx; maxgs=999 unless stated, maxin=100; r1: eps=1e-8, r2: eps=1e-12
-# date: 2026-12-06
 case,problem,normal,mu,cksi,ceta,cphi,chi,maxgs,maxin,note
 C1_carter036,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00012,0.0,0.0,0.0,999,100,Carter F/muFn = 0.36
 C2_carter064,Q1_strip_dx04,Q1_strip_dx04,0.3,-0.00024,0.0,0.0,0.0,999,100,Carter 0.64 (example)

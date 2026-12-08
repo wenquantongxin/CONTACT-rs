@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import datetime
 import os
 import sys
 
@@ -102,8 +101,7 @@ def main() -> None:
     stamp = (f"# generator: tools/fortran_ref/gen_patch_force_golden.py --n0 {args.n0}\n"
              f"# fortran: CONTACT {library_identity()}\n"
              "# module 3 (N=1, T=3, eps 1e-5) on the library's module-1 patch data at the N=0 state; Fn = factor x\n"
-             "# the patch's N=0 normal force; library output conventions (left wheel mirrored back)\n"
-             f"# date: {datetime.date.today().isoformat()}\n")
+             "# the patch's N=0 normal force; library output conventions (left wheel mirrored back)\n")
     heads = {
         "cases.csv": "# c0..itgs: NormCG / SteadyGS counts from the log (flow 4), as in gen_wr_solve_golden.py\n"
                      "state,icp,factor,fn_target,ierror,pen,fn,fx,fy,mz,pmax,ptmax,carea,harea,sarea,"

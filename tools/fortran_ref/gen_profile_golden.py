@@ -21,7 +21,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import math
 import os
 import shutil
@@ -215,8 +214,7 @@ def main() -> None:
         print(f"{c['name']:18} {c['kind']:5} code {code:3d} ierror {ierr:4d} nodes {nn:4d}  {c['note']}", flush=True)
     stamp = (f"# generator: tools/fortran_ref/gen_profile_golden.py\n# fortran: CONTACT {library_identity()}\n"
              "# library API via python_intfc (tools/fortran_ref/cntc_module1.py, mode profile), one process per case;\n"
-             "# cntc_setProfileInputFname then cntc_getProfileValues without calculate; units mm (CNTC_un_cntc)\n"
-             f"# date: {datetime.date.today().isoformat()}\n")
+             "# cntc_setProfileInputFname then cntc_getProfileValues without calculate; units mm (CNTC_un_cntc)\n")
     files = {
         "cases.csv": ("# code, ierror: itask -1 values (code 0 = loaded, else -32 with the profile error in ierror);\n"
                       "# nodes: points after processing; file paths relative to this directory\n"

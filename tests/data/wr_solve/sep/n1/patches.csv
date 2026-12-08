@@ -2,7 +2,6 @@
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
 # module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
 # Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
-# date: 2026-12-07
 # gf1..gf24: cntc_getGlobalForces(icp); loc1..loc43: cntc_getContactLocation
 # subset: tools/fortran_ref/subset_wr_solve_golden.py --states S6.50b
 state,icp,mx,my,xc1,yc1,dx,dy,pen,cksi,ceta,cphi,veloc,chi,dq,xcp_pot,ycp_pot,zcp_pot,deltcp_pot,fn,fx,fy,mz,carea,harea,sarea,pmax,ptmax,gf1,gf2,gf3,gf4,gf5,gf6,gf7,gf8,gf9,gf10,gf11,gf12,gf13,gf14,gf15,gf16,gf17,gf18,gf19,gf20,gf21,gf22,gf23,gf24,loc1,loc2,loc3,loc4,loc5,loc6,loc7,loc8,loc9,loc10,loc11,loc12,loc13,loc14,loc15,loc16,loc17,loc18,loc19,loc20,loc21,loc22,loc23,loc24,loc25,loc26,loc27,loc28,loc29,loc30,loc31,loc32,loc33,loc34,loc35,loc36,loc37,loc38,loc39,loc40,loc41,loc42,loc43

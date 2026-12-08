@@ -30,7 +30,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import os
 import sys
 
@@ -90,7 +89,7 @@ def main() -> None:
     stamp = (f"# generator: tools/fortran_ref/gen_wr_geometry_golden.py\n# fortran: CONTACT {library_identity()}\n"
              "# module 1 with the setup of src/test_mbench.f90; z from an N=1 solve (Fz = 10 kN, eps 1e-5), then\n"
              "# one N=0 evaluation at that z; library output conventions (left wheel mirrored back); one process\n"
-             f"# per solve\n# date: {datetime.date.today().isoformat()}\n")
+             "# per solve\n")
     loc = ",".join(f"loc{i}" for i in range(1, 44))
     files = {
         "states.csv": ("state,side,step,y_ws,yaw_ws,roll_ws,vpitch,vs,z_ws,ierror,npatch,dx,ds,a_sep,d_sep,d_comb", srow),

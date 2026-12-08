@@ -14,7 +14,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import os
 import re
 import struct
@@ -114,8 +113,7 @@ def main():
     head = ["# generator: tools/fortran_ref/gen_normal_golden.py",
             "# fortran: CONTACT contact_addon_linux64.so: " + (m.group().decode() if m else "banner not found")
             + "; normcg via tools/fortran_ref/drivers/drv_normcg.f90 (matvec by MKL FFT)",
-            f"# material: G={G!r}, nu={NU!r}, K=0",
-            f"# date: {datetime.date.today().isoformat()}"]
+            f"# material: G={G!r}, nu={NU!r}, K=0"]
     cases = make_cases()
     with open(os.path.join(args.out_dir, "cases.csv"), "w") as fc, \
          open(os.path.join(args.out_dir, "fields.csv"), "w") as ff, \

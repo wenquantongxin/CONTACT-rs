@@ -43,7 +43,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import os
 import re
 import sys
@@ -247,8 +246,7 @@ def main() -> None:
     stamp = (f"# generator: tools/fortran_ref/gen_wr_solve_golden.py --set {args.set}\n"
              f"# fortran: CONTACT {library_identity()}\n"
              "# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,\n"
-             "# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)\n"
-             f"# date: {datetime.date.today().isoformat()}\n")
+             "# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)\n")
     gf = ",".join(f"gf{i}" for i in range(1, 25))
     loc = ",".join(f"loc{i}" for i in range(1, 44))
     heads = {

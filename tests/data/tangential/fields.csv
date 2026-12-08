@@ -3,7 +3,6 @@
 # generator: tools/fortran_ref/gen_tang_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; library API via python_intfc (tools/fortran_ref/cntc_module3.py), one process per run
 # flags: I=0 P=2 N=1 T=1 F=0 L=0 (fstat=fkin) M=0 G=0 maxout=1; maxgs=999 maxin=100; r1: eps=1e-8, r2: eps=1e-12
-# date: 2026-12-06
 case,run,ix,iy,el,px,py,sx,sy
 S2_cat28,r1,9,1,2,-17.90954261744838,0.7621113401028092,0.0007850316661699593,-3.3405740811696115e-05
 S2_cat28,r1,10,1,2,-29.321525421089024,0.7343543128146902,0.0006926085260444419,-1.7346303151062714e-05

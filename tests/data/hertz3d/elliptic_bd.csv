@@ -2,7 +2,6 @@
 # generator: tools/fortran_ref/gen_hertz_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02; compiler string not embedded; loaded via ctypes
 # oracle: tools/oracle/hertz_oracle.py, mpmath 1.3.0, dps=50
-# date: 2026-12-06
 case,mc,fortran_b,fortran_d,oracle_b,oracle_d
 mc_one,1.0,0.7853981633974483,0.7853981633974483,0.7853981633974483,0.7853981633974483
 mc_zero,0.0,1.0,37.1754758413625,1.0,37.1754758413625

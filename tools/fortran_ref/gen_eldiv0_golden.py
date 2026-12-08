@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import datetime
 import os
 import sys
 
@@ -94,8 +93,7 @@ def main() -> None:
                  "# h element-wise (ibase = 9, so rm = 1 in the 2D formula); problems from tests/data/<source>;\n"
                  "# norm: 1 force (load = Fn), 0 penetration (load = pen); itnorm: NormCG iterations; ncon_final,\n"
                  "# fn, pen: the converged normal solution\n"
-                 f"# generator: tools/fortran_ref/gen_eldiv0_golden.py\n# fortran: CONTACT {library_identity()}\n"
-                 f"# date: {datetime.date.today().isoformat()}\n")
+                 f"# generator: tools/fortran_ref/gen_eldiv0_golden.py\n# fortran: CONTACT {library_identity()}\n")
         fh.write("source,problem,norm,load,run,eps,ncon_initial,nexter_initial,itnorm,ncon_final,fn,pen,ierror\n")
         for r in rows:
             fh.write(",".join(r) + "\n")

@@ -2,7 +2,6 @@
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
 # module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
 # Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
-# date: 2026-12-07
 # wx, wy: rigid slip divided by dq (cntc_getFieldData, library conventions)
 # fields: elements in contact only (eldiv != 0); all others are exterior with zero pn, px, py, sx, sy
 # subset: tools/fortran_ref/subset_wr_solve_golden.py --states L01,L11,R11,R21

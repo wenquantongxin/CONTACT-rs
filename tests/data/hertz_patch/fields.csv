@@ -1,7 +1,6 @@
 # generator: tools/fortran_ref/gen_hertz_patch_golden.py
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
 # module 3, Hertzian geometry (cntc_setHertzContact), T=3, eps 1e-5; one process per case
-# date: 2026-12-07
 # elements in contact only (eldiv != 0)
 case,ix,iy,pn,px,py,sx,sy,wx,wy,eldiv
 0,17,2,0.027197335544433193,0.008151385256252601,-0.0003570348283175334,-0.000319522107317348,1.399523113475703e-05,0.00030873929954956076,-5.293808777640047e-05,2

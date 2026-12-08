@@ -2,7 +2,6 @@
 # fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
 # module 3 (N=1, T=3, eps 1e-5) on the library's module-1 patch data at the N=0 state; Fn = factor x
 # the patch's N=0 normal force; library output conventions (left wheel mirrored back)
-# date: 2026-12-07
 # c0..itgs: NormCG / SteadyGS counts from the log (flow 4), as in gen_wr_solve_golden.py
 state,icp,factor,fn_target,ierror,pen,fn,fx,fy,mz,pmax,ptmax,carea,harea,sarea,c0,e0,c,e,itcg,a0,s0,a,s,itgs
 L01,1,0.8,7997.474369838108,0,0.014004723537812017,7997.474369838108,95.76244036519482,198.02843394683532,3190.4749004030887,317.600691892055,84.02483500285136,43.92000000000001,32.160000000000004,11.760000000000002,1127,2872,1098,2901,11,1098,0,804,294,22

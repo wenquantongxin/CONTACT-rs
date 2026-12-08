@@ -29,7 +29,6 @@ Usage (repository root):
 from __future__ import annotations
 
 import argparse
-import datetime
 import os
 import sys
 
@@ -115,8 +114,7 @@ def main() -> None:
              f"# module 1: setup of src/test_mbench.f90 (A-2.2, D=2, T=3, N=1 Fz=10 kN, F=0, L=0 mu=0.3, M=0, "
              f"G=0 maxgs/maxin/maxnr/maxout = 999/100/30/1); module-3 replay via cntc_module3.run_isolated "
              f"(I=0, N=0 with module 1's pen, T=3, grid origin shifted by the spin centre)\n"
-             f"# runs: r1 eps=1e-5 (benchmark), r2 eps=1e-12; one process per solve\n"
-             f"# date: {datetime.date.today().isoformat()}\n")
+             f"# runs: r1 eps=1e-5 (benchmark), r2 eps=1e-12; one process per solve\n")
     files = {
         "patches.csv": ("patch,side,step,run,eps,y_ws,yaw_ws,roll_ws,vpitch,m1_ierror,npatch,z_ws,mx,my,xc1,yc1,"
                         "dx,dy,ga,nu,ak,mu,cksi,ceta,cphi,veloc,chi,dq,xcp_pot,ycp_pot,pen,m1_fn,m1_fx,m1_fy,"
