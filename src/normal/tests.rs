@@ -336,3 +336,48 @@ fn divergence_is_an_error_at_the_iteration_limit() {
         matches!(err, NormalError::Diverged { iterations: 2, rms_upd, rms_xk } if rms_upd > rms_xk && rms_xk > 0.0)
     );
 }
+
+#[test]
+fn subpatch_matvec_weights_follow_source_rows_and_ignore_exterior_sources() {
+    let m = matrix(GRID, 0., 0.);
+    let mut p = problem(GRID, &m, &[0.; 12], NormalControl::Penetration(1.));
+    let labels = [1, 0, 2, 1, 2, 0, 0, 2, 1, 1, 0, 2];
+    // 取非对称权重，以便区分源、目标下标。0 号目标接收各子斑的完整位移。
+    let weights = [vec![1., 0.25], vec![0.75, 1.]];
+    let sub = SubPatchInteraction {
+        label: &labels,
+        facsep: &weights,
+    };
+    let pressure = [1., 999., 2., 3., 4., 999., 999., 5., 6., 7., 999., 8.];
+    for conv in [Convolution::Direct, Convolution::Fft] {
+        p.solver.convolution = conv;
+        let mut kernel = super::subpatch::MatVec::new(&p, Some(sub)).unwrap();
+        let mut out = [-1.; 12];
+        kernel.apply(0..12, &pressure, &mut out).unwrap();
+        for (i, &target) in labels.iter().enumerate() {
+            let mut want = 0.;
+            for (j, &source) in labels.iter().enumerate() {
+                if source == 0 {
+                    continue;
+                }
+                let w = if target == 0 {
+                    1.
+                } else {
+                    weights[source - 1][target - 1]
+                };
+                let ix = (i % GRID.mx) as isize - (j % GRID.mx) as isize;
+                let iy = (i / GRID.mx) as isize - (j / GRID.mx) as isize;
+                want += w * m.get(ix, iy, 3, 3) * pressure[j] / p.shear_modulus;
+            }
+            assert!((out[i] - want).abs() < 4e-15);
+        }
+    }
+    let invalid = SubPatchInteraction {
+        label: &[3; 12],
+        ..sub
+    };
+    assert_eq!(
+        solve_normal_subpatches(&p, &invalid),
+        Err(NormalError::InvalidSubpatch)
+    );
+}

@@ -11,8 +11,10 @@ mod operators;
 mod rolling;
 mod spectral;
 mod sweep;
+pub(crate) use rolling::steady_rolling_with_work;
 pub use rolling::{
-    solve_steady_rolling, Creepage, SteadyRollingProblem, SteadyRollingSolverParams,
+    solve_steady_rolling, solve_steady_rolling_from, Creepage, SteadyRollingInitial,
+    SteadyRollingProblem, SteadyRollingSolverParams,
 };
 mod solve;
 pub use solve::solve_shift;
@@ -163,6 +165,8 @@ pub enum TangentialError {
     InvalidFriction,
     /// 接触区内有非正压力。
     InvalidPressure,
+    /// 初值的单元划分与给定法向解不一致（m_sdis.f90:724–751）。
+    InvalidInitialState,
     /// 自身项的切向交叉系数超过允许阈值。
     NonDiagonalSelfTerm,
     /// 稳态滚动的尾缘列含有接触单元（`m_stang.f90:179–184`）。
@@ -183,6 +187,7 @@ impl fmt::Display for TangentialError {
             Self::NonPositiveModulus => "组合剪切模量须为正",
             Self::InvalidSolverParams => "迭代参数无效或无法构造切向逆核",
             Self::InvalidFriction => "库仑摩擦系数须为正",
+            Self::InvalidInitialState => "初始切向划分与法向解不一致",
             Self::InvalidPressure => "接触区内的法向压力须为正",
             Self::TrailingEdgeContact => "SteadyGS 要求尾缘列全部位于接触区外",
             Self::InvalidRollingDirection => "滚动方向须与 0 或 π 相差小于 0.01 rad",

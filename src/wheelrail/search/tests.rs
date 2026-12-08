@@ -1,7 +1,7 @@
 use super::{
     combine, contact_search, frame,
     locus::Row,
-    planform_mask,
+    planform_labels, planform_mask,
     regions::{self, Bounds, Region},
     GeometryError, Marker, PatchFrame, Placement, Planform, RotMat, SearchParams, Side, Vec3,
     WheelsetParams, WheelsetState,
@@ -151,6 +151,7 @@ fn masked_rectangles_round_half_away_from_zero_clip_and_reverse_left_rows() {
             [-9., -1.5, 3., 3.],
             [1.5, 9., 3., 3.],
             [10., 12., 2., 4.],
+            [1., 1., 2., 2.], // 后一个子斑覆盖第一行的第三个单元
         ],
         facsep: vec![],
     };
@@ -159,7 +160,13 @@ fn masked_rectangles_round_half_away_from_zero_clip_and_reverse_left_rows() {
         right,
         [false, true, true, false, false, false, false, true, false, false, false, false]
     );
+    let labels = planform_labels(&f, &shape, Side::Right);
+    assert_eq!(labels, [0, 1, 5, 0, 0, 0, 0, 3, 0, 0, 0, 0]);
     f.yc1 = -4.;
+    let left_labels = planform_labels(&f, &shape, Side::Left);
+    assert!(labels
+        .chunks_exact(f.mx)
+        .eq(left_labels.rchunks_exact(f.mx)));
     let left = planform_mask(&f, &shape, Side::Left);
     assert!(right.chunks_exact(f.mx).eq(left.rchunks_exact(f.mx)));
 }
@@ -181,7 +188,7 @@ fn grid_coarsens_each_axis_independently_and_handles_an_exact_pole() {
         npot_max: 100,
         ..SearchParams::default()
     };
-    let grid = frame::dimensions(&r, m, sr, &spline, &p, Side::Right)
+    let grid = frame::dimensions(&r, m, sr, &spline, &p, Side::Right, true)
         .unwrap()
         .frame;
     assert_eq!((grid.mx, grid.my, grid.dx, grid.dy), (11, 7, 8., 1.));
@@ -190,7 +197,7 @@ fn grid_coarsens_each_axis_independently_and_handles_an_exact_pole() {
         hi: Vec3::new(4., 4., 0.),
     };
     assert!(matches!(
-        frame::dimensions(&r, m, sr, &spline, &p, Side::Right),
+        frame::dimensions(&r, m, sr, &spline, &p, Side::Right, true),
         Err(GeometryError::InvalidGrid)
     ));
 }

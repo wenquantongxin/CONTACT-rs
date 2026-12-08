@@ -155,7 +155,15 @@ impl TangentialSolution {
     }
 
     // m_soutpt.f90:445–498、contact_addon.f90 的 GetFieldData：仅输出滑移区的 ss/dq。
-    pub(super) fn finish(&mut self, kernel: &Kernel<'_>, fields: &Fields, area: f64, dq: f64) {
+    pub(super) fn finish(
+        &mut self,
+        kernel: &Kernel<'_>,
+        fields: &Fields,
+        area: f64,
+        dq: f64,
+    ) -> f64 {
+        // 输入原始滑移形成 p·ss，供 module 1 计算摩擦功率（m_soutpt.f90:498–529）。
+        let (mut work_x, mut work_y) = (0., 0.);
         let inv_dq = 1.0 / dq;
         self.inner_iterations = self.history.len();
         let (mut sum_x, mut sum_y, mut sum_xy, mut sum_yx) = (0.0, 0.0, 0.0, 0.0);
@@ -166,6 +174,8 @@ impl TangentialSolution {
             self.py[i] = py;
             self.state[i] = fields.state[j];
             if fields.state[j] == ElementState::Slip {
+                work_x += px * fields.slip[j][0];
+                work_y += py * fields.slip[j][1];
                 self.sx[i] = inv_dq * fields.slip[j][0];
                 self.sy[i] = inv_dq * fields.slip[j][1];
             }
@@ -177,5 +187,6 @@ impl TangentialSolution {
         self.fx = area * sum_x;
         self.fy = area * sum_y;
         self.mz = -(area * sum_xy) + area * sum_yx;
+        work_x + work_y
     }
 }

@@ -7,9 +7,12 @@ use std::fmt;
 mod estimate;
 mod operators;
 mod spectral;
+mod subpatch;
 pub use estimate::{estimate_initial_contact, ContactEstimate};
+pub use subpatch::SubPatchInteraction;
 mod solve;
-pub use solve::solve_normal;
+pub(crate) use solve::solve_with_slip;
+pub use solve::{solve_normal, solve_normal_subpatches};
 
 /// 潜在接触区的均匀网格（`m_snorm.f90:59–60`）。单元下标为 `ix + mx * iy`。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +134,8 @@ pub enum NormalError {
     NonPositiveModulus,
     /// 迭代参数无效，或选定的预条件器无可表示的逆核（`m_solvpn.f90:185–207`）。
     InvalidSolverParams,
+    /// 子斑编号或其耦合系数无效（m_solvpn.f90:968–991）。
+    InvalidSubpatch,
     /// 力控需要正的法向力（`m_solvpn.f90:156–171`）。
     NonPositiveForce,
     /// 初始接触估计的几何半径须为正（`m_sdis.f90:864–877`）。
@@ -156,6 +161,7 @@ impl fmt::Display for NormalError {
             Self::NonPositiveModulus => "组合剪切模量须为正",
             Self::InvalidSolverParams => "迭代上限或容差无效，或无法构造所选预条件器",
             Self::InvalidEstimate => "初始接触估计的半径须为正",
+            Self::InvalidSubpatch => "子斑编号或相互作用系数无效",
             Self::NonPositiveForce => "力控的总法向力须为正",
             Self::Diverged { iterations, rms_upd, rms_xk } => {
                 return write!(f, "法向求解在第 {iterations} 次迭代发散，更新均方根 {rms_upd}，压力均方根 {rms_xk}");

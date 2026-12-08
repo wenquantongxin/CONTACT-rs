@@ -10,8 +10,15 @@ pub mod marker;
 mod patch;
 mod place;
 mod search;
+mod solve;
 pub use search::{
-    contact_search, planform_mask, ContactPatch, NearMiss, Planform, SearchParams, SearchResult,
+    contact_search, planform_labels, planform_mask, ContactPatch, NearMiss, Planform, SearchParams,
+    SearchResult,
+};
+pub use solve::{
+    solve_at_position, solve_vertical_force, BrentBranch, Module1Params, PatchSolution,
+    PositionSolution, PowerLawTerm, SolverCounts, VerticalForceSolution, WheelRailError,
+    WheelRailProblem, ZIterate, ZStatus, ZStep,
 };
 #[cfg(test)]
 mod tests;

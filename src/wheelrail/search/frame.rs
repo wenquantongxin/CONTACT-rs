@@ -40,6 +40,7 @@ pub(super) fn dimensions(
     rail: &Spline2,
     p: &SearchParams,
     side: Side,
+    coarsen: bool,
 ) -> Result<Dimensions, GeometryError> {
     let (xl, xh) = (r.bounds.lo.x - m.origin.x, r.bounds.hi.x - m.origin.x);
     let (sl, sh) = (
@@ -51,7 +52,7 @@ pub(super) fn dimensions(
     if !x.len().is_finite() || !y.len().is_finite() {
         return Err(GeometryError::InvalidGrid);
     }
-    while p.npot_max >= 100 && x.len() * y.len() >= p.npot_max as f64 {
+    while coarsen && p.npot_max >= 100 && x.len() * y.len() >= p.npot_max as f64 {
         if x.len() <= 10. && y.len() <= 10. {
             return Err(GeometryError::InvalidGrid);
         }
@@ -74,7 +75,7 @@ pub(super) fn dimensions(
     }
     let (mx, my) = (nx as usize, ny as usize);
     let size = mx.checked_mul(my).ok_or(GeometryError::InvalidGrid)?;
-    if p.npot_max >= 100 && size >= p.npot_max {
+    if coarsen && p.npot_max >= 100 && size >= p.npot_max {
         return Err(GeometryError::InvalidGrid);
     }
     let xc1 = (x0 - m.origin.x) + x.step / 2.;

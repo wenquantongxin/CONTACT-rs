@@ -263,3 +263,42 @@ fn published_rail_coordinates_recover_the_original_spline_parameter() {
         }
     }
 }
+
+#[test]
+fn zero_vertical_force_and_a_lateral_miss_return_without_a_brent_table() {
+    let rail = flat_profile(ProfileKind::Rail);
+    let wheel = flat_profile(ProfileKind::Wheel);
+    let p = WheelRailProblem {
+        side: Side::Right,
+        rail: &rail,
+        wheel: &wheel,
+        track: track(),
+        wheelset: wheelset(),
+        state: WheelsetState {
+            y: 1000.,
+            z: f64::NAN,
+            ..WheelsetState::default()
+        },
+        search: SearchParams::default(),
+        params: Module1Params {
+            shear_modulus: 82000.,
+            poisson: 0.28,
+            fstat: 0.3,
+            fkin: 0.3,
+            maxgs: 999,
+            maxin: 100,
+            maxnr: 30,
+            maxout: 1,
+            eps: 1e-5,
+            dqrel: 1.,
+        },
+    };
+    for (fz, status) in [(0., ZStatus::ZeroForce), (1e4, ZStatus::NoContact)] {
+        let out = solve_vertical_force(&p, fz).unwrap();
+        assert_eq!(out.status, status);
+        assert_eq!(out.z, 0.);
+        assert!(out.iterates.is_empty() && out.solution.patches.is_empty());
+        assert!(!out.solution.has_overlap && !out.jump_detected);
+        assert_eq!(out.solution.global_forces, [0.; 24]);
+    }
+}

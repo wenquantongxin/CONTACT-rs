@@ -209,3 +209,50 @@ fn displacement_sums_each_source_component_within_its_expanded_row() {
         assert_eq!(k.difference_displacement(target, &dp), want);
     }
 }
+
+#[test]
+fn an_explicit_cold_start_reproduces_the_sweep_and_a_warm_start_reuses_slip() {
+    let mx = 7;
+    let matrix = matrix(mx, 1, 0., 0., 0.);
+    let pn = [0., 1., 2., 3., 2., 1., 0.];
+    let mask = pn.map(|v| v > 0.);
+    let mut p = rolling(&matrix, &pn, &mask);
+    p.creepage.cksi = 0.5;
+    let adhesion = mask.map(|b| {
+        if b {
+            ElementState::Adhesion
+        } else {
+            ElementState::Exterior
+        }
+    });
+    let cold = solve_steady_rolling(&p).unwrap();
+    let initial = SteadyRollingInitial {
+        state: &adhesion,
+        px: &[0.; 7],
+        py: &[0.; 7],
+    };
+    assert_eq!(solve_steady_rolling_from(&p, &initial).unwrap(), cold);
+    assert!(cold.state.contains(&ElementState::Slip));
+    let hot = solve_steady_rolling_from(
+        &p,
+        &SteadyRollingInitial {
+            state: &cold.state,
+            px: &cold.px,
+            py: &cold.py,
+        },
+    )
+    .unwrap();
+    assert_eq!(hot.state, cold.state);
+    assert!(hot.inner_iterations < cold.inner_iterations);
+    assert!((hot.fx - cold.fx).abs() < 1e-12);
+    assert_eq!(
+        solve_steady_rolling_from(
+            &p,
+            &SteadyRollingInitial {
+                state: &[ElementState::Slip; 7],
+                ..initial
+            }
+        ),
+        Err(TangentialError::InvalidInitialState)
+    );
+}

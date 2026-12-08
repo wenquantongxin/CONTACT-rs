@@ -1,4 +1,5 @@
-use super::operators::{dot, project_mean, rms, validate, NormalConvolution};
+use super::operators::{dot, project_mean, rms, validate};
+use super::{subpatch::MatVec, SubPatchInteraction};
 use super::{NormalControl, NormalError, NormalProblem, NormalSolution, Preconditioner};
 use crate::influence::{fft_preconditioner, InfluenceError};
 
@@ -71,11 +72,20 @@ impl Iterate {
         }
     }
 
-    fn remove_negative(&mut self, h: &[f64], min_h: f64) -> bool {
+    fn remove_negative(
+        &mut self,
+        h: &[f64],
+        min_h: f64,
+        mut old_slip: Option<&mut [bool]>,
+    ) -> bool {
         let previous_count = self.active.len();
         self.active.retain(|&i| {
             if self.pressure[i] < 0.0 {
                 self.in_contact[i] = false;
+                // 被移出后即使再次进入接触集，也是新粘着单元（:319、379）。
+                if let Some(slip) = old_slip.as_deref_mut() {
+                    slip[i] = false;
+                }
                 self.pressure[i] = 0.0;
                 false
             } else {
@@ -99,11 +109,12 @@ impl Iterate {
     fn check_contacts(
         &mut self,
         problem: &NormalProblem<'_>,
-        kernel: &mut NormalConvolution<'_>,
+        kernel: &mut MatVec<'_>,
+        old_slip: Option<&mut [bool]>,
         rhs: &[f64],
         min_h: f64,
     ) -> Result<bool, NormalError> {
-        let removed = self.remove_negative(problem.h, min_h);
+        let removed = self.remove_negative(problem.h, min_h, old_slip);
         if let NormalControl::Force(force) = problem.control {
             if removed {
                 rescale_after_removal(
@@ -167,8 +178,24 @@ fn rescale_after_removal(active: &[usize], pressure: &mut [f64], force: f64, are
 /// 若初始阈值舍入后等于最小距离，力控从空集开始时可能以零压力满足更新停止判据
 /// （`m_solvpn.f90:142–154,195–197,301–306`）。
 pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, NormalError> {
+    solve_with_slip(problem, None, None)
+}
+
+/// 按子斑加权求解法向问题。三种弹性乘积共用权重，预条件仍用完整的逆核（m_solvpn.f90:176–357、935–997）。
+pub fn solve_normal_subpatches(
+    problem: &NormalProblem<'_>,
+    sub: &SubPatchInteraction<'_>,
+) -> Result<NormalSolution, NormalError> {
+    solve_with_slip(problem, Some(*sub), None)
+}
+
+pub(crate) fn solve_with_slip(
+    problem: &NormalProblem<'_>,
+    sub: Option<SubPatchInteraction<'_>>,
+    mut old_slip: Option<&mut [bool]>,
+) -> Result<NormalSolution, NormalError> {
     validate(problem)?;
-    let mut kernel = NormalConvolution::new(problem)?;
+    let mut kernel = MatVec::new(problem, sub)?;
     let preconditioner = match problem.solver.preconditioner {
         Preconditioner::None => None,
         Preconditioner::Fft => Some(
@@ -236,7 +263,13 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
         let active = &state.active;
         if let Some(m) = &preconditioner {
             z.fill(0.0);
-            kernel.apply_matrix(m, true, active.iter().copied(), &state.residual, &mut z)?;
+            kernel.elastic.apply_matrix(
+                m,
+                true,
+                active.iter().copied(),
+                &state.residual,
+                &mut z,
+            )?;
         } else {
             z.copy_from_slice(&state.residual);
         }
@@ -286,7 +319,8 @@ pub fn solve_normal(problem: &NormalProblem<'_>) -> Result<NormalSolution, Norma
                 state.residual[i] -= alpha * state.product[i];
             }
         } else {
-            changed = state.check_contacts(problem, &mut kernel, &rhs, min_h)?;
+            changed =
+                state.check_contacts(problem, &mut kernel, old_slip.as_deref_mut(), &rhs, min_h)?;
             inner = 0;
         }
     }

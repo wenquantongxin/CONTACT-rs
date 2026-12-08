@@ -1,7 +1,7 @@
 use super::operators::{validate, ContactData, Kernel};
 use super::solve::{check_outer, Fields};
 use super::sweep::{Direction, Sweep};
-use super::{Pair, TangentialError, TangentialSolution};
+use super::{ElementState, Pair, TangentialError, TangentialSolution};
 use crate::influence::InfluenceMatrix;
 use crate::normal::UniformGrid;
 
@@ -65,12 +65,38 @@ pub struct SteadyRollingProblem<'a> {
     pub solver: SteadyRollingSolverParams,
 }
 
+/// SteadyGS 接续上次计算的初值（m_sdis.f90:724–751、m_solvpt.f90:2402–2417）。
+#[derive(Clone, Copy, Debug)]
+pub struct SteadyRollingInitial<'a> {
+    /// 单元状态，须与法向解给出的接触集一致。
+    pub state: &'a [ElementState],
+    /// 初始纵向面力。
+    pub px: &'a [f64],
+    /// 初始横向面力。
+    pub py: &'a [f64],
+}
+
 /// 按滚动方向逐行扫描，求给定法向解的切向面力、相对滑移 ss/dq 和粘滑划分。
 /// 对应 `m_solvpt.f90:2326–2755,2779–3308` 的稳态弹性解及 `m_stang.f90:369–517` 的 TANG 循环。
 /// 尾缘须至少留一列外部单元。达到扫描上限时可从返回值读取近似解和收敛标志。
 pub fn solve_steady_rolling(
     p: &SteadyRollingProblem<'_>,
 ) -> Result<TangentialSolution, TangentialError> {
+    Ok(steady_rolling_with_work(p, None)?.0)
+}
+
+/// 在给定粘滑划分和面力上继续 SteadyGS 扫描（m_stang.f90:332–333、m_solvpt.f90:2402–2417）。
+pub fn solve_steady_rolling_from(
+    p: &SteadyRollingProblem<'_>,
+    initial: &SteadyRollingInitial<'_>,
+) -> Result<TangentialSolution, TangentialError> {
+    Ok(steady_rolling_with_work(p, Some(initial))?.0)
+}
+
+pub(crate) fn steady_rolling_with_work(
+    p: &SteadyRollingProblem<'_>,
+    initial: Option<&SteadyRollingInitial<'_>>,
+) -> Result<(TangentialSolution, f64), TangentialError> {
     let data = ContactData::from(p);
     let c = p.creepage;
     let params = p.solver;
@@ -81,6 +107,22 @@ pub fn solve_steady_rolling(
         params.maxin,
         params.eps,
     )?;
+    if let Some(v) = initial {
+        let n = p.in_contact.len();
+        if v.state.len() != n || v.px.len() != n || v.py.len() != n {
+            return Err(TangentialError::LengthMismatch);
+        }
+        if v.px.iter().chain(v.py).any(|x| !x.is_finite()) {
+            return Err(TangentialError::NonFiniteInput);
+        }
+        if v.state
+            .iter()
+            .zip(p.in_contact)
+            .any(|(&s, &inside)| (s != ElementState::Exterior) != inside)
+        {
+            return Err(TangentialError::InvalidInitialState);
+        }
+    }
     let dir = Direction::from_angle(p.chi)?;
     let tail = dir.tail(p.grid.mx);
     if p.in_contact.chunks_exact(p.grid.mx).any(|row| row[tail]) {
@@ -99,11 +141,18 @@ pub fn solve_steady_rolling(
     }
     let mut sol = TangentialSolution::empty(p.in_contact.len());
     if !p.in_contact.iter().any(|&c| c) {
-        return Ok(sol);
+        return Ok((sol, 0.));
     }
     let kernel = Kernel::new(&data)?;
     let unit = kernel.unit_displacement();
     let mut fields = Fields::new(kernel.sites.len());
+    if let Some(v) = initial {
+        for (j, site) in kernel.sites.iter().enumerate() {
+            let i = site.index;
+            fields.state[j] = v.state[i];
+            fields.traction[j] = [v.px[i], v.py[i]];
+        }
+    }
     let sweep = Sweep::new(p, &kernel, dir);
     let mut diverged = false;
     for call in 1..=params.maxin {
@@ -124,8 +173,8 @@ pub fn solve_steady_rolling(
             break;
         }
     }
-    sol.finish(&kernel, &fields, p.grid.dx * p.grid.dy, p.grid.dx);
-    Ok(sol)
+    let work = sol.finish(&kernel, &fields, p.grid.dx * p.grid.dy, p.grid.dx);
+    Ok((sol, work))
 }
 
 pub(super) fn relaxation(ncon: usize, aspect: f64) -> Pair {

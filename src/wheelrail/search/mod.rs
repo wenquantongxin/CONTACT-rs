@@ -80,11 +80,11 @@ pub struct ContactPatch {
     /// 间隙平方在嵌入区的积分权重。
     pub totgap: f64,
     side: Side,
-    angle: f64,
-    y_first: f64,
+    pub(super) angle: f64,
+    pub(super) y_first: f64,
     profiles: Arc<SearchProfiles>,
-    x_track: [f64; 2],
-    y_track: [f64; 2],
+    pub(super) x_track: [f64; 2],
+    pub(super) y_track: [f64; 2],
     sp: [f64; 2],
 }
 // 同一次搜索的所有接触斑共享私有俯视图。车轮的新增断点也用于后续的等弧长采样。
@@ -133,7 +133,35 @@ pub fn contact_search(
     _state: &WheelsetState,
     params: &SearchParams,
 ) -> Result<SearchResult, GeometryError> {
-    let radius = wheelset.nominal_radius;
+    Ok(search(
+        placement,
+        side,
+        rail,
+        wheel,
+        wheelset.nominal_radius,
+        params,
+        SearchMode::Position,
+    )?
+    .0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SearchMode {
+    Position,
+    ForceStart,
+    Force,
+}
+
+// 近失斑的原始角可越过 ±π/2，幂律估计需要它，库输出的 roll 只能表示折回后的角。
+pub(super) fn search(
+    placement: &Placement,
+    side: Side,
+    rail: &Profile,
+    wheel: &Profile,
+    radius: f64,
+    params: &SearchParams,
+    mode: SearchMode,
+) -> Result<(SearchResult, Vec<f64>), GeometryError> {
     if rail.kind != ProfileKind::Rail
         || wheel.kind != ProfileKind::Wheel
         || rail.s.len() < 2
@@ -168,15 +196,23 @@ pub fn contact_search(
         d_turn: params.d_turn.map(|v| v.max(0.)),
         ..*params
     };
-    let locus = locus::sample(placement, rail, wheel, radius, params)?;
+    let locus = locus::sample(
+        placement,
+        rail,
+        wheel,
+        radius,
+        params,
+        mode == SearchMode::Position,
+    )?;
     let mut result = SearchResult {
         patches: Vec::new(),
         near_misses: Vec::new(),
         has_overlap: locus.overlap,
         gap_min: locus.gap_min,
     };
+    let mut near_angles = Vec::new();
     if !locus.overlap {
-        return Ok(result);
+        return Ok((result, near_angles));
     }
     if locus.gap_min < -1000. {
         return Err(GeometryError::InvalidInput);
@@ -184,7 +220,7 @@ pub fn contact_search(
     let regions = regions::find(&locus.rows, 0.3 * params.ds, radius)?;
     let regions = combine::combine(regions, params);
     if regions.is_empty() {
-        return Ok(result);
+        return Ok((result, near_angles));
     }
     let profiles = Arc::new(SearchProfiles {
         rail: locus.rail,
@@ -196,7 +232,15 @@ pub fn contact_search(
         let sw = profiles
             .wheel
             .s_at_y(reference.to_local(wheel_in_track).origin.y)?;
-        let dim = frame::dimensions(&r, reference, sr, &profiles.rail, params, side)?;
+        let dim = frame::dimensions(
+            &r,
+            reference,
+            sr,
+            &profiles.rail,
+            params,
+            side,
+            mode != SearchMode::ForceStart,
+        )?;
         let (a1, b1) = frame::curvatures(
             &profiles.rail,
             &profiles.wheel,
@@ -207,6 +251,7 @@ pub fn contact_search(
             radius,
         );
         if r.gap >= 0. {
+            near_angles.push(delta);
             result.near_misses.push(NearMiss {
                 frame: dim.frame,
                 s_rail: sr,
@@ -236,24 +281,37 @@ pub fn contact_search(
             });
         }
     }
-    Ok(result)
+    Ok((result, near_angles))
 }
 /// 将 IPLAN=4 的各矩形边界用 nint 换成包含端点的单元下标，按库的左右行序输出
 /// （m_gridfunc.f90:494-538）。非法网格返回空向量。
 pub fn planform_mask(frame: &PatchFrame, planform: &Planform, side: Side) -> Vec<bool> {
     Grid::new(frame, side)
-        .and_then(|grid| mask(&grid, planform, side))
+        .and_then(|grid| raster(&grid, planform, side, |_| true))
         .unwrap_or_default()
 }
-fn mask(grid: &Grid, planform: &Planform, side: Side) -> Result<Vec<bool>, GeometryError> {
+/// 把各子斑的矩形转成从 1 开始的编号，重叠处保留后一个编号，形状外为 0。
+/// 行序同库，非法网格返回空向量（m_gridfunc.f90:518–535）。
+pub fn planform_labels(frame: &PatchFrame, planform: &Planform, side: Side) -> Vec<usize> {
+    Grid::new(frame, side)
+        .and_then(|grid| raster(&grid, planform, side, |id| id))
+        .unwrap_or_default()
+}
+
+fn raster<T: Copy + Default>(
+    grid: &Grid,
+    planform: &Planform,
+    side: Side,
+    tag: impl Fn(usize) -> T,
+) -> Result<Vec<T>, GeometryError> {
     let mut result = buffer(grid.len)?;
-    result.resize(grid.len, false);
+    result.resize(grid.len, T::default());
     let indices = |lo: f64, hi: f64, a: super::grid::Axis| {
         let start = ((lo - a.first) / a.step).round().clamp(0., a.len as f64) as usize;
         let end = (((hi - a.first) / a.step).round() + 1.).clamp(0., a.len as f64) as usize;
         start..end
     };
-    for &[xl, xh, yl, yh] in &planform.xylim {
+    for (ip, &[xl, xh, yl, yh]) in planform.xylim.iter().enumerate() {
         let x = indices(xl, xh, grid.x);
         if x.is_empty() {
             continue;
@@ -265,14 +323,14 @@ fn mask(grid: &Grid, planform: &Planform, side: Side) -> Result<Vec<bool>, Geome
                 j
             };
             let off = iy * grid.x.len;
-            result[off + x.start..off + x.end].fill(true);
+            result[off + x.start..off + x.end].fill(tag(ip + 1));
         }
     }
     Ok(result)
 }
 
 impl ContactPatch {
-    fn reference(&self) -> Marker {
+    pub(super) fn reference(&self) -> Marker {
         let p = self.profiles.rail.eval(self.s_rail, Some(999.));
         Marker::new(Vec3::new(self.frame.x, p.y, p.z), RotMat::rx(self.angle))
     }
@@ -306,7 +364,7 @@ impl ContactPatch {
         let allowed = self
             .planform
             .as_ref()
-            .map(|p| mask(&grid, p, self.side))
+            .map(|p| raster(&grid, p, self.side, |_| true))
             .transpose()?;
         let mut g = geometry_on_grid(
             placement,

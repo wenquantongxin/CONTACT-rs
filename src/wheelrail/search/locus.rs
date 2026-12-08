@@ -77,6 +77,7 @@ pub(super) fn sample(
     wheel: &Profile,
     radius: f64,
     p: &SearchParams,
+    check_vertical: bool,
 ) -> Result<Locus, GeometryError> {
     let rm = placement.rail_in_track;
     let mut track_rail = rail.spline.clone();
@@ -156,9 +157,10 @@ pub(super) fn sample(
         rz1 += 0.05;
     }
     let overlap_y = wy0 <= rows[n - 1].y && y0 <= wy1;
-    let overlap = overlap_y && wz0 <= rz1;
+    let below = check_vertical && wz0 > rz1;
+    let overlap = overlap_y && !below;
     if !overlap {
-        gap_min = if wz0 > rz1 { rz1 - wz0 } else { 1e10 };
+        gap_min = if below { rz1 - wz0 } else { 1e10 };
     }
     Ok(Locus {
         rail: track_rail,
