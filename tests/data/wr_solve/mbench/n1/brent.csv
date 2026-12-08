@@ -1,0 +1,31 @@
+# generator: tools/fortran_ref/gen_wr_solve_golden.py --set mbench
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
+# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
+# date: 2026-12-07
+# how: start (k=0), powerlaw or brent; branch (brent_set_xnew, m_wr_brentmeth.f90:659-864, from
+# its x_force>=2/3 lines): 1a (negative slope, double step), extrap (1.b or 1.c, no line printed),
+# iqi, secant_slope (k<=2, given slope), secant_bc, linear, bisect (estimate rejected);
+# z_using: the z of the 'using z_shift=' line (f12.6 for k=1, f12.7 after); z_ws, fz, res, dfz_dz,
+# np: final Brent table (fmt_gs(16,8,8)); jump: 1 if the log reports a jump
+# subset: tools/fortran_ref/subset_wr_solve_golden.py --states L01,L11,R11,R21
+state,k,how,branch,is_complete,z_using,z_ws,fz,res,dfz_dz,np,jump
+L01,0,start,,,,0.18212936,0.0000000,-10000.000,611966.49,0,0
+L01,1,powerlaw,,F,0.197560,0.19756045,9443.3061,-556.69387,1046945.6,1,0
+L01,2,powerlaw,,T,0.1981598,0.19815980,10071.654,71.654233,1059515.5,1,0
+L01,3,brent,secant_bc,,0.1980915,0.19809146,9999.2425,-0.75750591,1053756.0,1,0
+L01,4,brent,secant_bc,,0.1980922,0.19809217,9999.9959,-4.0748711E-03,1053756.0,1,0
+L11,0,start,,,,-2.0478499E-02,0.0000000,-10000.000,447117.06,1,0
+L11,1,powerlaw,,F,0.001801,1.8008107E-03,9961.4596,-38.540383,670501.38,1,0
+L11,2,powerlaw,,T,0.0018445,1.8445085E-03,9990.7590,-9.2410046,671280.42,1,0
+L11,3,brent,extrap,,0.0018583,1.8582609E-03,9999.9908,-9.2323668E-03,671280.42,1,0
+R11,0,start,,,,-2.7052084E-02,0.0000000,-10000.000,317660.91,1,0
+R11,1,powerlaw,,F,-0.000922,-9.2242919E-04,8300.3700,-1699.6300,696013.72,1,0
+R11,2,powerlaw,,T,0.0025294,2.5293617E-03,10739.591,739.59102,732210.46,1,0
+R11,3,brent,secant_bc,,0.0014828,1.4827515E-03,9974.4088,-25.591209,700419.56,1,0
+R11,4,brent,secant_bc,,0.0015178,1.5177550E-03,9998.9259,-1.0741059,703531.75,1,0
+R11,5,brent,iqi,,0.0015193,1.5192863E-03,10000.003,3.2080150E-03,703531.75,1,0
+R21,0,start,,,,-8.3159366,0.0000000,-10000.000,203373.97,1,0
+R21,1,powerlaw,,F,-8.266588,-8.2665881,10054.399,54.399469,305608.17,1,0
+R21,2,brent,secant_slope,,-8.2667655,-8.2667655,10000.184,0.18351170,305927.82,1,0
+R21,3,brent,iqi,,-8.2667661,-8.2667661,9999.999,-6.9157768E-04,305927.82,1,0

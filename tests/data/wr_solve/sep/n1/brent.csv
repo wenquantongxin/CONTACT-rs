@@ -1,0 +1,17 @@
+# generator: tools/fortran_ref/gen_wr_solve_golden.py --set sep
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
+# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
+# date: 2026-12-07
+# how: start (k=0), powerlaw or brent; branch (brent_set_xnew, m_wr_brentmeth.f90:659-864, from
+# its x_force>=2/3 lines): 1a (negative slope, double step), extrap (1.b or 1.c, no line printed),
+# iqi, secant_slope (k<=2, given slope), secant_bc, linear, bisect (estimate rejected);
+# z_using: the z of the 'using z_shift=' line (f12.6 for k=1, f12.7 after); z_ws, fz, res, dfz_dz,
+# np: final Brent table (fmt_gs(16,8,8)); jump: 1 if the log reports a jump
+# subset: tools/fortran_ref/subset_wr_solve_golden.py --states S6.50b
+state,k,how,branch,is_complete,z_using,z_ws,fz,res,dfz_dz,np,jump
+S6.50b,0,start,,,,-0.77118967,0.0000000,-10000.000,355225.14,1,0
+S6.50b,1,powerlaw,,F,-0.738725,-0.73872519,12577.209,2577.2093,581860.29,2,0
+S6.50b,2,brent,secant_slope,,-0.7433586,-0.74335859,9886.3000,-113.70005,556870.17,2,0
+S6.50b,3,brent,secant_bc,,-0.7431628,-0.74316282,9995.3223,-4.6777301,559185.41,2,0
+S6.50b,4,brent,iqi,,-0.7431544,-0.74315443,10000.011,1.0937985E-02,559185.41,2,0

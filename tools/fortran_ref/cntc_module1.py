@@ -19,6 +19,8 @@ A case is a dict:
   gauge_height, gauge_width, flback_dist, flback_pos, nom_radius   track and wheelset dimensions
   maxgs, maxin, maxnr, maxout, eps   solver flags (G=0)
   flow                       W-digit for the log (0 quiet)
+  xflow                      optional debug digits PSFLCIN (cntc_setFlags CNTC_ic_xflow), e.g. 1030000 for
+                             x_force = 3 (full Brent table with 8 significant digits); not set by default
 
 The result dict holds ierror, the number of patches, the solved wheelset position (z), the
 global forces, and per patch (list "patches"): the grid (mx, my, xc1, yc1, dx, dy), the
@@ -46,13 +48,29 @@ DEFAULTS = dict(s_ws=0.0, z_ws=0.0, pitch_ws=0.0, vs=2000.0, vy=0.0, vz=0.0, vro
 
 
 def _run_in_process(case: dict) -> dict:
+    """One case in a fresh library session (see the module docstring)."""
+    seq = _run_sequence_in_process({"base": case, "cases": [{}]})
+    out = seq["cases"][0]
+    if "log" in seq:
+        out["log"] = seq["log"]
+    return out
+
+
+def _run_sequence_in_process(seq: dict) -> dict:
+    """Several cases in one library session, so that state carries over from one case to the next.
+
+    seq["base"] is a case dict (module docstring) used for the setup and the first case; seq["cases"]
+    lists per-case overrides of the wheelset position and velocity (s_ws .. pitch_ws, vs .. vpitch),
+    fz, z_ws (N=0) and iestim (I digit, default 0: no initial estimate). Profiles, material,
+    discretisation and solver flags are set once. The log (flow > 0) covers the whole sequence.
+    """
     import numpy as np
     from ctypes import POINTER, c_double, c_int
 
     sys.path.insert(0, CONTACT_DIR)
     import python_intfc as cntc  # noqa: E402
 
-    c = dict(DEFAULTS, **case)
+    c = dict(DEFAULTS, **seq["base"])
     wrk = os.getcwd()
     CNTC, _ifcver, ierror = cntc.initlibrary(wrk, wrk, "case", 0)
     if ierror:
@@ -64,6 +82,9 @@ def _run_in_process(case: dict) -> dict:
              "ic_output", "ic_flow", "ic_npomax"]
     vals = [CNTC["un_cntc"], c["side"], 3, 2, 2, 0, 0, 0, c["flow"], 20000]
     cntc.setflags(iwhe, icp, np.array([CNTC[n] for n in names], dtype=c_int), np.array(vals, dtype=c_int))
+    if c.get("xflow") is not None:
+        # debug digits PSFLCIN (m_hierarch_data.f90:1298-1336), e.g. 1030000: x_profil=1 (the default), x_force=3
+        cntc.setflags(iwhe, icp, np.array([CNTC["ic_xflow"]], dtype=c_int), np.array([c["xflow"]], dtype=c_int))
     cntc.setsolverflags(iwhe, icp, 0, [c["maxgs"], c["maxin"], c["maxnr"], c["maxout"]], [c["eps"]])
     cntc.setmaterialparameters(iwhe, icp, 0, [c["nu"], c["nu"], c["gg"], c["gg"]])
     cntc.setfrictionmethod(iwhe, icp, 0, [c["fstat"], c["fkin"]])
@@ -76,13 +97,35 @@ def _run_in_process(case: dict) -> dict:
     cntc.setprofileinputfname(iwhe, c["rail"], [-1, 2, 0], [1.0, 0.0])
     cntc.setwheelsetdimensions(iwhe, 3, [c["flback_dist"], c["flback_pos"], c["nom_radius"]])
     cntc.setprofileinputfname(iwhe, c["wheel"], [-1, 2, 0], [1.0, 0.0])
-    cntc.setwheelsetposition(iwhe, 2, [c["s_ws"], c["y_ws"], c["z_ws"], c["roll_ws"], c["yaw_ws"], c["pitch_ws"]])
-    cntc.setwheelsetvelocity(iwhe, 2, [c["vs"], c["vy"], c["vz"], c["vroll"], c["vyaw"], c["vpitch"]])
-    if c.get("norm", 1) == 1:
-        cntc.setverticalforce(iwhe, c["fz"])  # N = 1: the library iterates z_ws
-    else:
-        # N = 0: wheelset height z_ws as given in the position
-        cntc.setflags(iwhe, icp, np.array([CNTC["ic_norm"]], dtype=c_int), np.array([0], dtype=c_int))
+    results = []
+    for over in seq["cases"]:
+        c = dict(c, **over)
+        cntc.setflags(iwhe, icp, np.array([CNTC["ic_iestim"]], dtype=c_int), np.array([c.get("iestim", 0)],
+                                                                                       dtype=c_int))
+        cntc.setwheelsetposition(iwhe, 2, [c["s_ws"], c["y_ws"], c["z_ws"], c["roll_ws"], c["yaw_ws"],
+                                           c["pitch_ws"]])
+        cntc.setwheelsetvelocity(iwhe, 2, [c["vs"], c["vy"], c["vz"], c["vroll"], c["vyaw"], c["vpitch"]])
+        if c.get("norm", 1) == 1:
+            cntc.setverticalforce(iwhe, c["fz"])  # N = 1: the library iterates z_ws
+        else:
+            # N = 0: wheelset height z_ws as given in the position
+            cntc.setflags(iwhe, icp, np.array([CNTC["ic_norm"]], dtype=c_int), np.array([0], dtype=c_int))
+        results.append(_calculate_and_extract(cntc, CNTC, iwhe, icp))
+    cntc.finalize(iwhe)
+    cntc.closelibrary()
+    out = {"cases": results}
+    logf = os.path.join(wrk, "case.out")
+    if c["flow"] > 0 and os.path.exists(logf):
+        with open(logf, errors="replace") as fh:
+            out["log"] = fh.read()
+    return out
+
+
+def _calculate_and_extract(cntc, CNTC, iwhe: int, icp: int) -> dict:
+    """cntc_calculate for the current case, then read back the wheelset results and every patch."""
+    import numpy as np
+    from ctypes import POINTER, c_double, c_int
+
     ierr = cntc.calculate(iwhe, icp)
     out = {"ierror": int(ierr)}
     npatch = int(cntc.getnumcontactpatches(iwhe))
@@ -116,14 +159,12 @@ def _run_in_process(case: dict) -> dict:
                                             val.ctypes.data_as(POINTER(c_double)))
             p[key] = [float(v) for v in val]
         p["eldiv"] = [int(v) for v in np.asarray(cntc.getelementdivision(iwhe, jcp)).reshape(-1)]
+        p["global_forces"] = [float(v) for v in cntc.getglobalforces(iwhe, jcp)]
+        carea, harea, sarea, _parea = cntc.getcontactpatchareas(iwhe, jcp)
+        p.update(carea=float(carea), harea=float(harea), sarea=float(sarea),
+                 pmax=float(cntc.getmaximumpressure(iwhe, jcp)))
         patches.append(p)
     out["patches"] = patches
-    cntc.finalize(iwhe)
-    cntc.closelibrary()
-    logf = os.path.join(wrk, "case.out")
-    if c["flow"] > 0 and os.path.exists(logf):
-        with open(logf, errors="replace") as fh:
-            out["log"] = fh.read()
     return out
 
 
@@ -189,6 +230,11 @@ def _profile_in_process(case: dict) -> dict:
     return out
 
 
+def run_sequence_isolated(base: dict, cases: list, timeout: float = 1800.0) -> dict:
+    """Run a sequence of cases (overrides of base) in one child process; returns {"cases": [...], "log"?}."""
+    return run_isolated({"mode": "sequence", "base": base, "cases": cases}, timeout)
+
+
 def run_isolated(case: dict, timeout: float = 600.0) -> dict:
     """Run one case in a child process inside a fresh scratch directory."""
     env = dict(os.environ)
@@ -211,7 +257,12 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--child":
         with open(sys.argv[2]) as fh:
             case_in = json.load(fh)
-        res = _profile_in_process(case_in) if case_in.get("mode") == "profile" else _run_in_process(case_in)
+        if case_in.get("mode") == "profile":
+            res = _profile_in_process(case_in)
+        elif case_in.get("mode") == "sequence":
+            res = _run_sequence_in_process(case_in)
+        else:
+            res = _run_in_process(case_in)
         with open(sys.argv[3], "w") as fh:
             json.dump(res, fh)
     else:

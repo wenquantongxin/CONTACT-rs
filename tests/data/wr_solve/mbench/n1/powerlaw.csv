@@ -1,0 +1,25 @@
+# generator: tools/fortran_ref/gen_wr_solve_golden.py --set mbench
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
+# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
+# date: 2026-12-07
+# k: iterate prepared by this call of solve_zshift_powerlaw; kind icp = solved patch, mis = near
+# miss; alph (sgn applied), c, fs, zshft = z_shift + gap_min as printed (m_wr_totforce.f90:654-658)
+# subset: tools/fortran_ref/subset_wr_solve_golden.py --states L01,L11,R11,R21
+state,k,kind,idx,alph,c,fs,zshft
+L01,1,mis,1,0.02431,4.36851E+06,-0.007291,0.182129
+L01,1,mis,2,0.06273,2.65451E+06,-0.018805,0.190316
+L01,2,icp,1,0.02873,4.92854E+06,-0.024936,0.182129
+L01,3,icp,1,0.02902,4.96279E+06,-0.025431,0.182129
+L01,4,icp,1,0.02899,4.95884E+06,-0.025373,0.182129
+L11,1,icp,1,0.00878,3.00731E+06,-0.002635,-0.020479
+L11,2,icp,1,0.00881,3.00619E+06,0.288116,-0.020479
+L11,3,icp,1,0.00881,3.00619E+06,0.288115,-0.020479
+R11,1,icp,1,-0.29406,2.57152E+06,-0.086953,-0.027070
+R11,2,icp,1,-0.29577,2.01941E+06,-0.283997,-0.027070
+R11,3,icp,1,-0.28767,2.19355E+06,-0.284902,-0.027070
+R11,4,icp,1,-0.29057,2.14685E+06,-0.284644,-0.027070
+R11,5,icp,1,-0.29048,2.14549E+06,-0.284653,-0.027070
+R21,1,icp,1,-0.78312,1.78186E+06,-0.211649,-8.315937
+R21,2,icp,1,-0.79920,1.81637E+06,-0.246485,-8.315937
+R21,3,icp,1,-0.79920,1.81636E+06,-0.246487,-8.315937

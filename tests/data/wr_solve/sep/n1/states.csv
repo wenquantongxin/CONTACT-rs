@@ -1,0 +1,9 @@
+# generator: tools/fortran_ref/gen_wr_solve_golden.py --set sep
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
+# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
+# date: 2026-12-07
+# gf1..gf24: cntc_getGlobalForces(icp=-1) (contact_addon.f90)
+# subset: tools/fortran_ref/subset_wr_solve_golden.py --states S6.50b
+state,side,step,y_ws,yaw_ws,roll_ws,vpitch,vs,dx,ds,a_sep,d_sep,d_comb,z_ws,ierror,npatch,nsolve,gf1,gf2,gf3,gf4,gf5,gf6,gf7,gf8,gf9,gf10,gf11,gf12,gf13,gf14,gf15,gf16,gf17,gf18,gf19,gf20,gf21,gf22,gf23,gf24
+S6.50b,R,26,6.5,0.0156,0.0,-4.3481181,2000.0,0.2,0.2,1.5707963267948966,2.0,1.0,-0.743154430944285,0,2,4,-1529.398719337057,2757.8492455864434,10000.010937985087,-377463.27611711813,62510.40755120388,-69826.26074616336,-1486.1919226130285,2781.3713296234537,10000.010937985087,-339101.0807645175,-50337.91719536208,-31253.77454716676,-1529.398719337057,2757.8492455864434,10000.010937985087,-377463.27611711813,62510.40755120388,-69826.26074616336,-1486.1919226130285,2781.3713296234537,10000.010937985087,-339101.0807645175,-50337.91719536208,-31253.77454716676

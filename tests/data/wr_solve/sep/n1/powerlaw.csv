@@ -1,0 +1,16 @@
+# generator: tools/fortran_ref/gen_wr_solve_golden.py --set sep
+# fortran: CONTACT contact_addon_linux64.so: Version: open(linux64), $Revision: 2781 $, $Date:: 2026-06-02
+# module 1 with the setup of src/test_mbench.f90 (eps 1e-5, I=0, one process per run); n1: N=1,
+# Fz = 10 kN; n0: N=0 at the z of the n1 run; library output conventions (left wheel mirrored back)
+# date: 2026-12-07
+# k: iterate prepared by this call of solve_zshift_powerlaw; kind icp = solved patch, mis = near
+# miss; alph (sgn applied), c, fs, zshft = z_shift + gap_min as printed (m_wr_totforce.f90:654-658)
+# subset: tools/fortran_ref/subset_wr_solve_golden.py --states S6.50b
+state,k,kind,idx,alph,c,fs,zshft
+S6.50b,1,icp,1,-0.48624,2.16558E+06,-0.140190,-0.771191
+S6.50b,2,icp,1,-0.49470,2.45330E+06,-0.258905,-0.771191
+S6.50b,2,icp,2,-1.22167,2.46946E+06,-0.262785,-0.752256
+S6.50b,3,icp,1,-0.49249,2.45369E+06,-0.258918,-0.771191
+S6.50b,3,icp,2,-1.22243,2.54964E+06,-0.262818,-0.752256
+S6.50b,4,icp,1,-0.49258,2.45366E+06,-0.258917,-0.771191
+S6.50b,4,icp,2,-1.22239,2.54295E+06,-0.262819,-0.752256
