@@ -7,6 +7,7 @@
 
 输入：示例程序写出的 results.csv、field_*.csv、wear_*.csv，SIMPACK 数据表，车轮型面。
 输出：<输出目录>/figs/ 下的 fig3.png 至 fig6.png，依次对应论文图 3–6；figure_data.csv 为图 3、图 5 的数值。
+加 --lang en 时图中文字为英文。
 """
 import argparse
 import csv
@@ -31,7 +32,42 @@ parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("out", help="示例程序的输出目录")
 parser.add_argument("--data", default=os.path.join(HERE, "data"), help="SIMPACK 数据目录")
 parser.add_argument("--wheel", default=os.path.join(ROOT, "tests", "data", "wr_profile", "profiles", "MBench_S1002_v3.prw"), help="车轮型面")
+parser.add_argument("--lang", choices=("zh", "en"), default="zh", help="图中文字的语言")
 args = parser.parse_args()
+
+# 图中文字：(中文, English)
+TEXT = {
+    "simpack": ("SIMPACK 2021x（等效弹性 + FASTSIM）", "SIMPACK 2021x (equivalent elastic + FASTSIM)"),
+    "patch2": ("y = 5 mm 的第 2 接触斑（空心）", "second patch at y = 5 mm (open)"),
+    "profile": ("S1002 车轮型面", "S1002 wheel profile"),
+    "spck_cp": ("SIMPACK 接触点", "SIMPACK contact points"),
+    "m1_cp": ("CONTACT-rs module 1 接触参考点", "CONTACT-rs module 1 contact points"),
+    "zw": ("Profile zw [mm]（向上为正）", "Profile zw [mm] (upwards)"),
+    "fig3": ("对应论文图 3：法向力、压入量、接触位置与最大压力（右轮，22 个 SIMPACK 状态）", "Cf. paper Fig. 3: normal forces, penetrations, contact positions and maximum pressures (right wheel, 22 SIMPACK states)"),
+    "yw_tan": ("Profile yw [mm]（yw0 + 切向坐标）", "Profile yw [mm] (yw0 + tangential coordinate)"),
+    "pn_1mm": ("y = 1 mm 的法向压力（pmax = {:.2f} GPa）", "Normal pressure at y = 1 mm (pmax = {:.2f} GPa)"),
+    "div_1mm": ("y = 1 mm 的接触斑划分", "Contact patch at y = 1 mm"),
+    "div_65": ("y = 6.5 mm、ψ = 15.6 mrad 的接触斑", "Contact patch at y = 6.5 mm, ψ = 15.6 mrad"),
+    "exterior": ("exterior 外部", "exterior"),
+    "stick": ("stick 粘着", "stick"),
+    "slip": ("slip 滑动", "slip"),
+    "fig4": ("对应论文图 4：CONTACT-rs non-Hertzian（SIMPACK 参考面上的 h，给定 SIMPACK 的法向力与蠕滑率）", "Cf. paper Fig. 4: CONTACT-rs non-Hertzian (h in SIMPACK's contact frame, SIMPACK's normal forces and creepages)"),
+    "fig5": ("对应论文图 5：蠕滑力（右轮；SIMPACK 曲线为 FASTSIM）", "Cf. paper Fig. 5: creep forces (right wheel; SIMPACK curve from FASTSIM)"),
+    "nh_1mm": ("CONTACT-rs non-Hertzian，y = 1 mm", "CONTACT-rs non-Hertzian, y = 1 mm"),
+    "hz_1mm": ("CONTACT-rs Hertzian，y = 1 mm（论文此处为 FASTSIM）", "CONTACT-rs Hertzian, y = 1 mm (FASTSIM in the paper)"),
+    "slipwork": ("滑移功密度 −Σ(p·s)dx", "frictional work density −Σ(p·s)dx"),
+    "creepwork": ("蠕滑功密度 Σ(p·w)dx（RE 83 磨耗数的分布）", "creep work density Σ(p·w)dx (RE 83 wear number)"),
+    "wear": ("沿型面的磨耗密度（峰值 {:.1f} N/mm）", "Wear density along the profile (peak {:.1f} N/mm)"),
+    "outline": ("接触区边界", "contact area"),
+    "stickline": ("粘着区边界（接触区内其余部分为滑动区）", "stick area (the rest of the contact area slips)"),
+    "arrows": ("作用在车轮上的切应力", "tangential tractions on the wheel"),
+    "fig6": ("对应论文图 6：y = 1 mm 的切应力分布与沿型面的磨耗密度", "Cf. paper Fig. 6: tangential tractions at y = 1 mm and wear density along the profile"),
+}
+
+
+def tr(key, *a):
+    text = TEXT[key][0 if args.lang == "zh" else 1]
+    return text.format(*a) if a else text
 OUT = args.out
 FIGS = os.path.join(OUT, "figs")
 EXPORT = args.data
@@ -63,7 +99,7 @@ plt.rcParams.update(
 
 # 与论文相同的色相：SIMPACK 黑、CONTACT Hertzian 红、CONTACT non-Hertzian 绿；线型与标记作第二编码
 SER = {
-    "SIMPACK": dict(color="#1f1f1f", ls="-", marker="s", label="SIMPACK 2021x（等效弹性 + FASTSIM）"),
+    "SIMPACK": dict(color="#1f1f1f", ls="-", marker="s", label=tr("simpack")),
     "HZ": dict(color="#ec4647", ls="--", marker="o", label="CONTACT-rs Hertzian"),
     "NH": dict(color="#008a17", ls=":", marker="^", label="CONTACT-rs non-Hertzian"),
 }
@@ -127,7 +163,8 @@ def plot_lines(ax, items):
             ax.plot(x2, y2, ls="none", marker=st["marker"], ms=6.5, mfc="white", mec=st["color"], mew=1.4)
 
 
-def second_patch_note(ax, xy, text="y = 5 mm 的第 2 接触斑（空心）"):
+def second_patch_note(ax, xy, text=None):
+    text = text or tr("patch2")
     ax.annotate(text, xy=xy, xytext=(xy[0] - 4.2, xy[1]), fontsize=8, color=INK2,
                 arrowprops=dict(arrowstyle="-", color="#9a9a9a", lw=0.8), va="center")
 
@@ -171,16 +208,16 @@ with open(WHEEL) as f:
             prof.append((float(a[0]), float(a[1])))
 prof = np.array(prof)
 # 右轮输出坐标：yw = −y_file；论文纵轴向上为正，画 −zw
-ax.plot(-prof[:, 0], -prof[:, 1], color="#b0b0b0", lw=1.4, label="S1002 车轮型面")
+ax.plot(-prof[:, 0], -prof[:, 1], color="#b0b0b0", lw=1.4, label=tr("profile"))
 sx = [fnum(simp[(t, 1)]["yw"]) * 1e3 for t in times]
 sz = [-fnum(simp[(t, 1)]["zw"]) * 1e3 for t in times]
-ax.plot(sx, sz, ls="none", marker="s", ms=4.2, color=SER["SIMPACK"]["color"], label="SIMPACK 接触点")
+ax.plot(sx, sz, ls="none", marker="s", ms=4.2, color=SER["SIMPACK"]["color"], label=tr("spck_cp"))
 x2 = [fnum(simp[(t, 2)]["yw"]) * 1e3 for t in times if (t, 2) in simp]
 z2 = [-fnum(simp[(t, 2)]["zw"]) * 1e3 for t in times if (t, 2) in simp]
 ax.plot(x2, z2, ls="none", marker="s", ms=6.0, mfc="white", mec=SER["SIMPACK"]["color"], mew=1.3)
 mx_ = [fnum(ours[(t, 1)]["A"]["ycp_w"]) for t in times if "A" in ours.get((t, 1), {})]
 mz_ = [-fnum(ours[(t, 1)]["A"]["zcp_w"]) for t in times if "A" in ours.get((t, 1), {})]
-ax.plot(mx_, mz_, ls="none", marker="o", ms=5.5, mfc="none", mec=SER["NH"]["color"], mew=1.1, label="CONTACT-rs module 1 接触参考点")
+ax.plot(mx_, mz_, ls="none", marker="o", ms=5.5, mfc="none", mec=SER["NH"]["color"], mew=1.1, label=tr("m1_cp"))
 for t, txt, dx, dy in [(9.0, "y = ψ = 0", 18, -9), (119.0, "y = 5.5 mm,\nψ = 13.2 mrad", 4, -12), (209.0, "y = 10 mm,\nψ = 24 mrad", 7, -6)]:
     p = (fnum(simp[(t, 1)]["yw"]) * 1e3, -fnum(simp[(t, 1)]["zw"]) * 1e3)
     ax.annotate(txt, xy=p, xytext=(p[0] + dx, p[1] + dy), fontsize=8, color=INK,
@@ -188,7 +225,7 @@ for t, txt, dx, dy in [(9.0, "y = ψ = 0", 18, -9), (119.0, "y = 5.5 mm,\nψ = 1
                 arrowprops=dict(arrowstyle="-|>", color="#8a8a8a", lw=0.8))
 ax.axhline(0, color="#9a9a9a", lw=0.7)
 ax.axvline(0, color="#9a9a9a", lw=0.7)
-ax.set(title="Contact positions", xlabel="Profile yw [mm]", ylabel="Profile zw [mm]（向上为正）", xlim=(-80, 60), ylim=(-30, 5))
+ax.set(title="Contact positions", xlabel="Profile yw [mm]", ylabel=tr("zw"), xlim=(-80, 60), ylim=(-30, 5))
 ax.legend(loc="lower right", fontsize=8.3)
 
 ax = axs[1, 1]
@@ -196,7 +233,7 @@ plot_lines(ax, [("SIMPACK", s_val("pmax", 1e-9)), ("HZ", o_val("C", "pmax", 1e-3
 ax.set(title="Maximum pressures", xlabel="Wheelset y [mm]", ylabel="Maximum normal pressure [GPa]", xlim=(0, 10), ylim=(0, 6))
 second_patch_note(ax, (5.0, 2.18))
 ax.legend(loc="upper left", fontsize=8.3)
-fig.suptitle("对应论文图 3：法向力、压入量、接触位置与最大压力（右轮，22 个 SIMPACK 状态）", fontsize=12, x=0.02, ha="left")
+fig.suptitle(tr("fig3"), fontsize=12, x=0.02, ha="left")
 fig.tight_layout()
 fig.savefig(os.path.join(FIGS, "fig3.png"))
 plt.close(fig)
@@ -250,7 +287,7 @@ def eldiv_map(ax, f, title, pad=1.2):
     (y0, y1), (x0, x1) = crop(f, pad)
     ax.set_xlim(y0, y1)
     ax.set_ylim(x1, x0)  # 纵轴 x 向下增大，同论文
-    ax.set(title=title, xlabel="Profile yw [mm]（yw0 + 切向坐标）", ylabel="← Rolling direction x [mm]")
+    ax.set(title=title, xlabel=tr("yw_tan"), ylabel="← Rolling direction x [mm]")
     ax.grid(False)
 
 
@@ -277,12 +314,12 @@ ax3.set_xlabel("Profile yw [mm]", labelpad=4)
 ax3.set_ylabel("Rolling direction x [mm]", labelpad=4)
 ax3.set_zlabel("Pressure pn [GPa]", labelpad=2)
 ax3.view_init(elev=26, azim=-58)
-ax3.set_title(f"y = 1 mm 的法向压力（pmax = {fB1['pn'].max() * 1e-3:.2f} GPa）")
-eldiv_map(fig.add_subplot(1, 3, 2), fB1, "y = 1 mm 的接触斑划分")
-eldiv_map(fig.add_subplot(1, 3, 3), fB65, "y = 6.5 mm、ψ = 15.6 mrad 的接触斑")
-fig.legend(handles=[Patch(fc=EXTERIOR, ec="#9a9a9a", label="exterior 外部"), Patch(fc=STICK, label="stick 粘着"), Patch(fc=SLIP, label="slip 滑动")],
+ax3.set_title(tr("pn_1mm", fB1["pn"].max() * 1e-3))
+eldiv_map(fig.add_subplot(1, 3, 2), fB1, tr("div_1mm"))
+eldiv_map(fig.add_subplot(1, 3, 3), fB65, tr("div_65"))
+fig.legend(handles=[Patch(fc=EXTERIOR, ec="#9a9a9a", label=tr("exterior")), Patch(fc=STICK, label=tr("stick")), Patch(fc=SLIP, label=tr("slip"))],
            loc="upper right", ncol=3, fontsize=8.5, bbox_to_anchor=(0.99, 1.0))
-fig.suptitle("对应论文图 4：CONTACT-rs non-Hertzian（SIMPACK 参考面上的 h，给定 SIMPACK 的法向力与蠕滑率）", fontsize=12, x=0.02, ha="left")
+fig.suptitle(tr("fig4"), fontsize=12, x=0.02, ha="left")
 fig.tight_layout(rect=(0, 0, 1, 0.95))
 fig.savefig(os.path.join(FIGS, "fig4.png"))
 plt.close(fig)
@@ -295,11 +332,11 @@ plot_lines(axs[1], [("SIMPACK", s_val("Ty", 1e-3)), ("HZ", o_val("C", "Fy", 1e-3
 axs[1].set(title="Lateral creep forces", xlabel="Wheelset y [mm]", ylabel="Lateral creep force [kN]", xlim=(0, 10), ylim=(-45, 0))
 for a in axs:
     a.legend(loc="lower left", fontsize=8.3)
-axs[0].annotate("y = 5 mm 的第 2 接触斑（空心）", xy=(5.0, -2.7), xytext=(5.6, -1.2), fontsize=8, color=INK2,
+axs[0].annotate(tr("patch2"), xy=(5.0, -2.7), xytext=(5.6, -1.2), fontsize=8, color=INK2,
                 arrowprops=dict(arrowstyle="-", color="#9a9a9a", lw=0.8))
-axs[1].annotate("y = 5 mm 的第 2 接触斑（空心）", xy=(5.0, -6.4), xytext=(5.6, -3.0), fontsize=8, color=INK2,
+axs[1].annotate(tr("patch2"), xy=(5.0, -6.4), xytext=(5.6, -3.0), fontsize=8, color=INK2,
                 arrowprops=dict(arrowstyle="-", color="#9a9a9a", lw=0.8))
-fig.suptitle("对应论文图 5：蠕滑力（右轮；SIMPACK 曲线为 FASTSIM）", fontsize=12, x=0.02, ha="left")
+fig.suptitle(tr("fig5"), fontsize=12, x=0.02, ha="left")
 fig.tight_layout()
 fig.savefig(os.path.join(FIGS, "fig5.png"))
 plt.close(fig)
@@ -334,21 +371,21 @@ def traction(ax, f, title, step):
     ax.grid(False)
 
 
-traction(axs[0, 0], fB1, "CONTACT-rs non-Hertzian，y = 1 mm", (2, 2))
-traction(axs[0, 1], fC1, "CONTACT-rs Hertzian，y = 1 mm（论文此处为 FASTSIM）", (3, 3))
+traction(axs[0, 0], fB1, tr("nh_1mm"), (2, 2))
+traction(axs[0, 1], fC1, tr("hz_1mm"), (3, 3))
 ymax = max(wB["slip"].max(), wB["creep"].max(), wC["slip"].max(), wC["creep"].max()) * 1.08
 for ax, w in ((axs[1, 0], wB), (axs[1, 1], wC)):
-    ax.plot(w["yw"], w["slip"], color=STICK, lw=1.8, label="滑移功密度 −Σ(p·s)dx")
-    ax.plot(w["yw"], w["creep"], color="#8a8a8a", lw=1.3, ls="--", label="蠕滑功密度 Σ(p·w)dx（RE 83 磨耗数的分布）")
-    ax.set(xlabel="Profile yw [mm]（yw0 + 切向坐标）", ylabel="Wear density [N/mm]", ylim=(0, ymax))
+    ax.plot(w["yw"], w["slip"], color=STICK, lw=1.8, label=tr("slipwork"))
+    ax.plot(w["yw"], w["creep"], color="#8a8a8a", lw=1.3, ls="--", label=tr("creepwork"))
+    ax.set(xlabel=tr("yw_tan"), ylabel="Wear density [N/mm]", ylim=(0, ymax))
     ax.legend(loc="upper right", fontsize=7.8)
-axs[1, 0].set_title(f"沿型面的磨耗密度（峰值 {wB['slip'].max():.1f} N/mm）", fontsize=9.5)
-axs[1, 1].set_title(f"沿型面的磨耗密度（峰值 {wC['slip'].max():.1f} N/mm）", fontsize=9.5)
-fig.legend(handles=[Line2D([], [], color="#2aa84a", lw=1.2, label="接触区边界"), Line2D([], [], color=INK, lw=1.5, label="粘着区边界（接触区内其余部分为滑动区）"),
-                    Line2D([], [], color=STICK, lw=0, marker=r"$\rightarrow$", ms=12, label="作用在车轮上的切应力")],
-           loc="upper right", ncol=3, fontsize=8.5, bbox_to_anchor=(0.995, 1.0))
-fig.suptitle("对应论文图 6：y = 1 mm 的切应力分布与沿型面的磨耗密度", fontsize=12, x=0.02, ha="left")
-fig.tight_layout(rect=(0, 0, 1, 0.97))
+axs[1, 0].set_title(tr("wear", wB["slip"].max()), fontsize=9.5)
+axs[1, 1].set_title(tr("wear", wC["slip"].max()), fontsize=9.5)
+fig.legend(handles=[Line2D([], [], color="#2aa84a", lw=1.2, label=tr("outline")), Line2D([], [], color=INK, lw=1.5, label=tr("stickline")),
+                    Line2D([], [], color=STICK, lw=0, marker=r"$\rightarrow$", ms=12, label=tr("arrows"))],
+           loc="upper left", ncol=3, fontsize=8.5, bbox_to_anchor=(0.012, 0.968))
+fig.suptitle(tr("fig6"), fontsize=12, x=0.02, ha="left")
+fig.tight_layout(rect=(0, 0, 1, 0.945))
 fig.savefig(os.path.join(FIGS, "fig6.png"))
 plt.close(fig)
 

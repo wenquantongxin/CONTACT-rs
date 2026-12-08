@@ -1,10 +1,130 @@
 # CONTACT-rs
 
-CONTACT-rs 是一个处于起步阶段的 Rust 轮轨接触力学库。项目计划以现有 Fortran CONTACT 为数值对照，逐步实现和验证接触求解功能。首个预期使用方是 C++ 车辆动力学程序 OpenRailVehicleDynamics（ORVD），具体接入位置和调用接口待定。目前已实现三维 Hertz 点接触核（`contact_rs::hertz`），并与 Fortran 基线及独立的高精度参照完成了对照验收，证据见 [docs/migration/dossiers/hertz3d.md](docs/migration/dossiers/hertz3d.md)。其余求解器尚待实现，迁移进度见 [docs/migration/](docs/migration/README.md)。
+[中文说明](README.zh-CN.md)
 
-## 本地开发
+CONTACT-rs is an independent Rust port of [CONTACT](https://github.com/eve70a/CONTACT), Vtech CMCC's program for three-dimensional frictional rolling and sliding contact, with a focus on wheel–rail contact. The port follows the Fortran code closely and is checked against the compiled Fortran library one numerical kernel at a time. It is not affiliated with or endorsed by Vtech CMCC.
 
-安装支持 Rust 2021 edition 的工具链，在仓库根目录运行以下命令。库在 Rust 代码中的名称为 `contact_rs`。
+The project is at an early stage (version 0.1). The parts listed below are ported and verified; the API may still change.
+
+## What is ported
+
+| Area | Contents | Checked against |
+|---|---|---|
+| Hertz theory | 3D Hertzian solution for given curvatures, ellipticity or semi-axes; elliptic integrals | Fortran library; mpmath |
+| Influence coefficients | Elastic half-space, piecewise-constant elements | Fortran library; mpmath quadrature |
+| Normal contact | NormCG with FFT preconditioner; initial contact estimate (eldiv0) | Fortran library |
+| Tangential contact | Shift problems (TangCG); steady rolling (SteadyGS) in 2D and 3D | Fortran library; Kalker's coefficients |
+| FFT convolution | Self-written FFT for the influence matrix products | Direct summation; Fortran library |
+| Single contact patch (module 3) | Explicit grid or Hertzian potential contact; prescribed force or penetration; forces, tractions, slip, areas, maximum tractions, wear quantities | Fortran library |
+| Wheel–rail contact (module 1) | SIMPACK profile files and splines; wheelset placement; contact search; planar contact patches including combined sub-patches; creepages; total forces; iteration on the wheelset height for a prescribed vertical force | Fortran library on 166 wheelset states; official Manchester benchmark outputs |
+
+Not ported yet, among others: continuation between cases, prescribed tangential forces, rail flexibility, conformal contact, viscoelastic and plastic material models, FASTSIM and FaStrip, and subsurface stresses.
+
+## Verification
+
+Every kernel has a specification, an independent acceptance test and a verification dossier in [docs/migration](docs/migration/). The reference is the compiled Fortran library: where the compiler changed the arithmetic of the Fortran source, CONTACT-rs follows the binary. Highlights:
+
+- **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
+- **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
+- **Normal and tangential solvers** reproduce the library's contact and slip areas element by element. Pressures and tractions typically agree to 1e-13 relative; the dossiers list the worst cases, up to a few 1e-9 for ill-conditioned inputs.
+- **Wheel–rail module 1**, on 166 wheelset states:
+  - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
+  - the final wheelset height agrees to 7.4e-13 mm;
+  - all 42 cases of CONTACT's Manchester benchmark example (mbench_a22) reproduce the official reference output to print precision.
+
+The tests run on small data subsets in `tests/data`. The full reference data sets are regenerated with the scripts in `tools/fortran_ref`, which need a local build of the Fortran library.
+
+## Performance
+
+- **FFT convolution**: on a 96 × 96 grid, the normal and shift solvers are 23 and 17 times faster than with direct summation.
+- **Shift problems**: end to end they take 0.9 to 2.4 times as long as the Fortran library on 24 × 24 to 192 × 192 grids.
+- **Steady rolling**: on par with Fortran, for example 57.5 s against 57.8 s on a 192 × 192 grid.
+
+## Example: the IAVSD 2011 paper, test case 2
+
+[examples/paper_case2](examples/paper_case2/) reproduces the CONTACT side of test case 2 in
+
+> E.A.H. Vollebregt, C. Weidemann, A. Kienberger, *Use of "CONTACT" in multi-body vehicle dynamics and profile wear simulation: initial results*, IAVSD 2011.
+
+In this case a wheelset is moved laterally from the centre to flange contact while its yaw angle grows to 24 mrad. The paper compares SIMPACK's equivalent-elastic contact with FASTSIM against CONTACT, using a Hertzian and a non-Hertzian contact geometry.
+
+The example takes SIMPACK 2021x results for the RE_083 model as input: the wheelset states and, per contact patch, the normal force, the creepages and the equivalent ellipse. CONTACT-rs computes the contact from these inputs; it does not replace the multibody simulation.
+
+On the 22 states, CONTACT-rs gives the same discrete results as the Fortran library, for both module 1 and the Hertzian patches.
+
+![Normal forces, penetrations, contact positions and maximum pressures](docs/images/paper_case2_fig3.png)
+
+![Creep forces](docs/images/paper_case2_fig5.png)
+
+<details>
+<summary>Contact patches, tractions and wear density</summary>
+
+![Pressure distribution and contact patches](docs/images/paper_case2_fig4.png)
+
+![Tangential tractions and wear density at y = 1 mm](docs/images/paper_case2_fig6.png)
+
+</details>
+
+The figures follow the paper's Figures 3 to 6: SIMPACK in black, CONTACT-rs Hertzian in red, CONTACT-rs non-Hertzian in green. Compared with readings from the published figures:
+
+- the non-Hertzian penetrations, maximum pressures and creep forces agree within the reading accuracy, except at y = 5 mm, where SIMPACK switches between one and two contact patches;
+- the contact patch shapes and the traction and wear patterns at y = 1 mm match the paper's;
+- the non-Hertzian normal force with prescribed penetration (Figure 3, top left) is not reproduced.
+
+Details are in [docs/migration/SIMPACK_COUPLING.md](docs/migration/SIMPACK_COUPLING.md), section 8.7.
+
+Run it from the repository root (the plot script needs Python 3 with numpy and matplotlib):
+
+```sh
+cargo run --release --example paper_case2 -- out/paper_case2
+python3 examples/paper_case2/plot.py out/paper_case2 --lang en
+```
+
+## Usage
+
+The library is used from Rust as `contact_rs`. A single Hertzian contact patch in steady rolling ([examples/hertz_patch.rs](examples/hertz_patch.rs)):
+
+```rust
+use contact_rs::module3::{
+    solve_patch, Creepage, HertzGeometry, NormalControl, PatchProblem, PotentialContact,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A Hertzian contact patch with semi-axes 6.6 mm × 9.3 mm and a normal force of 80 kN,
+    // rolling at 2 m/s with prescribed creepages (CONTACT units: mm, N, s).
+    let problem = PatchProblem {
+        potential: PotentialContact::Hertz {
+            geometry: HertzGeometry::SemiAxes { aa: 6.6, bb: 9.3 },
+            mx: 60,
+            my: 60,
+            scale: 1.15,
+        },
+        control: NormalControl::Force(80_000.0),
+        creepage: Creepage { cksi: 4.5e-4, ceta: 2.4e-3, cphi: 1.1e-4 },
+        veloc: 2000.0,
+        chi: 0.0,
+        shear_modulus: 82_031.25,
+        poisson: 0.28,
+        fstat: 0.3,
+        fkin: 0.3,
+        maxgs: 999,
+        maxin: 100,
+        maxout: 1,
+        eps: 1e-5,
+    };
+    let patch = solve_patch(&problem)?;
+    let [fn_, fx, fy, _mz] = patch.contact_forces;
+    println!("Fn = {fn_:.0} N, Fx = {fx:.0} N, Fy = {fy:.0} N");
+    println!("pmax = {:.0} N/mm², contact area = {:.1} mm²", patch.pmax, patch.areas[0]);
+    Ok(())
+}
+```
+
+This prints `Fn = 80000 N, Fx = -4215 N, Fy = -23238 N` and `pmax = 622 N/mm², contact area = 193.7 mm²`. For wheel–rail contact from profiles and wheelset states, see `wheelrail::solve_vertical_force` and [examples/paper_case2/main.rs](examples/paper_case2/main.rs).
+
+## Building and testing
+
+A Rust toolchain for the 2021 edition is needed. In the repository root:
 
 ```sh
 cargo build
@@ -12,14 +132,24 @@ cargo test
 cargo doc --no-deps
 ```
 
-库入口为 [src/lib.rs](src/lib.rs)。Cargo 默认将产物放在 `target/`。需要使用其他磁盘时，可在本机设置 `CARGO_TARGET_DIR`。
+The crate has no dependencies outside the standard library. The acceptance tests read the data subsets in `tests/data`. Some of them accept environment variables that point to the full data sets; see the comments at the top of each file in `tests/`.
 
-## 数值验证
+## Repository layout
 
-Hertz 弹性接触是首个候选算例。固定材料和两个主曲率，把正法向载荷增至 8 倍，两个接触椭圆半轴应各增至 2 倍，压入量应增至 4 倍。这个关系可以独立检验 Rust 实现。与 Fortran 做差分时，双方使用相同的输入，记录单位、控制方式、求解容差及各输出量的误差。
+| Path | Contents |
+|---|---|
+| `src/` | The library: `hertz`, `influence`, `fft`, `normal`, `tangential`, `module3` (single contact patch), `profile`, `spline`, `wheelrail` (module 1) |
+| `tests/` | Acceptance tests and their data subsets |
+| `examples/` | `hertz_patch` and the paper's test case 2 |
+| `tools/fortran_ref/` | Generators of reference data from the Fortran library |
+| `tools/oracle/` | Independent high-precision references (mpmath) |
+| `tools/simpack/` | Scripts that exported the SIMPACK results |
+| `docs/migration/` | Specifications, verification dossiers, a ledger of defects and divergences found in the Fortran code, and the verification method (in Chinese) |
 
-可复现的最小算例和必要的测试代码应与实现一同维护。完整场数据、编译中间产物及探索性脚本放在仓库外的本地工作目录（文档中记为 `$CONTACT_WORK`）。
+## License and attribution
 
-## 许可与来源
+CONTACT-rs is licensed under the [Apache License 2.0](LICENSE).
 
-本项目自有代码采用 [Apache License 2.0](LICENSE)。引入或移植外部代码时，记录来源，保留适用的许可、署名和修改说明。Fortran 参考项目为 [eve70a/CONTACT](https://github.com/eve70a/CONTACT)。
+- **CONTACT**: CONTACT-rs is a port of CONTACT, Copyright 1979–2026 Vtech CMCC, which is also licensed under the Apache License 2.0. Code comments refer to the Fortran routines and line numbers each part is derived from. The numerical behaviour follows the Fortran library, but the code is restructured and rewritten in Rust.
+- **Test data**: includes the MBench rail and wheel profiles and the reference outputs distributed with CONTACT's examples, and results generated with the CONTACT library.
+- **SIMPACK data**: the tables in `examples/paper_case2/data` were produced with SIMPACK 2021x for its example model RE_083. SIMPACK is a trademark of Dassault Systèmes.

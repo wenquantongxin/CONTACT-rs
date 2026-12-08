@@ -15,7 +15,7 @@ cargo run --release --example paper_case2 -- out/paper_case2
 python3 examples/paper_case2/plot.py out/paper_case2
 ```
 
-计算约 10 s。画图需要 Python 3、numpy 和 matplotlib。
+计算约 10 s。画图需要 Python 3、numpy 和 matplotlib；加 `--lang en` 时图中文字为英文。
 
 ## 输入
 
