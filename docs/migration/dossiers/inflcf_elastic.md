@@ -21,7 +21,7 @@
 
 ### 2.1 Fortran 基线【运行】
 
-驱动程序 `tools/fortran_ref/drivers/drv_elascf.f90` 用 contact-oneapi 中的 ifx 2026.1 编译。它直接引用已有构建留下的 `.mod` 文件，并链接本机的 `contact_addon_linux64.so`，所以对照基线就是编译后的二进制本身（D-010）。
+驱动程序 `tools/fortran_ref/drivers/drv_elascf.f90` 用 contact-oneapi 中的 ifx 2026.1 编译。它直接引用已有构建留下的 `.mod` 文件，并链接本机的 `contact_addon_linux64.so`，所以对照基线就是编译后的二进制本身（以二进制为准）。
 
 ### 2.2 独立参照【计算】
 

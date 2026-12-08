@@ -1,7 +1,7 @@
 //! Hertz 三维核验收测试：对照 Fortran 基线和 mpmath 参照。
 //!
 //! 数据来源：`tests/data/hertz3d/*.csv`。这些文件由 `tools/fortran_ref/gen_hertz_golden.py`
-//! 生成，文件头写明了生成方式。容差的依据见 `docs/migration/PROTOCOL.md` 的 T1–T5，
+//! 生成，文件头写明了生成方式。容差的依据见 `docs/migration/README.md` 的 T1–T5，
 //! 以及 `docs/migration/dossiers/hertz3d.md`。
 //!
 //! 运行 `cargo test --test hertz3d_acceptance -- --nocapture` 可以看到各组误差的统计。
@@ -537,7 +537,7 @@ fn h4_from_aspect_vs_fortran() {
 
 // ---------------------------------------------------------- H7 非法输入
 
-/// 错误契约（规格第 5 节，D-004）：与 Fortran 比较行为类别，不比较数值。
+/// 错误契约（规格第 5 节）：与 Fortran 比较行为类别，不比较数值。
 #[test]
 fn h7_invalid_inputs_follow_the_contract() {
     let t = Table::read("invalid_cases.csv");

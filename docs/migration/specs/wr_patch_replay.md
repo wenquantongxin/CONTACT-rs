@@ -1,7 +1,7 @@
 # 规格：轮轨接触斑重算（module 1 第 1 步）
 
 - 版本：v1，2026-12-07，Claude 起草。本步不新增库代码，规格只规定数据的提取方式和验收判据。
-- 决策：D-025。路线见 [SIMPACK_COUPLING.md](../SIMPACK_COUPLING.md) 第 8.4 节。
+- 路线见 [SIMPACK_COUPLING.md](../SIMPACK_COUPLING.md) 第 8.4 节。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
   - 算例设置：`test_mbench.f90:78-200`（Manchester A-2.2，用户手册 5.7 节），21 个状态见 `:208-223`；
   - 平面接触（D ≤ 2）时，蠕滑率取在接触参考点：`m_wr_rigslip.f90:41-45`，`m_hierarch_data.f90:1089-1100`；

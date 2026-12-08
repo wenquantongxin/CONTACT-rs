@@ -168,7 +168,7 @@ fn displacement(c: &Case, cf: &InfluenceMatrix, p: &[f64]) -> Vec<f64> {
 /// 数值上要求 |Δp| ≤ 100·eps·pmax，pen 相对差 ≤ 100·eps。
 /// 依据（2026-12-06 实测修订）：在 eps 处停止的迭代解对舍入很敏感。把 h 扰动 1 ulp 后，
 /// Fortran 自身的解最多变化 9.4e-7·pmax（n=12），也就是两个同样正确的实现可能相差约 100·eps。
-/// 原先按"CG 前向稳定"推出的 1e-9 已被实测推翻（见 LOG_LAYER_C 与档案）。
+/// 原先按"CG 前向稳定"推出的 1e-9 已被实测推翻（见档案）。
 /// Rust 实测：7 例的差不超过 2.3e-13，N1_n24 为 1.29e-9。
 /// T-N2：对 Fortran iprec=1（生产路径）从宽对照，|Δp| ≤ 5e-6·pmax，pen 相对差 ≤ 1e-7，接触集相同。
 /// 依据：同为 eps=1e-8 时，两条 Fortran 路径之间实测最大差 1.18e-6（gen_normal_golden 的输出），

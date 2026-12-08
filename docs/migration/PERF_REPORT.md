@@ -1,7 +1,7 @@
 # 性能阶段闸门报告：FFT 卷积与 eldiv0
 
 - 日期：2026-12-06
-- 范围：D-022（NormCG、TangCG 的卷积改用自写 FFT，与 Fortran 比较耗时；附带移植 eldiv0）
+- 范围：NormCG、TangCG 的卷积改用自写 FFT，与 Fortran 比较耗时；附带移植 eldiv0
 - 代码位置：本地分支 `perf`。在 main 之上新增若干本地提交，未推送，也未合并
 
 ## 1 结论

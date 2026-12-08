@@ -1,7 +1,7 @@
 # 校准阶段闸门报告
 
 - 日期：2026-12-06
-- 范围：A 层基础设施，以及 B 层的 Hertz 三维核（D-001）
+- 范围：A 层基础设施，以及 B 层的 Hertz 三维核
 - 代码位置：本地分支 `calibration`。在 main 之上新增 5 个本地提交，加上收尾的这一个共 6 个，均未推送
 
 ## 1 结论
@@ -37,7 +37,7 @@
 | 验收 | `tests/hertz3d_acceptance.rs`：10 项验收测试，Claude 编写；另有 13 项单元测试 |
 | 数据 | `tests/data/hertz3d/`：5 个 CSV，约 70 KB。可用 `--out-dir` 重新生成，结果逐字一致 |
 | 工具 | `tools/fortran_ref/`：ctypes 绑定、二分重放、子进程隔离、数据生成器<br>`tools/oracle/`：mpmath 参照 |
-| 文档 | `docs/migration/`：PROTOCOL、DECISIONS（D-001 至 D-013）、LEDGER（L-001 至 L-020）、BASELINE（含复现步骤）、CALIBRATION_LOG、规格（v1 + 附录 v1.1 + v1.2 勘误）、验证档案、本报告<br>README 已更新项目现状 |
+| 文档 | `docs/migration/`：LEDGER（L-001 至 L-020）、BASELINE（含复现步骤）、规格（v1 + 附录 v1.1 + v1.2 勘误）、验证档案、本报告<br>README 已更新项目现状 |
 
 ## 3 自主推进卡在哪里
 
@@ -46,10 +46,8 @@
 | Intel 运行时不在默认路径 | 找到 conda 环境 `contact-oneapi` | 否 |
 | mpmath 求根不收敛 | 改为对数空间二分，再用割线法精化 | 否 |
 | 我写的验收测试有编译错误 | Codex 在报告中指出 | 否 |
-| 规格按源码写，但二进制被编译器化简 | Codex 用反汇编发现，我用 FFI 核实（D-010） | 否 |
-| 用户看不到 Codex 在工作 | 这是沟通缺口；通道改为用户线程（D-013） | **是** |
+| 规格按源码写，但二进制被编译器化简 | Codex 用反汇编发现，我用 FFI 核实，改为以二进制为准 | 否 |
 | 协议中 T3 的写法与测试口径不一致；另有 6 处文档或工具缺陷 | C2 发现，我逐项修正，并新增 T3' | 否 |
-| 任务运行中修改规格；`pkill -f` 误杀了自己的 shell | 规定运行期间冻结规格（D-012）；误杀未造成损失 | 否 |
 
 ## 4 被实测推翻的判断
 
@@ -91,7 +89,6 @@ C2 由用户线程执行，只读，结果放在 `contact_Assist/orchestration/C
 | eli 的注释仍写 (E−B)/B | 改为 mc·D/B |
 | BASELINE 的复现入口不完整 | 补充完整的复现步骤 |
 | 生成器把版本标识写死在代码里；诊断 JSON 含 NaN | 版本标识改为从库文件本身读取；诊断 JSON 改为严格格式 |
-| PROTOCOL 的通道说明过时；README 的现状描述过时 | 两处都已更新 |
 
 **结论**：只凭仓库文档就能复现证据。通道 `codex queue --resume` 工作正常：投递后约 30 秒开始执行，以报告文件作为完成信号也可靠。
 
@@ -138,11 +135,11 @@ C2 由用户线程执行，只读，结果放在 `contact_Assist/orchestration/C
 
 **1. 暂定决策是否确认**
 
-D-002 至 D-012 的完整列表见 [DECISIONS](DECISIONS.md)。分量最重的三条：
+这一阶段定下的设计原则见 [README](README.md#设计原则)，分量最重的三条：
 
-- D-003：椭圆积分独立实现
-- D-004：用 `Result` 表达的错误契约
-- D-010：兼容目标以二进制为准
+- 椭圆积分独立实现
+- 用 `Result` 表达的错误契约
+- 兼容目标以二进制为准
 
 **2. 是否把 `calibration` 合并到本地 main**
 

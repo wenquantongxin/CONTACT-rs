@@ -3,7 +3,7 @@
 #
 # The drivers `use` CONTACT modules from the existing build's .mod files and
 # link to the shipped shared library, so the reference is the compiled binary
-# itself (decision D-010). Nothing is written inside either repository.
+# itself (the compiled binary is the compatibility target). Nothing is written inside either repository.
 #
 # Environment (defaults in brackets):
 #   CONTACT_DIR   Fortran CONTACT checkout [/home/yaoyao/Documents/myProjects/CONTACT]

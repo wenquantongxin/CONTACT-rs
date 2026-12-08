@@ -8,7 +8,7 @@
 - Fortran 源：
   - `m_aijpj.f90:457-708`（`fft_makePrec`，内部调用 MKL DFTI）
   - `m_solvpn.f90:205-212`
-- 规格：[specs/fft_precond.md](../specs/fft_precond.md)。依据的决策：D-017，自写 FFT；D-005，不引入依赖。
+- 规格：[specs/fft_precond.md](../specs/fft_precond.md)。依据的设计原则：自写 FFT，不引入外部依赖（见 [README](../README.md#设计原则)）。
 - 验收测试：
   - `tests/fft_acceptance.rs`，3 项
   - `tests/normal_acceptance.rs` 中的 T-N3 与机器精度检查

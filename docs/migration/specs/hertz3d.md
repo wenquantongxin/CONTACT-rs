@@ -2,7 +2,7 @@
 
 - 版本：v1，2026-12-06，Claude 起草，交由 Codex 实现
 - Fortran 来源（只读参照）：`/home/yaoyao/Documents/myProjects/CONTACT/src/m_hertz.f90`，下文行号均指该文件，另注明者除外
-- 相关：[PROTOCOL](../PROTOCOL.md)、[DECISIONS](../DECISIONS.md)、[LEDGER](../LEDGER.md)
+- 相关：[验证方法与设计原则](../README.md)、[LEDGER](../LEDGER.md)
 
 ## 1 范围
 
@@ -203,7 +203,7 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
 
 ### 错误契约
 
-这是对 Fortran 行为的有意偏离，记为 DECISIONS 中的 D-004。按以下顺序检查，命中即返回 Err：
+这是对 Fortran 行为的有意偏离，即设计原则中的错误契约。按以下顺序检查，命中即返回 Err：
 
 1. 任一输入不是有限值 → `NonFiniteInput { name, value }`
 2. `e_star <= 0` → `NonPositiveModulus`
@@ -240,7 +240,7 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
 eli = mc*D/B      // K = B + D 和 E = B + mc*D 不变
 ```
 
-这种写法还避免了极扁椭圆下 (E−B)/B 的相消。见 DECISIONS D-010、LEDGER L-018。
+这种写法还避免了极扁椭圆下 (E−B)/B 的相消。见 LEDGER L-018（以二进制为准）。
 
 ## 6 第二步：elliptic_to_curv（IPOTCN=-2，:96-214）
 

@@ -7,7 +7,7 @@
 - 依赖：
   - `fft` 模块（自写混合基 FFT）
   - specs/normal_normcg.md、specs/fft_precond.md、specs/tangential_shift.md v1.1、specs/steady_rolling.md v1.1
-- 决策：D-022（性能阶段）
+- 阶段：性能阶段
 
 ## 1 目标与范围
 

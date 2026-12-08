@@ -1,7 +1,7 @@
 # 规格：轮轨放置、未变形距离 h 与蠕滑率（module 1 第 2 步，任务 C10）
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C10）；v1.1 为验收后的附录，见文末。
-- 决策：D-026。依赖 C9（`spline`、`profile`，见 [wr_profile.md](wr_profile.md) v1.1）。
+- 依赖 C9（`spline`、`profile`，见 [wr_profile.md](wr_profile.md) v1.1）。
 - 调研报告（只读参考，详细到行号）：contact_Assist 的 `orchestration/step2-survey/`：
   - `undefdist_creepage.md`：h 与蠕滑率，**主要依据**；
   - `contact_search.md` 第 2 节：标记、旋转与镜像；第 4.1 节：钢轨放置；第 5 节：库接口的输出约定。

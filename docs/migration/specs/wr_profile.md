@@ -1,7 +1,7 @@
 # 规格：SIMPACK 型面的读取、处理与样条（module 1 第 2 步，任务 C9）
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C9）；v1.1 为 C9 验收后的附录，见文末。
-- 决策：D-026。第 2 步的拆分见第 6 节。
+- 第 2 步的拆分见第 6 节。
 - 调研报告（只读参考，详细到行号）：contact_Assist 的 `orchestration/step2-survey/profiles.md`。另有 `contact_search.md`、`undefdist_creepage.md`，说明后续任务如何使用样条查询。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
   - 入口：`contact_addon.f90:2662-2757`（`cntc_setProfileInputFname`），`m_profile.f90:308-411`（`profile_setopt`），`m_varprof.f90:74-164,603-723`；
@@ -151,7 +151,7 @@ pub mod profile {
 1. **单位换算按二进制行为**【运行】：
    - 节点值等于 ((sclfac·1000)·v)·(1/units.len.f)，倒数先单独算出；
    - 实测 MBench 钢轨 990/990、车轮 798/798 个坐标与 (1000·v)·0.001 逐位相同；按源码写法 (…)/units.len.f 只有 830/990、688/798 相同；
-   - 原因是 ifx 在 -O3 下把除以 1000 改成了乘以倒数（D-010，LEDGER L-038）；
+   - 原因是 ifx 在 -O3 下把除以 1000 改成了乘以倒数（以二进制为准，LEDGER L-038）；
    - 缩放发生在镜像之后、反序之前，与源码顺序一致。
 2. **去重阈值**：
    - 文件中有 point.dist.min 键时，取 max(1e-6, v)；没有该键时为 1e-4；
@@ -204,7 +204,7 @@ pub mod profile {
 | T-PF4 | 轨距点 | 6 个值暂定 ≤ 16 ulp |
 | T-PF5 | 独立检查，不依赖 Fortran | 节点处插值准确；分段内部节点处一、二阶导数连续（到舍入）；分段两端二阶导数为零；无大角修正时 s 的差等于弦长；平移、缩放、截断的合成算例与基准算例的关系成立 |
 
-**容差依据**：除 Newton 外没有迭代，Newton 也照搬，运算顺序与 Fortran 相同，所以预期逐位相同或只差几个 ulp。"16 ulp"是暂定值，按 PROTOCOL 的 T1，交付后用实测标定。
+**容差依据**：除 Newton 外没有迭代，Newton 也照搬，运算顺序与 Fortran 相同，所以预期逐位相同或只差几个 ulp。"16 ulp"是暂定值，按 [README](../README.md#容差) 的 T1，交付后用实测标定。
 
 ## 5 交付要求
 

@@ -1,7 +1,7 @@
 # 规格：轮轨接触搜索（module 1 第 2 步，任务 C11）
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C11）；v1.1 为验收后的附录，见文末。
-- 决策：D-026。依赖 C9（`spline`、`profile`）与 C10（`wheelrail`），见 [wr_profile.md](wr_profile.md)、[wr_patch_geometry.md](wr_patch_geometry.md)。
+- 依赖 C9（`spline`、`profile`）与 C10（`wheelrail`），见 [wr_profile.md](wr_profile.md)、[wr_patch_geometry.md](wr_patch_geometry.md)。
 - 调研报告（只读参考，**主要依据**，详细到行号和公式）：contact_Assist 的 `orchestration/step2-survey/contact_search.md`。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
   - 编排：`m_wr_solvecp.f90:40-182`（`wr_contact_pos`）、`:287-374`（`wr_setup_cp` 的几何部分）、`:519-585`（IPLAN=4）；

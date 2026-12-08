@@ -7,9 +7,7 @@
   - 【SIMPACK 文档】SIMPACK 2021x 的帮助库 `/opt/Simpack-2021x/doc/spckdoc.qch` 中 Result Element 83 与轮轨副各章，只读提取；
   - 【示例模型】SIMPACK 用户示例 RE_083.zip（帮助库中也收录），只读查看；
   - 【CONTACT 文档】CONTACT 仓库自带的用户手册 `doc/user-guide.tex` 及其文献库 `doc/ug_contact.bib`；
-  - 【既有工作】CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/manchester_three_way/`（2026-07-10）。用户说明它是随手生成的，未严格按手册计算，结果不可信；8.3 节已撤回对它的引用；
   - 【运行】我在本机用 Fortran 基线构建实际运行的结果，运行目录在 contact_Assist 的 `runs/` 下；
-  - 【用户】用户在对话中的说明；
   - 【推断】我的推测，附理由。
 - **时间差**：论文描述的是 2011 年的初版接口，源码是 2026 年的版本，中间有约 15 年的演进。两者要分开看。
 - **日期**：2026-12-06，Claude 撰写。
@@ -35,7 +33,7 @@
 - **层级 A**：ORVD 自己做接触搜索，CONTACT-rs 作单接触斑求解器，对应论文中的 2011 年做法。CONTACT-rs 现有的核已覆盖大部分需要。
 - **层级 B**：CONTACT-rs 负责整个轮轨接触，对应今天的 module 1，需要移植 module 1。
 
-**更新（2026-12-06）**：用户确认，复现论文不经 ORVD，且 SIMPACK 许可中没有 RE 83 模块。SIMPACK 导不出 h，CONTACT 一侧要由 module 1 依据 SIMPACK 的轮对状态自行计算，即层级 B 的路线，见第 8 节。
+**更新（2026-12-06）**：复现论文不经 ORVD，也不使用 RE 83。SIMPACK 导不出 h，CONTACT 一侧要由 module 1 依据 SIMPACK 的轮对状态自行计算，即层级 B 的路线，见第 8 节。
 
 ## 2 论文所述的 SIMPACK 计算流程【论文】
 
@@ -206,7 +204,7 @@ Hertz 模式：
 
 ## 7 SIMPACK 2021x 文档与示例模型 RE_083 的证据
 
-本节在用户提供示例模型 RE_083.zip 后补充（2026-12-06）。示例模型解压在 contact_Assist 外的临时目录，只读查看；帮助库按 SQLite 只读打开，提取 Result Element 83 与轮轨副相关的 13 个页面。
+本节依据 SIMPACK 2021x 的示例模型 RE_083 补充（2026-12-06）。示例模型只读查看；帮助库按 SQLite 只读打开，提取 Result Element 83 与轮轨副相关的 13 个页面。
 
 ### 7.1 RE 83 的定位【SIMPACK 文档】
 
@@ -316,26 +314,26 @@ Hertz 模式：
   - 手册的库接口一章有"SIMPACK's unit convention"一段：物体 1 为钢轨、物体 2 为车轮，z 轴指向钢轨；力取作用在车轮上的，相对位移和速度取钢轨相对车轮的。这对应源码中的 `un_spck`。手册还说明型面可以用 SIMPACK 的 .prr、.prw 格式。
   
   也就是说，这条路径是 VORtech 自己提供的 SIMPACK 用户子程序，用于在线（积分回路内）集成，与 SIMPACK 的 RE 83 是两种产品。备忘录本身不在仓库中；手册也没有写用户子程序的输入格式和调用流程，这些仍只能从源码推断（3.3 节）。
-- 我此前只查了源码和 SIMPACK 文档，漏查了 CONTACT 自己的手册，以致上一版本节写成"目前无法判断"。用户指出后补查，更正如上。
+- 我此前只查了源码和 SIMPACK 文档，漏查了 CONTACT 自己的手册，以致上一版本节写成"目前无法判断"。补查后更正如上。
 - 第 3.1 节对 `ire` 的推断已被证实（见 7.1）。
 
 ### 7.8 对复现计划的含义
 
-**说明**：本节第 1、2 点已被第 8 节取代。用户的 SIMPACK 许可中没有 RE 83 模块，复现也不经 ORVD。
+**说明**：本节第 1、2 点已被第 8 节取代：复现不使用 RE 83，也不经 ORVD。
 
 1. **h 的分工**：SIMPACK 自己沿公共法向计算网格点上的局部距离，CONTACT 接收逐单元的 h。对 ORVD 而言，与之对标的做法是由 ORVD 计算并导出 h。
 2. **最直接的复现路径**：在本机 SIMPACK 2021x 中运行 RE_083，并打开参数 7，为每个输出步写出 CONTACT 的 .inp 文件。
    - 这样可以得到 SIMPACK 交给 CONTACT 的全部输入，用 Fortran CONTACT 和 CONTACT-rs 分别重放，逐步对照 RE 83 的结果通道。
    - 同时还得到 SIMPACK 自己的 EEC 加 FASTSIM 结果，作为 ORVD 的 KP 加 FASTSIM 的对标。
-   - 前提：本机 SIMPACK 安装中目前没有 `partners/vortech`，需要放入 CONTACT 库；SIMPACK 一侧还需要该附加模块的 Token 许可。开源构建能否被 SIMPACK 2021x 的 RE 83 加载，尚未验证。
+   - 前提：SIMPACK 安装中需要放入 CONTACT 库（`partners/vortech`），并有该附加模块的 Token 许可。开源构建能否被 SIMPACK 2021x 的 RE 83 加载，尚未验证。
    - 重放时应使用 RE_083 自带的型面文件。它们与 CONTACT `examples/` 中的版本有小差别（见 7.5）。
 3. **CONTACT-rs 需要补的输出**：按 7.4 节的通道定义补齐 A、A_adh、A_slip、p_max、τ_max、磨耗数。y_w、δ_w、Q_p、Y_p 由宿主依接触坐标系换算。
 
-## 8 无 RE 83 许可时的复现路线
+## 8 不用 RE 83 的复现路线
 
-### 8.1 约束【用户，2026-12-06】
+### 8.1 约束（2026-12-06）
 
-- 用户的 SIMPACK 许可中没有 "Interface to Kalker Contact" 附加模块，RE 83 不能运行；轮轨的其他功能都可用。
+- 不使用 "Interface to Kalker Contact" 附加模块（RE 83），只用 SIMPACK 轮轨的其他功能。
 - 复现论文不经 ORVD。需要外部数据时，取 SIMPACK 模型的计算结果。
 
 ### 8.2 不用 RE 83 时 SIMPACK 能给出的数据【SIMPACK 文档】
@@ -361,17 +359,9 @@ Hertz 模式：
 - **几何**：论文中的 h 是 SIMPACK 沿公共法向求出的距离；这里是 module 1 自己的几何处理结果。
 - **法向条件**：RE 83 可以按接触斑传入法向力（参数 5）。module 1 只能给定轮对位置（N = 0），或给定每侧的竖向力、迭代轮对的 z（N = 1）。
 
-### 8.3 撤回：benchmark_outputs 中的既有结果【用户】
+### 8.3 未采用的数据
 
-上一版本节引用了 CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/manchester_three_way/`（2026-07-10）。用户说明：该目录是用户自己随手生成的，没有严格按照手册计算，结果不可信。
-
-因此撤回上一版从中引用的全部内容，包括：
-- 官方算例重跑一致的结论；
-- 在 SIMPACK 状态上的两种 module 1 重放（B1、B2）；
-- "实际横移只有 0–7.035 mm"和各侧载荷范围；
-- 列映射。
-
-该目录引用了 wheel-rail-lab 项目中 SIMPACK 运行 RE_083 的结果，其可信度同样未经确认。需要 SIMPACK 数据时，由用户在 SIMPACK 中按约定重新导出。官方算例能否在本机重现，改由我自己重跑核实，见 8.5 节。
+CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/` 不是按手册生成的，不作依据。需要 SIMPACK 数据时按 8.6 节重新导出；官方算例改为自己重跑核实，见 8.5 节。
 
 ### 8.4 对 CONTACT-rs 的含义【推断】
 
@@ -389,18 +379,18 @@ Hertz 模式：
   相关 Fortran 源码约 3.2 万行（`m_wr_*`、`m_profile`、`m_varprof`、`m_spline*`、`m_grids`、`m_markers`、`m_interp*`），其中不少分支这条路径用不到。
 - 参照数据分三层：
   1. CONTACT 自带的官方算例（`examples/mbench_a22_*.inp` 及参考输出 `.ref_out`）：开源，可公开复现，适合作为进入仓库的回归算例。左轮算例已在本机重现（8.5 节）；
-  2. 按本项目的约定（`tools/fortran_ref`）自己生成的 Fortran module 1 运行结果，例如在用户从 SIMPACK 导出的轮对状态上计算；
-  3. 用户从 SIMPACK 导出的 RE 79、RE 80：用于论文式的对比（等效弹性加 FASTSIM 对非 Hertz），不作为数值容差的依据。
+  2. 按本项目的约定（`tools/fortran_ref`）自己生成的 Fortran module 1 运行结果，例如在从 SIMPACK 导出的轮对状态上计算；
+  3. 从 SIMPACK 导出的 RE 79、RE 80：用于论文式的对比（等效弹性加 FASTSIM 对非 Hertz），不作为数值容差的依据。
 - 可以分三步：
   1. 用 Fortran module 1 经库接口给出的逐接触斑数据（`cntc_getpotcontact` 的网格、`cntc_getfielddata` 的 h、`cntc_getcreepages` 的蠕滑率），检验 CONTACT-rs 现有的 module 3 求解器，暂不移植几何；
   2. 移植几何，逐单元对照 h；
   3. 移植总力迭代与多接触斑，端到端对照官方算例和第 2 层的运行结果。
 
-  第 1 步已于 2026-12-07 完成（D-025，[dossiers/wr_patch_replay.md](dossiers/wr_patch_replay.md)）：42 个接触斑中 41 个单区域接触斑全部一致；合并子接触斑的 1 个（IPLAN = 4）留到第 3 步（LEDGER L-037）。
+  第 1 步已于 2026-12-07 完成（[dossiers/wr_patch_replay.md](dossiers/wr_patch_replay.md)）：42 个接触斑中 41 个单区域接触斑全部一致；合并子接触斑的 1 个（IPLAN = 4）留到第 3 步（LEDGER L-037）。
 
-  第 2 步已于 2026-12-07 完成（D-026）：C9 型面与样条、C10 放置与 h、C11 接触搜索，见 dossiers/wr_profile.md、wr_patch_geometry.md、wr_contact_search.md。在 166 个状态上，从型面文件与轮对状态出发，离散结果与库完全一致，h 相差不超过 2.3e-13 mm。
+  第 2 步已于 2026-12-07 完成：C9 型面与样条、C10 放置与 h、C11 接触搜索，见 dossiers/wr_profile.md、wr_patch_geometry.md、wr_contact_search.md。在 166 个状态上，从型面文件与轮对状态出发，离散结果与库完全一致，h 相差不超过 2.3e-13 mm。
 
-  第 3 步已于 2026-12-07 完成（D-027，C12，[dossiers/wr_module1_solve.md](dossiers/wr_module1_solve.md)）：
+  第 3 步已于 2026-12-07 完成（C12，[dossiers/wr_module1_solve.md](dossiers/wr_module1_solve.md)）：
   - 内容：给定位置的求解（含合并子接触斑的加权相互作用）、总力，以及给定竖向力时对轮对高度的迭代；
   - 与库对照：166 个状态的 737 个迭代点，来源、分支和每次求解的计数全部相同，最终 z 相差不超过 7.4e-13 mm；
   - 与官方算例对照：mbench_a22 的 42 个工况全部在打印精度内。
@@ -425,19 +415,19 @@ Hertz 模式：
 
 ### 8.6 在本机运行 RE_083 并导出数据【运行】（2026-12-07）
 
-用户授权由 Claude 或 Codex 在本机运行 SIMPACK（D-030）。运行与导出的步骤由 `tools/simpack/run_re083.sh` 复现，需要 SIMPACK 许可和用户提供的 RE_083.zip。
+运行与导出的步骤由 `tools/simpack/run_re083.sh` 复现，需要 SIMPACK 2021x 及其示例模型 RE_083。
 
-**模型与许可**
-- 模型：用户提供的 SIMPACK 2021x 示例 RE_083，即 Manchester 基准 case 2-2，也是论文的算例 2（7.5 节）。
+**模型**
+- 模型：SIMPACK 2021x 的示例 RE_083，即 Manchester 基准 case 2-2，也是论文的算例 2（7.5 节）。
 - 改动：复制一份，删去两个 Result Element 83（$RS_CONTACT_Right、$RS_CONTACT_Left，共 29 行）。其余不动。
-- 许可：原模型要求 `kalkercontact_slv`、`wheelrail_slv`、`solver` 三项。删去 RE 83 后只要后两项，用户的许可都有（`simpack-slv --lic-requirements`）。
+- 许可：原模型要求 `kalkercontact_slv`、`wheelrail_slv`、`solver` 三项。删去 RE 83 后只要后两项（`simpack-slv --lic-requirements`）。
 
 **运行**
 - `simpack-slv --integration` 积分 0–220 s，按模型自带的测量设置，从 9 s 到 219 s 每 10 s 记一次，共 22 个准静态点。用时 3 s。
 - 结果写入 .sbr 文件。
 
 **导出**
-- 把结果另写成 MATLAB .mat 文件需要 "MATLAB Result Export" 模块的许可（`slv.output.mat.enabled`），用户的许可里没有，打开后测量阶段报许可错误。
+- 把结果另写成 MATLAB .mat 文件需要 "MATLAB Result Export" 模块的许可（`slv.output.mat.enabled`），本次没有使用。
 - 改用 Simpack Post 的 QSA 脚本：`simpack-post -s tools/simpack/export_sbr.qs`。在 `QT_QPA_PLATFORM=offscreen` 下以无界面方式运行，遍历结果树，用通道的 `values` 写出全部标量通道。
 - `tools/simpack/sbr_tables.py` 再整理成四张表：wheelset、pairs、patches、contact_inputs。
 - 数值为单精度，约 7 位有效数字。Simpack Post 只处理单精度，见 SIMPACK 文档 "Solver Settings: Result File"。

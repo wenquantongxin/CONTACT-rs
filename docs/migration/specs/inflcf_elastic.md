@@ -2,7 +2,7 @@
 
 - 版本：v1（2026-12-06），由 Claude 起草，交给用户的 Codex 线程实现（任务 C3）
 - Fortran 来源（只读）：`/home/yaoyao/Documents/myProjects/CONTACT/src/m_visc.f90:431-607`，例程 `elascf_pcwcns`。下文行号均指该文件。
-- 相关文档：[PROTOCOL](../PROTOCOL.md)、[DECISIONS](../DECISIONS.md)（D-010 规定以二进制行为为准）、[Hertz 规格](hertz3d.md)（同类做法的范例）
+- 相关文档：[验证方法与设计原则](../README.md)（其中规定以二进制行为为准）、[Hertz 规格](hertz3d.md)（同类做法的范例）
 
 ## 1 物理含义
 
@@ -150,7 +150,7 @@ cf(1,2) = cf(2,1)
 - `ln`、`atan`、`sqrt` 用 Rust 标准库。
 - x² 写成 x*x。
 
-**以二进制为准**（D-010）：Claude 会用 Fortran 驱动程序实测二进制的结果。如发现二进制与源码不一致，另写附录说明，你不需要自行反汇编。
+**以二进制为准**：Claude 会用 Fortran 驱动程序实测二进制的结果。如发现二进制与源码不一致，另写附录说明，你不需要自行反汇编。
 
 ## 4 错误契约
 

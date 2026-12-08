@@ -1,7 +1,7 @@
 # 规格：论文算例 2 的 CONTACT 一侧——Hertz 模式、按接触斑给定法向力、磨耗输出（任务 C13）
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C13），任务期间冻结；v1.1 为验收后的附录，见文末。
-- 决策：D-029。依赖 C12（[wr_module1_solve.md](wr_module1_solve.md)）以及 `hertz`、`normal`、`tangential`、`influence`。
+- 依赖 C12（[wr_module1_solve.md](wr_module1_solve.md)）以及 `hertz`、`normal`、`tangential`、`influence`。
 - 调研报告（只读，**主要依据**）：contact_Assist 的 `orchestration/paper2-survey/hertz_mode.md`（Hertz 模式的完整路径，含行号、公式与易错点）。第 2 项沿用 `step3-survey/patch_solve_forces.md`。
 - 论文：Vollebregt, Weidemann, Kienberger, *Use of "CONTACT" in multi-body vehicle dynamics and profile wear simulation: initial results*, IAVSD 2011。第 2.3 节和图 2 是接口，第 4 节和图 3–6 是算例 2 的结果。
 - Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
@@ -238,7 +238,7 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
 2. **标定依据**：
    - **面积**：
      - 库的面积是 f32(单元数)·dx·dy（contact_addon.f90:5517-5519），Rust 照此计算。T-F1 与 module 1 的网格与库逐位相同，面积也逐位相同。
-     - Hertz 模式的网格由半轴生成。Rust 的 hertz3d 按 D-003 用独立的 Carlson 椭圆积分，半轴与库差几个 ulp，于是 dx 差 1 ulp，面积差 1–5 ulp。
+     - Hertz 模式的网格由半轴生成。Rust 的 hertz3d 按设计原则用独立的 Carlson 椭圆积分，半轴与库差几个 ulp，于是 dx 差 1 ulp，面积差 1–5 ulp。
      - Codex 的诊断（contact_Assist 的 `orchestration/C13/diagnostics.json`）改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同。
      - 所以单元数要求完全相同，面积取 C12 的 1e-14。
    - **磨耗密度的尺度**：第 4 节的本意就是整斑尺度。逐行各自归一不适合作判据：
@@ -248,7 +248,7 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
    - **T-O4**：0.95 个半单位接近 1，由打印舍入决定。Rust 的摩擦功率与库相差 1e-11 量级，打印值则是库值舍入到 4 位有效数字。
 
 3. **接受的偏离与规格的更正**：
-   - **eldiv0 给定力分支的运算次序**按本机生产库实现（D-010，与 L-038 同类，见 L-045）。Claude 反汇编 `contact_addon_linux64.so` 的 `m_sdis_mp_eldiv0_` 核实了以下几点：
+   - **eldiv0 给定力分支的运算次序**按本机生产库实现（以二进制为准，与 L-038 同类，见 L-045）。Claude 反汇编 `contact_addon_linux64.so` 的 `m_sdis_mp_eldiv0_` 核实了以下几点：
      - fac 按 C − ν·C 计算，C = 0.75·√π 折叠为常数 1.329340388179137；
      - penmax = fac·fnscal/√dxdy；初始上界处 fnmax = penmax·√(dxdy·ncnmax)/fac，与源码次序相同；
      - 循环外先求 1/fac，循环内 fnmid = (penmid·(1/fac))·√(dxdy·ncnmid)。

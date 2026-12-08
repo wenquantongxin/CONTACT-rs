@@ -1,6 +1,6 @@
 # 规格：自写 FFT 与 NormCG 的 FFT 预条件器（C 层第三步，任务 C5）
 
-- 版本：v1（2026-12-06），由 Claude 起草；用户已同意自写 FFT（D-017）
+- 版本：v1（2026-12-06），由 Claude 起草；按设计原则自写 FFT
 - Fortran 来源（只读）：
   - `/home/yaoyao/Documents/myProjects/CONTACT/src/m_aijpj.f90:457-708`（`fft_makePrec`）
   - `m_solvpn.f90:205-212`（预条件残差 z = M·res）

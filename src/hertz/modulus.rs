@@ -14,7 +14,7 @@ pub struct EllipticTriple {
 }
 
 /// 由模数 `k ∈ [0,1]` 求曲率比、K 和 E（`m_hertz.f90` 的 `eli:468–473`）。
-/// 按规格附录 v1.1（D-010），曲率比沿用本地 Fortran 二进制的求值顺序，先算 mc·D，再除以 B。
+/// 按规格附录 v1.1（以二进制为准），曲率比沿用本地 Fortran 二进制的求值顺序，先算 mc·D，再除以 B。
 pub fn eli(k: f64) -> EllipticTriple {
     let mc = 1.0 - k * k;
     let (b, d) = assoc_bd(mc);

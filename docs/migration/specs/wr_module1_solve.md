@@ -1,7 +1,7 @@
 # 规格：module 1 的求解、总力与轮对高度迭代（module 1 第 3 步，任务 C12）
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C12），任务期间冻结；v1.1 为验收后的附录，见文末。
-- 决策：D-027。依赖 C9–C11（`profile`、`spline`、`wheelrail`）及 `normal`（NormCG）、`tangential`（SteadyGS）、`influence`、`hertz`。
+- 依赖 C9–C11（`profile`、`spline`、`wheelrail`）及 `normal`（NormCG）、`tangential`（SteadyGS）、`influence`、`hertz`。
 - 调研报告（只读，**主要依据**，详细到行号、公式和常数）：contact_Assist 的 `orchestration/step3-survey/`：
   - `patch_solve_forces.md`：接触斑求解、IPLAN = 4、力与力矩、库接口、.ref_out、迭代间热启动（第 9 节）；
   - `z_iteration.md`：z 迭代、幂律估计、Brent 变体、日志。
