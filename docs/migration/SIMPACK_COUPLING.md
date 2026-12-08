@@ -422,3 +422,41 @@ Hertz 模式：
 这个二维数组就是 CONTACT 求解一个接触斑所需的几何输入：
 - Hertz 情形下，它是二次函数 h = A·x² + B·y²；
 - 轮轨情形下，它由型面和轮对位姿算出（module 1 中为 `m_wr_undefdist.f90` 的 `wr_ud_planar`），接触斑因此不必是椭圆。
+
+### 8.6 在本机运行 RE_083 并导出数据【运行】（2026-12-07）
+
+用户授权由 Claude 或 Codex 在本机运行 SIMPACK（D-030）。运行与导出的步骤由 `tools/simpack/run_re083.sh` 复现，需要 SIMPACK 许可和用户提供的 RE_083.zip。
+
+**模型与许可**
+- 模型：用户提供的 SIMPACK 2021x 示例 RE_083，即 Manchester 基准 case 2-2，也是论文的算例 2（7.5 节）。
+- 改动：复制一份，删去两个 Result Element 83（$RS_CONTACT_Right、$RS_CONTACT_Left，共 29 行）。其余不动。
+- 许可：原模型要求 `kalkercontact_slv`、`wheelrail_slv`、`solver` 三项。删去 RE 83 后只要后两项，用户的许可都有（`simpack-slv --lic-requirements`）。
+
+**运行**
+- `simpack-slv --integration` 积分 0–220 s，按模型自带的测量设置，从 9 s 到 219 s 每 10 s 记一次，共 22 个准静态点。用时 3 s。
+- 结果写入 .sbr 文件。
+
+**导出**
+- 把结果另写成 MATLAB .mat 文件需要 "MATLAB Result Export" 模块的许可（`slv.output.mat.enabled`），用户的许可里没有，打开后测量阶段报许可错误。
+- 改用 Simpack Post 的 QSA 脚本：`simpack-post -s tools/simpack/export_sbr.qs`。在 `QT_QPA_PLATFORM=offscreen` 下以无界面方式运行，遍历结果树，用通道的 `values` 写出全部标量通道。
+- `tools/simpack/sbr_tables.py` 再整理成四张表：wheelset、pairs、patches、contact_inputs。
+- 数值为单精度，约 7 位有效数字。Simpack Post 只处理单精度，见 SIMPACK 文档 "Solver Settings: Result File"。
+- 数据放在 contact_Assist 的 `simpack/re083_export/`，不进仓库。
+
+**与论文对照**：RE 78/79/80 的结果与论文图 3、图 5 中的 SIMPACK 曲线吻合（右轮）：
+- 法向力：踏面接触时约 80 kN；横移 5 mm 时分成两个接触斑，56 kN 与 23 kN；7 mm 时 135 kN；10 mm 时 112.5 kN；
+- 最大压力：0.66 GPa 至 3.8 GPa；
+- 蠕滑力：Tx 在轮缘段约 −11.4 kN；Ty 在踏面段约 −23.5 kN，7 mm 时 −39 kN，10 mm 时 −31.9 kN。
+
+**换算为 CONTACT module 1 的输入**：
+- **参考点**【CONTACT 文档】：Y_WS、Z_WS 是轮对中心在轨道坐标中的位置，Z_WS 在名义位置 z_tr = −r_nom 处为零（user-guide.tex:1926-1937）。所以：
+  - y_ws 取轮对铰的 y（轴心处）；
+  - z_ws = 1000·z + 460 mm，静止时为 0.215 mm。
+- **横移**：论文横轴的 y 是在轨道平面处给定的（论文第 4 节，避免 Pascal 所说的 wheel-lift 问题）。轮缘贴靠后轮对侧滚，轴心处的横移因此只有 7.035 mm，而轨道平面处为 10 mm。
+- **侧滚角**：在轮缘段与 CONTACT 官方算例（`mbench_a22_right.inp`）的取值不同，10 mm 时为 −6.4e-3 对 −11.3e-3 rad。官方算例用的是基准规定的轮对位置。所以 SIMPACK 的状态与官方算例不是同一组；摇头角两者相同（0.0024·y）。
+- **点头角**：SIMPACK 记录的是累计转角；车轮旋转对称，代入 CONTACT 时取 0。
+- **速度**：取铰速度，m/s 换算为 mm/s。
+
+**下一步**：C13 验收后，在这 22 个状态上做论文的三种 CONTACT 计算：
+- 非 Hertz：给定每侧竖向力 Q（N = 1），或按接触斑给定 RE 79 的法向力 N；
+- Hertz 模式：半轴取 RE 80 的 lp/2、wp/2，给定法向力 N，蠕滑率取 RE 79 的 νx、νy、φz。
