@@ -5,7 +5,7 @@
 //! - `n1/`：N = 1，Fz = 10 kN，含 x_force = 3 打印的 8 位迭代表（`brent.csv`）与幂律各项（`powerlaw.csv`）。
 //!
 //! 仓库子集在 `tests/data/wr_solve/{mbench,sweep,sep}/`；完整数据用环境变量 `CONTACT_WR_SOLVE_DIR`
-//! 指向 contact_Assist 的 `runs/wr_solve_full`。官方参考在 `tests/data/wr_official/`，由
+//! 指向本地工作目录中的完整数据，如 `$CONTACT_WORK/runs/wr_solve_full`。官方参考在 `tests/data/wr_official/`，由
 //! `tools/fortran_ref/parse_ref_out.py` 从 CONTACT 的 `examples/mbench_a22_{left,right}.ref_out` 转出。
 //!
 //! 判据与容差依据见 `docs/migration/specs/wr_module1_solve.md` 第 4 节。

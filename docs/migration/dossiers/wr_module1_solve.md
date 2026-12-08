@@ -11,7 +11,7 @@
 - **验收**：`tests/wr_module1_acceptance.rs`，T-M1 至 T-M5；T-M6 为全部既有测试
 - **数据**：
   - 仓库内：`tests/data/wr_solve/{mbench,sweep,sep}/`（7 个状态）、`tests/data/wr_official/`（官方算例的打印值）；
-  - 完整数据：contact_Assist 的 `runs/wr_solve_full/{mbench,sweep,sep}/`，共 166 个状态；
+  - 完整数据：`$CONTACT_WORK/runs/wr_solve_full/{mbench,sweep,sep}/`，共 166 个状态；
   - 生成：`tools/fortran_ref/gen_wr_solve_golden.py`、`subset_wr_solve_golden.py`、`parse_ref_out.py`。
 - **状态**：2026-12-07 全部通过，本地分支 `module1`。
 

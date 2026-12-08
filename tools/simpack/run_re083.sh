@@ -19,7 +19,7 @@ set -euo pipefail
 ZIP=$(realpath "$1")
 WORK=$(realpath -m "$2")
 HERE=$(dirname "$(realpath "$0")")
-SPCK=${SIMPACK_HOME:-/opt/Simpack-2021x}/run/bin/linux64
+SPCK=${SIMPACK_HOME:?set SIMPACK_HOME to the SIMPACK 2021x installation}/run/bin/linux64
 mkdir -p "$WORK/src" "$WORK/out"
 unzip -q -o "$ZIP" -d "$WORK/src"
 rm -rf "$WORK/model" && cp -r "$WORK/src/RE_083" "$WORK/model"

@@ -8,7 +8,7 @@ iprec=0 (no preconditioner, same algorithm as the Rust v1 kernel; matvec via
 MKL FFT) and iprec=1 (CONTACT's production FFT preconditioner).
 
 Usage (repository root):
-  LD_LIBRARY_PATH=$HOME/anaconda3/envs/contact-oneapi/lib \
+  LD_LIBRARY_PATH=$ONEAPI_ENV/lib \
     python3 -I -B tools/fortran_ref/gen_normal_golden.py [--out-dir DIR]
 """
 from __future__ import annotations
@@ -23,9 +23,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-DRV = os.environ.get("NORMCG_DRIVER",
-                     "/media/yaoyao/新加卷/TeamProjects/mk/contact_Assist/fortran_drivers/drv_normcg")
-RUNTIME = "/home/yaoyao/anaconda3/envs/contact-oneapi/lib"
+DRV = os.environ.get("NORMCG_DRIVER") or os.path.join(os.environ.get("DRIVER_OUT") or os.path.join(os.environ.get("CONTACT_WORK", "."), "fortran_drivers"), "drv_normcg")
+RUNTIME = os.path.join(os.environ.get("ONEAPI_ENV", "."), "lib")
 G, NU = 82000.0, 0.28
 E_STAR = G / (1.0 - NU)
 
@@ -110,7 +109,7 @@ def main():
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "tests", "data", "normal"))
     args = ap.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
-    blob = open("/home/yaoyao/Documents/myProjects/CONTACT/bin/contact_addon_linux64.so", "rb").read()
+    blob = open(os.path.join(os.environ.get("CONTACT_DIR", "."), "bin", "contact_addon_linux64.so"), "rb").read()
     m = re.search(rb"Version: [^\x00$]*\$Revision: \d+ \$, \$Date:: [0-9-]+", blob)
     head = ["# generator: tools/fortran_ref/gen_normal_golden.py",
             "# fortran: CONTACT contact_addon_linux64.so: " + (m.group().decode() if m else "banner not found")

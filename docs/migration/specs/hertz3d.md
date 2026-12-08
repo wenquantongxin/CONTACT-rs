@@ -1,7 +1,7 @@
 # 规格：Hertz 三维核（校准阶段 B 层）
 
 - 版本：v1，2026-12-06，Claude 起草，交由 Codex 实现
-- Fortran 来源（只读参照）：`/home/yaoyao/Documents/myProjects/CONTACT/src/m_hertz.f90`，下文行号均指该文件，另注明者除外
+- Fortran 来源（只读参照）：上游 CONTACT 的 `src/m_hertz.f90`，下文行号均指该文件，另注明者除外
 - 相关：[验证方法与设计原则](../README.md)、[LEDGER](../LEDGER.md)
 
 ## 1 范围

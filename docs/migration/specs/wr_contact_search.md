@@ -2,8 +2,8 @@
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C11）；v1.1 为验收后的附录，见文末。
 - 依赖 C9（`spline`、`profile`）与 C10（`wheelrail`），见 [wr_profile.md](wr_profile.md)、[wr_patch_geometry.md](wr_patch_geometry.md)。
-- 调研报告（只读参考，**主要依据**，详细到行号和公式）：contact_Assist 的 `orchestration/step2-survey/contact_search.md`。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- 调研报告（只读参考，**主要依据**，详细到行号和公式）：`$CONTACT_WORK/orchestration/step2-survey/contact_search.md`。
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 编排：`m_wr_solvecp.f90:40-182`（`wr_contact_pos`）、`:287-374`（`wr_setup_cp` 的几何部分）、`:519-585`（IPLAN=4）；
   - 搜索：`m_wr_locatecp.f90:53-162`（`wr_locatecp`）、`:301-480`（`locate_patches`）、`:484-617`（`complete_patches`）、`:1583-1940`（`compute_wr_locus`）、`:2532-2919`（`locate_interpen_1d`）、`:3275-3420`（x 向长度、加权中心）、`:3593-4168`（排序、合并、转角）、`:4172-4316`（`set_cpatch_reference`）、`:4354-4548`（`set_planar_potcon`）、`:4993-5107`（曲率 v2）、`:5111-5428`（抛物线拟合、局部极小、下标范围）、`:5663-5790`（`prw_determine_foldback`）；
   - 样条：`m_spline_make.f90:435-519`（`spline_add_topview`）、`m_spline_def.f90:1165-1378`（按可见段反求）；
@@ -95,7 +95,7 @@ pub fn planform_mask(frame: &PatchFrame, planform: &Planform, side: Side) -> Vec
 
 **数据**：由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成，格式与 C10 相同，`states.csv` 另记 dx、ds、a_sep、d_sep、d_comb。
 
-| 数据组 | 状态 | 仓库内子集 | 完整数据（contact_Assist `runs/`） |
+| 数据组 | 状态 | 仓库内子集 | 完整数据（`$CONTACT_WORK/runs/`） |
 |---|---|---|---|
 | mbench | Manchester A-2.2，42 个 | `tests/data/wr_geometry/`：L11、R11、R14、R21 | `wr_geometry_full/` |
 | sweep | 偏航为零，y = −8 至 12 mm，两侧，共 82 个；±5 mm 处有合并的子接触斑 | `tests/data/wr_search/sweep/`：R5.0、L-5.0、R10.0 | `wr_search_full/sweep/` |

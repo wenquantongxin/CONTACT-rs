@@ -1,7 +1,7 @@
 # 规格：稳态滚动 SteadyGS（切向阶段第二、三步：Carter 与三维稳态滚动）
 
 - 版本：v1.1，2026-12-06。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C7）；v1.1 为验收后的附录，见文末
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_solvpt.f90:2326-2755`（`stdygs`），`:2779-3308`（`plstrc`），`:2759-2775`（`elmtrc`）。下文不带文件名的行号都指 m_solvpt.f90
   - `m_stang.f90:28-517`：求解器选择 :153-184，松弛参数 :191-217，TANG 循环 :369-517
   - `m_sdis.f90:140-202`（`check_roll_stepsize`，dq = dx），`:497-583`（`set_tang_rhs`，含 1/6 偏移）

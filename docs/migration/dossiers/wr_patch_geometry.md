@@ -5,7 +5,7 @@
 - **验收**：`tests/wr_patch_geometry_acceptance.rs`，T-H1 至 T-H5
 - **数据**：
   - 仓库内 `tests/data/wr_geometry/`：L11、R11、R14、R21；
-  - 完整数据 42 个接触斑，在 contact_Assist 的 `runs/wr_geometry_full/`；
+  - 完整数据 42 个接触斑，在 `$CONTACT_WORK/runs/wr_geometry_full/`；
   - 由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成：以 N=1 收敛的 z 做一次 N=0 计算，在固定的 z 上几何与 N=1 逐位相同。
 - **状态**：2026-12-07 全部通过，本地分支 `module1`。
 

@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "oracle"))
 from cntc_module3 import parse_log, run_isolated  # noqa: E402
 import tang_oracle as orc  # noqa: E402
 
-LIB = "/home/yaoyao/Documents/myProjects/CONTACT/bin/contact_addon_linux64.so"
+LIB = os.path.join(os.environ.get("CONTACT_DIR", "."), "bin", "contact_addon_linux64.so")
 RUNS = (("r1", 1e-8), ("r2", 1e-12))
 ULP = 2.0 ** -52
 MAXGS, MAXIN = 999, 100
@@ -155,7 +155,7 @@ def diff_stats(base, other):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "tests", "data", "tangential"))
-    ap.add_argument("--report", default="/media/yaoyao/新加卷/TeamProjects/mk/contact_Assist/runs/tang_golden")
+    ap.add_argument("--report", default=os.path.join(os.environ.get("CONTACT_WORK", "."), "runs", "tang_golden"))
     args = ap.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)

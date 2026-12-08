@@ -67,7 +67,7 @@
 
 ## 5 用户线程的独立复现（C2）
 
-C2 由用户线程执行，只读，结果放在 `contact_Assist/orchestration/C2/`。【运行】
+C2 由用户线程执行，只读，结果放在 `$CONTACT_WORK/orchestration/C2/`。【运行】
 
 **复现结果**：
 

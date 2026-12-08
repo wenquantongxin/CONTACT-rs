@@ -101,7 +101,7 @@ Fortran 自身的解满足库仑条件：
 - 不用预条件器时迭代 32、42、44 次，用 FFT 预条件器时 21、23、20 次；
 - 单元状态相同，max|Δq|/qmax ≤ 1.5e-8，在 100·eps 以内。
 
-### 2.4 Codex 的独立核查【运行，Codex，见 contact_Assist/orchestration/C6/】
+### 2.4 Codex 的独立核查【运行，Codex，见 $CONTACT_WORK/orchestration/C6/】
 
 - **history 逐步对照**：16 次运行共 299 步，(nadh, nslip) 逐项相同。
 - **法向预条件器不变**：重构前后，5 种网格、3 个 G 值下全部九个平面共 76,680 个系数逐位相同。

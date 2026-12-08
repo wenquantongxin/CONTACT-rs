@@ -1,7 +1,7 @@
 # 验证档案：SIMPACK 型面与样条（module 1 第 2 步，任务 C9、C9b）
 
 - **对象**：`spline` 模块（分段三次样条及其查询）、`profile` 模块（SIMPACK 型面的读取、处理与轨距点）。由 Codex 在用户线程中实现（C9、C9b），Claude 审阅。
-- **Fortran**：见规格开头所列位置；调研报告在 contact_Assist 的 `orchestration/step2-survey/profiles.md`。
+- **Fortran**：见规格开头所列位置；调研报告在 `$CONTACT_WORK/orchestration/step2-survey/profiles.md`。
 - **规格**：[specs/wr_profile.md](../specs/wr_profile.md) v1.1
 - **验收**：`tests/wr_profile_acceptance.rs`，T-PF1 至 T-PF5
 - **数据**：`tests/data/wr_profile/`，由 `tools/fortran_ref/gen_profile_golden.py` 生成。cntc_setProfileInputFname 之后直接用 cntc_getProfileValues 读回，不经过 calculate。
@@ -30,7 +30,7 @@
 | 轨距点（16 个钢轨算例，每例 6 个值） | 全部逐位相同 |
 | 倾角 | 最大 0.6 ulp(π) |
 
-**倾角的差异**：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2。Codex 用同一组导数分别调用这两种实现，逐一复现了两边的全部 5908 个角度（contact_Assist `orchestration/C9/math-probe.log`）。
+**倾角的差异**：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2。Codex 用同一组导数分别调用这两种实现，逐一复现了两边的全部 5908 个角度（`$CONTACT_WORK/orchestration/C9/math-probe.log`）。
 
 ### 2.2 二进制行为【运行】
 

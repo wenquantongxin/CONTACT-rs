@@ -1,7 +1,7 @@
 # 规格：切向平移问题 TangCG（切向阶段第一步，Cattaneo）
 
 - 版本：v1.1，2026-12-06。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C6）；v1.1 为验收后的附录，见文末
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_solvpt.f90:1342-1943`（`tangcg`），本规格的主体，下文不带文件名的行号都指这个文件
   - `m_stang.f90:28-739`（`stang`：求解器选择 :153-184，TANG 循环 :369-517），`:742-944`（`stang_rhs`）
   - `m_solvpt.f90:50-375`（`solvpt`，F=0 路径只有 :107 和 :126-127），`:379-480`（`tang_solver`）

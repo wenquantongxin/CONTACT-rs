@@ -9,7 +9,7 @@ closed-form accumulation, including the y+r / x+r cancellation amplification)
 is written alongside, so that tolerances can be stated as c*eps*s.
 
 Usage (repository root):
-  LD_LIBRARY_PATH=$HOME/anaconda3/envs/contact-oneapi/lib \
+  LD_LIBRARY_PATH=$ONEAPI_ENV/lib \
     python3 -I -B tools/fortran_ref/gen_inflcf_golden.py [--out-dir DIR] [--report DIR]
 """
 from __future__ import annotations
@@ -32,9 +32,8 @@ import mpmath as mp  # noqa: E402
 
 import inflcf_oracle as orc  # noqa: E402
 
-DRIVER = os.environ.get("ELASCF_DRIVER",
-                        "/media/yaoyao/新加卷/TeamProjects/mk/contact_Assist/fortran_drivers/drv_elascf")
-RUNTIME = "/home/yaoyao/anaconda3/envs/contact-oneapi/lib"
+DRIVER = os.environ.get("ELASCF_DRIVER") or os.path.join(os.environ.get("DRIVER_OUT") or os.path.join(os.environ.get("CONTACT_WORK", "."), "fortran_drivers"), "drv_elascf")
+RUNTIME = os.path.join(os.environ.get("ONEAPI_ENV", "."), "lib")
 COMPS = [(ik, jk) for jk in (1, 2, 3) for ik in (1, 2, 3)]
 
 # case: (name, ak, nu, mx, my, dx, dy, xshift, yshift, note)
@@ -125,7 +124,7 @@ def fmt(v: float) -> str:
 
 def library_identity() -> str:
     import re
-    lib = "/home/yaoyao/Documents/myProjects/CONTACT/bin/contact_addon_linux64.so"
+    lib = os.path.join(os.environ.get("CONTACT_DIR", "."), "bin", "contact_addon_linux64.so")
     blob = open(lib, "rb").read()
     m = re.search(rb"Version: [^\x00$]*\$Revision: \d+ \$, \$Date:: [0-9-]+", blob)
     return f"{os.path.basename(lib)}: " + (m.group().decode() if m else "version banner not found")
@@ -134,7 +133,7 @@ def library_identity() -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "tests", "data", "inflcf"))
-    ap.add_argument("--report", default="/media/yaoyao/新加卷/TeamProjects/mk/contact_Assist/runs/inflcf_golden")
+    ap.add_argument("--report", default=os.path.join(os.environ.get("CONTACT_WORK", "."), "runs", "inflcf_golden"))
     args = ap.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)

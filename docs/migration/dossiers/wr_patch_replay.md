@@ -5,7 +5,7 @@
 - **验收**：`tests/wr_patch_acceptance.rs`，T-W1 至 T-W4
 - **数据**：
   - 仓库内 `tests/data/wr_patch/`：L11、R14、R21，以及 R11；
-  - 完整数据在 contact_Assist 的 `runs/wr_patch_full/`。
+  - 完整数据在 `$CONTACT_WORK/runs/wr_patch_full/`。
 
   两者都由 `tools/fortran_ref/gen_wr_patch_golden.py` 生成，module 1 的调用在 `tools/fortran_ref/cntc_module1.py`。
 - **状态**：2026-12-07 全部通过，本地分支 `module1`。

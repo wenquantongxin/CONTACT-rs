@@ -111,7 +111,7 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 - χ = 1 返回 InvalidRollingDirection；
 - K ≠ 0 返回 CouplingNotSupported。
 
-### 2.4 Codex 的独立核查【运行，Codex，见 contact_Assist/orchestration/C7/】
+### 2.4 Codex 的独立核查【运行，Codex，见 $CONTACT_WORK/orchestration/C7/】
 
 - **平移求解不受影响**：改名和重构前后，平移求解的 46 次运行（23 组输入 × 两种预条件器）输出逐字节相同。
 - **法向诊断**：Rust 的 NormCG 与从空集冷启动的 Fortran normcg 相差 ≤ 5e-14·pmax。库的结果与冷启动的 Fortran 在条带上相差 1.0e-10 至 1.3e-10·pmax。

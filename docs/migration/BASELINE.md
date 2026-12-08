@@ -4,7 +4,7 @@
 
 ## 源码
 
-- 路径：`/home/yaoyao/Documents/myProjects/CONTACT`，上游为 eve70a/CONTACT。
+- 路径：本地检出，文中记为 `$CONTACT_DIR`；上游为 eve70a/CONTACT。
 - 工作区有一处未提交的本地修改：`src/m_temperature.f90` 拆分了一个 associate 块。这处修改不在 Hertz 路径上。【运行】`git status`
 
 ## 二进制
@@ -17,8 +17,8 @@
 ## 运行时
 
 - 两个二进制都依赖 libifport、libifcoremt、libimf、libsvml、libintlc，这些库不在系统默认搜索路径里。【运行】ldd
-- conda 环境 `contact-oneapi`（`/home/yaoyao/anaconda3/envs/contact-oneapi`）提供了 ifx 2026.1.0、MKL 2026.1.0（含 static、devel、include 包）和上述运行时库。【运行】conda-meta、`ifx --version`
-- 加载方法：设置 `LD_LIBRARY_PATH=/home/yaoyao/anaconda3/envs/contact-oneapi/lib`。
+- conda 环境 `contact-oneapi`（文中记为 `$ONEAPI_ENV`）提供了 ifx 2026.1.0、MKL 2026.1.0（含 static、devel、include 包）和上述运行时库。【运行】conda-meta、`ifx --version`
+- 加载方法：设置 `LD_LIBRARY_PATH=$ONEAPI_ENV/lib`。
 - 这个环境是否就是当初构建 bin/ 的环境，尚未验证。【推断】
 
 ## 导出接口
@@ -34,8 +34,8 @@
 **1. 准备环境变量**
 
 ```sh
-F=/home/yaoyao/Documents/myProjects/CONTACT
-export LD_LIBRARY_PATH=/home/yaoyao/anaconda3/envs/contact-oneapi/lib
+F=$CONTACT_DIR
+export LD_LIBRARY_PATH=$ONEAPI_ENV/lib
 export OMP_NUM_THREADS=1
 ```
 
@@ -64,13 +64,13 @@ python3 -I tools/fortran_ref/gen_hertz_golden.py --out-dir <目录> --report <�
 
 **4. 运行 Rust 测试**
 
-先执行 `source …/contact_Assist/activate-rust.sh`，再运行 `cargo test`。若要求只读运行，用 `CARGO_TARGET_DIR` 把构建目录指到运行目录。
+加载 Rust 工具链后运行 `cargo test`。若要求只读运行，用 `CARGO_TARGET_DIR` 把构建目录指到运行目录。
 
-以上步骤已由用户的 Codex 线程在 C2 中独立走通。
+以上步骤已由 Codex 在 C2 中独立走通。
 
 ## 复现上游参考输出
 
-2026-12-06，在 `contact_Assist/runs/baseline_hertz/` 中按上节第 2 步运行。【运行】
+2026-12-06，在 `$CONTACT_WORK/runs/baseline_hertz/` 中按上节第 2 步运行。【运行】
 
 | 示例 | Hertz 选项 | 耗时 | 与 ref_out 的差异 |
 |---|---|---|---|

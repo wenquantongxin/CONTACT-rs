@@ -2,10 +2,10 @@
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C10）；v1.1 为验收后的附录，见文末。
 - 依赖 C9（`spline`、`profile`，见 [wr_profile.md](wr_profile.md) v1.1）。
-- 调研报告（只读参考，详细到行号）：contact_Assist 的 `orchestration/step2-survey/`：
+- 调研报告（只读参考，详细到行号）：`$CONTACT_WORK/orchestration/step2-survey/`：
   - `undefdist_creepage.md`：h 与蠕滑率，**主要依据**；
   - `contact_search.md` 第 2 节：标记、旋转与镜像；第 4.1 节：钢轨放置；第 5 节：库接口的输出约定。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 标记：`m_markers.f90`（旋转 :786-873，组合与变换 :1192-1425，角度提取 :1002-1055）；
   - 放置：`m_wr_profiles.f90:22-222`（钢轨、车轮、轮对标记；轨距点已由 C9 实现）；
   - h：`m_wr_undefdist.f90:25-735`（`wr_ud_planar`，只走平面接触、等截面钢轨、非可变型面车轮的分支），`m_grids.f90:1089-1155,1230-1252`（旋转体、切片），`m_interp_gf.f90:232-319`、`m_interp_sub.f90:506-1238`（曲线网格到均匀网格的双线性插值）；
@@ -89,7 +89,7 @@ pub mod wheelrail {
 
 ## 4 验收（Claude 编写，`tests/wr_patch_geometry_acceptance.rs`，验收时加入）
 
-**数据**：`tests/data/wr_geometry/`（L11、R11、R14、R21），完整数据（42 个接触斑）在 contact_Assist 的 `runs/wr_geometry_full/`，测试用环境变量 `CONTACT_WR_GEOMETRY_DIR` 切换。由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成：以 N=1 收敛的 z 做一次 N=0 计算，取 getContactLocation（43 项）、getPotContact、getFieldData(h)、getPenetration、getCreepages、getParameters(1)。型面取 `tests/data/wr_profile/profiles/` 中的 MBench 副本。
+**数据**：`tests/data/wr_geometry/`（L11、R11、R14、R21），完整数据（42 个接触斑）在 `$CONTACT_WORK/runs/wr_geometry_full/`，测试用环境变量 `CONTACT_WR_GEOMETRY_DIR` 切换。由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成：以 N=1 收敛的 z 做一次 N=0 计算，取 getContactLocation（43 项）、getPotContact、getFieldData(h)、getPenetration、getCreepages、getParameters(1)。型面取 `tests/data/wr_profile/profiles/` 中的 MBench 副本。
 
 | 编号 | 内容 | 判据（暂定，交付后按实测标定） |
 |---|---|---|

@@ -2,8 +2,8 @@
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C9）；v1.1 为 C9 验收后的附录，见文末。
 - 第 2 步的拆分见第 6 节。
-- 调研报告（只读参考，详细到行号）：contact_Assist 的 `orchestration/step2-survey/profiles.md`。另有 `contact_search.md`、`undefdist_creepage.md`，说明后续任务如何使用样条查询。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- 调研报告（只读参考，详细到行号）：`$CONTACT_WORK/orchestration/step2-survey/profiles.md`。另有 `contact_search.md`、`undefdist_creepage.md`，说明后续任务如何使用样条查询。
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 入口：`contact_addon.f90:2662-2757`（`cntc_setProfileInputFname`），`m_profile.f90:308-411`（`profile_setopt`），`m_varprof.f90:74-164,603-723`；
   - 解析：`m_profile.f90:986-1383`（`read_simpack_profile`），`m_readline.f90:450-642,729-844`；
   - 点集修改：`m_profile.f90:1294-1379,2154-2215,2296-2407,2538-2747`；

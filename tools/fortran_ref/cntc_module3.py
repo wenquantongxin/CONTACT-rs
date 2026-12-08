@@ -43,8 +43,17 @@ import subprocess
 import sys
 import tempfile
 
-CONTACT_DIR = os.environ.get("CONTACT_DIR", "/home/yaoyao/Documents/myProjects/CONTACT")
-RUNTIME = "/home/yaoyao/anaconda3/envs/contact-oneapi/lib"
+
+def _need(name: str, what: str) -> str:
+    """取必需的环境变量，缺失时给出说明后退出。"""
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"请设置环境变量 {name}：{what}（见 docs/migration/README.md）")
+    return value
+
+
+CONTACT_DIR = _need("CONTACT_DIR", "Fortran CONTACT 仓库的本地检出")
+RUNTIME = os.path.join(_need("ONEAPI_ENV", "提供 Intel 运行时库的 conda 环境"), "lib")
 
 
 def _run_in_process(case: dict) -> dict:

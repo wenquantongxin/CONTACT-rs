@@ -1,7 +1,7 @@
 # 规格：弹性影响系数（分片常数单元，C 层第一步）
 
 - 版本：v1（2026-12-06），由 Claude 起草，交给用户的 Codex 线程实现（任务 C3）
-- Fortran 来源（只读）：`/home/yaoyao/Documents/myProjects/CONTACT/src/m_visc.f90:431-607`，例程 `elascf_pcwcns`。下文行号均指该文件。
+- Fortran 来源（只读）：上游 CONTACT 的 `src/m_visc.f90:431-607`，例程 `elascf_pcwcns`。下文行号均指该文件。
 - 相关文档：[验证方法与设计原则](../README.md)（其中规定以二进制行为为准）、[Hertz 规格](hertz3d.md)（同类做法的范例）
 
 ## 1 物理含义

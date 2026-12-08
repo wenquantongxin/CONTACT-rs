@@ -10,7 +10,7 @@ Requirements
   * CONTACT_ADDON_SO: path of the library (default below).
   * The Intel Fortran runtime (libifport, libifcoremt, libimf, libsvml,
     libintlc) on LD_LIBRARY_PATH *before* Python starts, e.g.
-    ``LD_LIBRARY_PATH=$HOME/anaconda3/envs/contact-oneapi/lib``.
+    ``LD_LIBRARY_PATH=$ONEAPI_ENV/lib``.
 
 Fortran routines that hit ``abort_run`` call ``stop`` and terminate the whole
 process; run such inputs through :func:`run_isolated`.
@@ -25,8 +25,9 @@ import os
 import subprocess
 import sys
 
-DEFAULT_SO = "/home/yaoyao/Documents/myProjects/CONTACT/bin/contact_addon_linux64.so"
-DEFAULT_RT = "/home/yaoyao/anaconda3/envs/contact-oneapi/lib"
+# Fortran 库与 Intel 运行时的位置由环境变量 CONTACT_DIR、ONEAPI_ENV 给出（见 docs/migration/README.md）。
+DEFAULT_SO = os.path.join(os.environ.get("CONTACT_DIR", "."), "bin", "contact_addon_linux64.so")
+DEFAULT_RT = os.path.join(os.environ["ONEAPI_ENV"], "lib") if os.environ.get("ONEAPI_ENV") else ""
 
 _d = C.c_double
 _i = C.c_int

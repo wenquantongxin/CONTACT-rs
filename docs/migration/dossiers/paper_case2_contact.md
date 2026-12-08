@@ -15,7 +15,7 @@
     - `tests/data/patch_force/{mbench,sep}/`；
     - `tests/data/wr_solve/`：已加 wx、wy、ptmax；
     - `tests/data/wr_official/`。
-  - 完整数据，在 contact_Assist 的 runs/ 下：
+  - 完整数据，在 `$CONTACT_WORK/runs/` 下：
     - `hertz_patch_full/`：50 个算例，含全部单元与 h；
     - `patch_force_full/{mbench,sweep,sep}/`：332 次；
     - `wr_solve_full/`。
@@ -79,7 +79,7 @@
 - **module 1**（T-F2、T-O1–T-O3 的 module 1 部分）：同 C12，来源是几何输入，h 约差 1e-13 mm（C12 附录第 2 条）。
 - **面积**：
   - Rust 的 hertz3d 按设计原则用独立的 Carlson 椭圆积分，半轴与库差几个 ulp，dx 因而差 1 ulp。150 项面积中有 17 项差 1–5 ulp，相对差最大 6.6e-16。
-  - Codex 改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同（contact_Assist 的 `orchestration/C13/diagnostics.json`）。
+  - Codex 改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同（`$CONTACT_WORK/orchestration/C13/diagnostics.json`）。
 - **磨耗密度**：边缘行的功只占全斑的 1e-5 左右，按行各自归一会放大上述几何差。例如 R07 ×1.25 的横向第 7 行：滑移功密度差 1.6e-11 N/mm，换用库的几何后为 3.3e-16 N/mm。所以判据以整斑绝对功为尺度。
 
 ## 4 论文算例 2 的现状

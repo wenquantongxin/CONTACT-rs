@@ -14,6 +14,12 @@ CONTACT 的 Fortran 代码按"数值核"逐个移植到 Rust。每个核都经�
 | [TANG_REPORT.md](TANG_REPORT.md) | 切向阶段报告：平移问题与稳态滚动 |
 | [PERF_REPORT.md](PERF_REPORT.md) | 性能阶段报告：FFT 卷积与 eldiv0 |
 
+仓库只带各核的最小回归子集。完整数据集、调研报告和中间结果放在仓库外的本地工作目录，文中记为 `$CONTACT_WORK`，不随仓库发布；完整数据可用 `tools/fortran_ref/` 的生成器重新生成。生成器读取以下环境变量：
+
+- `CONTACT_DIR`：Fortran CONTACT 仓库的本地检出，含编译好的 `bin/contact_addon_linux64.so`；
+- `ONEAPI_ENV`：提供 Intel 运行时库的 conda 环境，见 [BASELINE.md](BASELINE.md)；
+- `CONTACT_WORK`：报告与完整数据的输出目录。
+
 ## 验证方法
 
 ### 基线标识

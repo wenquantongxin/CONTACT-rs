@@ -2,7 +2,7 @@
 
 - 版本：v1，2026-12-07，Claude 起草。本步不新增库代码，规格只规定数据的提取方式和验收判据。
 - 路线见 [SIMPACK_COUPLING.md](../SIMPACK_COUPLING.md) 第 8.4 节。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 算例设置：`test_mbench.f90:78-200`（Manchester A-2.2，用户手册 5.7 节），21 个状态见 `:208-223`；
   - 平面接触（D ≤ 2）时，蠕滑率取在接触参考点：`m_wr_rigslip.f90:41-45`，`m_hierarch_data.f90:1089-1100`；
   - 自旋中心取接触参考点在潜在接触区坐标中的位置：`m_wr_solvecp.f90:592,610-611`；同一个值记入 `meta%xcp_pot`、`meta%ycp_pot`（`:724-725`），可经 `cntc_getParameters` 取出（itask = 1，`contact_addon.f90:4202-4213`）；

@@ -2,11 +2,11 @@
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C12），任务期间冻结；v1.1 为验收后的附录，见文末。
 - 依赖 C9–C11（`profile`、`spline`、`wheelrail`）及 `normal`（NormCG）、`tangential`（SteadyGS）、`influence`、`hertz`。
-- 调研报告（只读，**主要依据**，详细到行号、公式和常数）：contact_Assist 的 `orchestration/step3-survey/`：
+- 调研报告（只读，**主要依据**，详细到行号、公式和常数）：`$CONTACT_WORK/orchestration/step3-survey/`：
   - `patch_solve_forces.md`：接触斑求解、IPLAN = 4、力与力矩、库接口、.ref_out、迭代间热启动（第 9 节）；
   - `z_iteration.md`：z 迭代、幂律估计、Brent 变体、日志。
   - 几何部分仍以 `step2-survey/` 为准。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 编排：`m_wr_totforce.f90:46-199`（`wr_contact`）、`:203-257`（`delete_empty_cps`）、`:531-598`（`estimate_chz_fsrel`）、`:602-756`（`solve_zshift_powerlaw`）、`:760-822`（`get_z_shift`、`set_z_shift`、`get_f_totz`）、`:883-1235`（`wr_contact_fz_brent`）；`m_wr_brentmeth.f90` 全部（`brent_its_has_chng_stiff` 是死代码）；
   - 一次评估：`m_wr_solvecp.f90:40-182`（`wr_contact_pos`）、`:226-626`（`wr_setup_cp`，其中 I 位 `:400-441`、IPLAN `:519-588`）、`:778-858`（`wr_solve_cp`）、`:1020-1122`（`cpatch_forces_moments`、`total_forces_moments`）；`m_wr_locatecp.f90:668-849`（`wr_connect_cps`）、`:853-1098`（`wr_update_allcps`）；
   - module 3：`m_scontc.f90:37-200`（`contac`）、`:356-552`（`panprc`）；`m_sdis.f90:30-75`（`init_curr_grid`）、`:433-477`（`set_norm_rhs`）、`:600-760`（`init_curr_data`）；`m_hierarch_data.f90:2447-2512`（`gd_resize_gridfunc`）；`m_grids.f90:414-512`（`grid_overlap`）；`m_solvpn.f90:25-470`（`normcg`）、`:935-997`（`normcg_matvec`）；`m_gridfunc.f90:494-538`（`eldiv_cpatches`）；`m_soutpt.f90:383-544`（`soutpt`）；
@@ -248,7 +248,7 @@ pub enum WheelRailError { /* … */ }
   - `history.csv`：每次求解的计数，以及其后迭代点的 z、Fz（8 位有效数字）；
   - 仅 n1 有 `brent.csv`（每个迭代点的来源与 Brent 分支、is_complete、z、Fz、np，取自最终的 8 位迭代表）和 `powerlaw.csv`（每次幂律估计的各项）。
 - 仓库内子集：`tests/data/wr_solve/{mbench,sweep,sep}/`。mbench 取 L01、L11、R11、R21，sweep 取 L-5.0、R5.0，sep 取 S6.50b；fields 只保留接触单元。
-- 完整数据：contact_Assist 的 `runs/wr_solve_full/{mbench,sweep,sep}/`，用环境变量 `CONTACT_WR_SOLVE_DIR` 指向上级目录。
+- 完整数据：`$CONTACT_WORK/runs/wr_solve_full/{mbench,sweep,sep}/`，用环境变量 `CONTACT_WR_SOLVE_DIR` 指向上级目录。
 - 官方参考：`tests/data/wr_official/`，由 `tools/fortran_ref/parse_ref_out.py` 从 CONTACT 的 `examples/mbench_a22_{left,right}.ref_out` 转出，数值保留打印原样。
 
 **已确认的事实【运行】**：

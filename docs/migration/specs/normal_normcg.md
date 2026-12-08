@@ -2,7 +2,7 @@
 
 - 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C4）
 - Fortran 来源（只读）：
-  - `/home/yaoyao/Documents/myProjects/CONTACT/src/m_solvpn.f90:25-470`（`normcg`），下文的行号都指这个文件
+  - 上游 CONTACT 的 `src/m_solvpn.f90:25-470`（`normcg`），下文的行号都指这个文件
   - 调用方 `m_snorm.f90:31-241`（`snorm`）
   - 矩阵向量乘 `m_aijpj.f90`（`gf3_VecAijPj`、`gf3_AijPj`）
   - 网格函数 `m_gridfunc.f90`（`gf3_dot`、`gf3_rms`、`gf3_proj_avg`、`gf3_sum`）

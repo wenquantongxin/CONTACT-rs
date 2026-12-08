@@ -1,7 +1,7 @@
 # 规格：FFT 卷积与初始接触估计 eldiv0（性能阶段，任务 C8）
 
 - 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C8）
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_aijpj.f90:712-1015`（`fft_VecAijPj`），`:1022-1119`（`opt_fft_size`），`:258-451`（`gf3_VecAijPj`：何时走 FFT、耦合平面为零时跳过、最后乘以 1/G）
   - `m_sdis.f90:818-1007`（`eldiv0`），调用处为 `m_sdis.f90:698-721`（I=0 且不用 Hertz 估计时）
 - 依赖：

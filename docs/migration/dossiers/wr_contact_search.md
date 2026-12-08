@@ -5,7 +5,7 @@
 - **验收**：`tests/wr_contact_search_acceptance.rs`，T-S1 至 T-S4
 - **数据**：
   - 仓库内：`tests/data/wr_geometry/`（mbench 的 4 个状态），`tests/data/wr_search/{sweep,sep}/`（5 个状态）；
-  - 完整数据：contact_Assist 的 `runs/wr_geometry_full/`、`runs/wr_search_full/{sweep,sep}/`，共 166 个状态。
+  - 完整数据：`$CONTACT_WORK/runs/wr_geometry_full/`、`runs/wr_search_full/{sweep,sep}/`，共 166 个状态。
 - **状态**：2026-12-07 全部通过，本地分支 `module1`。
 
 ## 1 证据【运行】

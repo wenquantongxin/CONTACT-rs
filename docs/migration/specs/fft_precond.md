@@ -2,7 +2,7 @@
 
 - 版本：v1（2026-12-06），由 Claude 起草；按设计原则自写 FFT
 - Fortran 来源（只读）：
-  - `/home/yaoyao/Documents/myProjects/CONTACT/src/m_aijpj.f90:457-708`（`fft_makePrec`）
+  - 上游 CONTACT 的 `src/m_aijpj.f90:457-708`（`fft_makePrec`）
   - `m_solvpn.f90:205-212`（预条件残差 z = M·res）
   - `m_aijpj.f90:712-1015`（`fft_VecAijPj`，仅供参考）
 - 依赖：specs/normal_normcg.md（C4）、specs/inflcf_elastic.md（C3）

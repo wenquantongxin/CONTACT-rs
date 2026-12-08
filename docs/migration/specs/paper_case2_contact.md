@@ -2,9 +2,9 @@
 
 - 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C13），任务期间冻结；v1.1 为验收后的附录，见文末。
 - 依赖 C12（[wr_module1_solve.md](wr_module1_solve.md)）以及 `hertz`、`normal`、`tangential`、`influence`。
-- 调研报告（只读，**主要依据**）：contact_Assist 的 `orchestration/paper2-survey/hertz_mode.md`（Hertz 模式的完整路径，含行号、公式与易错点）。第 2 项沿用 `step3-survey/patch_solve_forces.md`。
+- 调研报告（只读，**主要依据**）：`$CONTACT_WORK/orchestration/paper2-survey/hertz_mode.md`（Hertz 模式的完整路径，含行号、公式与易错点）。第 2 项沿用 `step3-survey/patch_solve_forces.md`。
 - 论文：Vollebregt, Weidemann, Kienberger, *Use of "CONTACT" in multi-body vehicle dynamics and profile wear simulation: initial results*, IAVSD 2011。第 2.3 节和图 2 是接口，第 4 节和图 3–6 是算例 2 的结果。
-- Fortran 来源（只读，`/home/yaoyao/Documents/myProjects/CONTACT/src/`）：
+- Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - Hertz 模式：`contact_addon.f90` 的 `cntc_setHertzContact`；`m_hertz.f90:30-92`（`hzsol`）；`m_hierarch_data.f90:1941-2011`（`potcon_hertz`）；`m_scontc.f90:81-161`；`m_sdis.f90` 的 `set_norm_rhs`（IBASE = 1）。
   - module 3 单接触斑：`m_scontc.f90:37-200`（`contac`）、`:356-552`（`panprc`）；`m_sdis.f90:818-1007`（`eldiv0`，含给定力分支）；`m_soutpt.f90:383-544`（`soutpt`）。
   - 输出：`contact_addon.f90` 的 `cntc_getMaximumTraction`、`cntc_getFieldData`（`fld_wx`、`fld_wy`，:5814-5821）。
@@ -182,7 +182,7 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
 
 参照数据（各文件头有来源说明）：
 
-| 数据 | 生成器 | 内容 | 仓库子集 | 完整数据（contact_Assist 的 runs/） |
+| 数据 | 生成器 | 内容 | 仓库子集 | 完整数据（`$CONTACT_WORK/runs/`） |
 |---|---|---|---|---|
 | Hertz 模式 | `gen_hertz_patch_golden.py` | 50 个算例。42 个取 A-2.2 接触斑的蠕滑率与速度，再配 IPOTCN、法向条件、网格与 scale 的循环表；另加大自旋、全滑动、χ = π、小椭圆、长椭圆、宽椭圆各 1 个；以及两个上游样例：examples/fastsim.inp 第 1 例、src/test_caddon.f90 的 RE 1，各用自己的 maxgs、maxin、eps（cases.csv 中的列）。两个样例与上游参考一致：fastsim 的压入量 0.09266 mm、接触单元 1276 个、ItCG 7 次；caddon 的法向力 42083.1 N，最大压力 675.4，最大剪应力 202.1【运行】 | `tests/data/hertz_patch/`（12 个算例，只含接触单元） | `hertz_patch_full/`（含全部单元与 h） |
 | 按接触斑给定法向力 | `gen_patch_force_golden.py` | 库的 module 3 在库的 module 1 接触斑数据（N = 0）上给定法向力，取原法向力的 0.8 与 1.25 倍；合并斑跳过；共 332 次 | `tests/data/patch_force/{mbench,sep}/` | `patch_force_full/{mbench,sweep,sep}/` |
@@ -239,7 +239,7 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
    - **面积**：
      - 库的面积是 f32(单元数)·dx·dy（contact_addon.f90:5517-5519），Rust 照此计算。T-F1 与 module 1 的网格与库逐位相同，面积也逐位相同。
      - Hertz 模式的网格由半轴生成。Rust 的 hertz3d 按设计原则用独立的 Carlson 椭圆积分，半轴与库差几个 ulp，于是 dx 差 1 ulp，面积差 1–5 ulp。
-     - Codex 的诊断（contact_Assist 的 `orchestration/C13/diagnostics.json`）改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同。
+     - Codex 的诊断（`$CONTACT_WORK/orchestration/C13/diagnostics.json`）改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同。
      - 所以单元数要求完全相同，面积取 C12 的 1e-14。
    - **磨耗密度的尺度**：第 4 节的本意就是整斑尺度。逐行各自归一不适合作判据：
      - 边缘行的功只占全斑的 1e-5 左右，几何输入的差（C12 附录第 2 条，h 约 1e-13 mm）在那里被放大；

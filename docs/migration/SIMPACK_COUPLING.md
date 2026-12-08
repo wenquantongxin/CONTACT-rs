@@ -4,10 +4,10 @@
 - **证据标注**：
   - 【论文】论文原文；
   - 【源码】本机 CONTACT 仓库（版本标识 "open(linux64), Revision 2781, 2026-06-02"），只读；
-  - 【SIMPACK 文档】SIMPACK 2021x 的帮助库 `/opt/Simpack-2021x/doc/spckdoc.qch` 中 Result Element 83 与轮轨副各章，只读提取；
+  - 【SIMPACK 文档】SIMPACK 2021x 安装目录下的帮助库 `doc/spckdoc.qch` 中 Result Element 83 与轮轨副各章，只读提取；
   - 【示例模型】SIMPACK 用户示例 RE_083.zip（帮助库中也收录），只读查看；
   - 【CONTACT 文档】CONTACT 仓库自带的用户手册 `doc/user-guide.tex` 及其文献库 `doc/ug_contact.bib`；
-  - 【运行】我在本机用 Fortran 基线构建实际运行的结果，运行目录在 contact_Assist 的 `runs/` 下；
+  - 【运行】我在本机用 Fortran 基线构建实际运行的结果，运行目录在 `$CONTACT_WORK/runs/` 下；
   - 【推断】我的推测，附理由。
 - **时间差**：论文描述的是 2011 年的初版接口，源码是 2026 年的版本，中间有约 15 年的演进。两者要分开看。
 - **日期**：2026-12-06，Claude 撰写。
@@ -401,7 +401,7 @@ CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/` 不是按手册�
 
 **重现官方算例**：用本机基线构建运行 `examples/mbench_a22_left.inp`，21 个工况，约 0.6 s。输出与官方参考 `mbench_a22_left.ref_out` 逐行比较，只有三处不同：版本行（linux64 与 win64）、参考运行的线程数说明、末尾的计时表。其余计算输出逐行相同。
 
-**取出 h**：把输入副本中第 11 个工况（横移 5 mm、摇头 12 mrad、竖向力 10 kN）的 MATFIL 由 1 改为 2，让它写出潜在接触区全部单元的结果。运行目录为 contact_Assist 的 `runs/mbench_a22_full.*`，画图脚本 `plot_h_grid.py` 也放在那里。
+**取出 h**：把输入副本中第 11 个工况（横移 5 mm、摇头 12 mrad、竖向力 10 kN）的 MATFIL 由 1 改为 2，让它写出潜在接触区全部单元的结果。运行目录为 `$CONTACT_WORK/runs/mbench_a22_full.*`，画图脚本 `plot_h_grid.py` 也放在那里。
 
 - 潜在接触区共 49 × 43 = 2107 个单元，每个 0.2 mm × 0.2 mm，合 9.8 mm × 8.6 mm。
 - 每个单元有一个 h，即该单元中心处两表面在未变形状态下的距离。本例 h 从 0（最近点）到 0.052 mm（角上）。
@@ -431,7 +431,7 @@ CONTACT 仓库中未纳入版本管理的 `benchmark_outputs/` 不是按手册�
 - 改用 Simpack Post 的 QSA 脚本：`simpack-post -s tools/simpack/export_sbr.qs`。在 `QT_QPA_PLATFORM=offscreen` 下以无界面方式运行，遍历结果树，用通道的 `values` 写出全部标量通道。
 - `tools/simpack/sbr_tables.py` 再整理成四张表：wheelset、pairs、patches、contact_inputs。
 - 数值为单精度，约 7 位有效数字。Simpack Post 只处理单精度，见 SIMPACK 文档 "Solver Settings: Result File"。
-- 数据放在 contact_Assist 的 `simpack/re083_export/`，不进仓库。
+- 整理后的三张表随示例发布在 `examples/paper_case2/data/`。
 
 **与论文对照**：RE 78/79/80 的结果与论文图 3、图 5 中的 SIMPACK 曲线吻合（右轮）：
 - 法向力：踏面接触时约 80 kN；横移 5 mm 时分成两个接触斑，56 kN 与 23 kN；7 mm 时 135 kN；10 mm 时 112.5 kN；
@@ -456,7 +456,7 @@ C13 已于 2026-12-07 验收（[dossiers/paper_case2_contact.md](dossiers/paper_
 **做法**
 - 只算右轮，论文也只画右轮。轮对位姿、速度和竖向轮载取 SIMPACK 的值，型面用 RE_083 自带的 SIMPACK 版。
 - 材料：G = 82031.25 N/mm²，即 E = 2.1e5 N/mm²、ν = 0.28；μ = 0.3。这组值经 combin_mater 往返不变，不受 L-051 影响。
-- 驱动程序与画图脚本在 contact_Assist 的 `orchestration/paper2-run/`（`paper2.rs`、`plot_paper2.py`）。图在同目录的 `figs/`，fig3–fig6 依次对应论文图 3–6；`figure_data.csv` 是图 3、图 5 的数值表。Codex 的复核材料在 `orchestration/paper2-review/`。
+- 驱动程序与画图脚本见示例 [examples/paper_case2](../../examples/paper_case2/)。运行后生成的 fig3–fig6 依次对应论文图 3–6，figure_data.csv 是图 3、图 5 的数值表。Codex 的复核材料在 `$CONTACT_WORK/orchestration/paper2-review/`，未随仓库发布。
 
 五种计算：
 - **A**：module 1，给定右轮竖向轮载 Q（N = 1）。给出 CONTACT-rs 自己的接触位置，用于图 3 左下。
@@ -529,4 +529,4 @@ y = 5 mm 单独处理。SIMPACK 在这里有两个接触斑，分别为 56.0 kN 
   - 图 6 画成了钢轨上的切应力；
   - y = 5 mm 切分时，鞍部那一行两边都没收进去。
 - 另有几处说法写过头，涉及承压区的连通性、自检精度、D 与 B 的关系，以及论文图 3 左上与右上的结论。
-- 本节是修订后的结果。初版的程序与输出保留在 `paper2-run/v1/`。
+- 本节是修订后的结果。初版的程序与输出保留在 `$CONTACT_WORK/orchestration/paper2-run/v1/`，未随仓库发布。

@@ -22,8 +22,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 
-CONTACT_DIR = os.environ.get("CONTACT_DIR", "/home/yaoyao/Documents/myProjects/CONTACT")
+CONTACT_DIR = os.environ.get("CONTACT_DIR") or sys.exit("请设置环境变量 CONTACT_DIR：Fortran CONTACT 仓库的本地检出")
 RE_NR = re.compile(r"^\s*(\d+), NR,\s+z_ws, Fz:\s+(\S+)\s+(\S+), dFz/dz:\s+(\S+)")
 
 PATCH_BLOCKS = [
