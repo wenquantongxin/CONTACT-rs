@@ -9,10 +9,7 @@ CONTACT 的 Fortran 代码按"数值核"逐个移植到 Rust。每个核都经�
 | [LEDGER.md](LEDGER.md) | 台账：Fortran 中的潜在缺陷、改进机会，以及 Rust 与 Fortran 的分歧 |
 | [BASELINE.md](BASELINE.md) | Fortran 基线的身份信息和调用方法 |
 | [SIMPACK_COUPLING.md](SIMPACK_COUPLING.md) | 论文分析：CONTACT 如何接入 SIMPACK（IAVSD 2011），以及论文算例 2 的复现 |
-| [CALIBRATION_REPORT.md](CALIBRATION_REPORT.md) | 校准阶段报告：基础设施与 Hertz 三维核 |
-| [LAYER_C_REPORT.md](LAYER_C_REPORT.md) | C 层报告：影响系数、法向接触与 FFT 预条件器 |
-| [TANG_REPORT.md](TANG_REPORT.md) | 切向阶段报告：平移问题与稳态滚动 |
-| [PERF_REPORT.md](PERF_REPORT.md) | 性能阶段报告：FFT 卷积与 eldiv0 |
+| [STAGES.md](STAGES.md) | 开发阶段摘要：校准与 Hertz 核、影响系数与法向接触、切向接触、FFT 卷积与性能 |
 
 仓库只带各核的最小回归子集。完整数据集、调研报告和中间结果放在仓库外的本地工作目录，文中记为 `$CONTACT_WORK`，不随仓库发布；完整数据可用 `tools/fortran_ref/` 的生成器重新生成。生成器读取以下环境变量：
 
