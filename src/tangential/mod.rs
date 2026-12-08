@@ -11,11 +11,11 @@ mod operators;
 mod rolling;
 mod spectral;
 mod sweep;
-pub(crate) use rolling::steady_rolling_with_work;
 pub use rolling::{
     solve_steady_rolling, solve_steady_rolling_from, Creepage, SteadyRollingInitial,
     SteadyRollingProblem, SteadyRollingSolverParams,
 };
+pub(crate) use rolling::{steady_rolling_with_work, RollingRhs};
 mod solve;
 pub use solve::solve_shift;
 

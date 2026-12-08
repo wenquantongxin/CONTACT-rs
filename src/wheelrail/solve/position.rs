@@ -1,17 +1,9 @@
 use super::super::search::{search, SearchMode};
-use super::{
-    forces,
-    initial::{match_previous, Initial},
-    *,
-};
-use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
-use crate::normal::{
-    solve_with_slip, ContactEstimate, InitialState, NormalControl, NormalProblem, SolverParams,
-    SubPatchInteraction, UniformGrid,
-};
-use crate::tangential::{
-    steady_rolling_with_work, Creepage, ElementState, SteadyRollingInitial, SteadyRollingProblem,
-    SteadyRollingSolverParams,
+use super::{forces::Loads, initial, *};
+use crate::{
+    module3::{solve_grid, Mesh, Motion},
+    normal::{NormalControl, SubPatchInteraction, UniformGrid},
+    tangential::Creepage,
 };
 
 impl PositionSolution {
@@ -39,8 +31,28 @@ pub(super) struct Evaluation {
 pub fn solve_at_position(
     problem: &WheelRailProblem<'_>,
 ) -> Result<PositionSolution, WheelRailError> {
+    at_position(problem, None)
+}
+
+/// 搜索给定位置的真实斑，按库编号对每一斑指定法向力（N）。
+/// 几何和子斑取自 module 1，接触斑问题按 RE 83 的 module 3 约定求解
+/// （m_wr_solvecp.f90:40–182、m_scontc.f90:37–200）。力数须与真实斑数相同。
+pub fn solve_at_position_with_patch_forces(
+    problem: &WheelRailProblem<'_>,
+    forces: &[f64],
+) -> Result<PositionSolution, WheelRailError> {
+    if forces.iter().any(|f| !f.is_finite() || *f <= 0.) {
+        return Err(WheelRailError::InvalidInput);
+    }
+    at_position(problem, Some(forces))
+}
+
+fn at_position(
+    problem: &WheelRailProblem<'_>,
+    forces: Option<&[f64]>,
+) -> Result<PositionSolution, WheelRailError> {
     let problem = &problem.checked()?;
-    let mut out = evaluate(problem, problem.state.z, SearchMode::Position, &[])?.position;
+    let mut out = evaluate(problem, problem.state.z, SearchMode::Position, &[], forces)?.position;
     out.remove_empty();
     Ok(out)
 }
@@ -50,6 +62,7 @@ pub(super) fn evaluate(
     z: f64,
     mode: SearchMode,
     previous: &[PatchSolution],
+    forces: Option<&[f64]>,
 ) -> Result<Evaluation, WheelRailError> {
     let state = WheelsetState { z, ..p.state };
     let m = place(p.side, p.rail, p.wheel, &p.track, &p.wheelset, &state)?;
@@ -62,7 +75,10 @@ pub(super) fn evaluate(
         &p.search,
         mode,
     )?;
-    let mut loads = forces::Loads::default();
+    if forces.is_some_and(|f| f.len() != result.patches.len()) {
+        return Err(WheelRailError::InvalidInput);
+    }
+    let mut loads = Loads::default();
     let mut patches = Vec::with_capacity(result.patches.len());
     let mut models = Vec::new();
     for (i, patch) in result.patches.into_iter().enumerate() {
@@ -75,15 +91,15 @@ pub(super) fn evaluate(
             solved: None,
         };
         if mode != SearchMode::ForceStart {
-            let old = match_previous(&patch, previous);
-            let (sol, integrals) = solve_patch(p, &state, &m, patch, old)?;
+            let old = initial::match_previous(&patch, previous);
+            let (sol, load, fs_rel) = solve_patch(p, &state, &m, patch, old, forces.map(|f| f[i]))?;
             if sol.contact_forces[0] > 0. {
                 model.solved = Some((
-                    sol.contact_forces[0] / sol.geometry.pen.max(1e-9).powf(1.5),
-                    integrals.fs_rel,
+                    sol.contact_forces[0] / sol.approach.max(1e-9).powf(1.5),
+                    fs_rel,
                 ));
             }
-            loads.add(&integrals.loads);
+            loads.add(&load);
             patches.push(sol);
         }
         models.push(model);
@@ -125,72 +141,48 @@ fn solve_patch(
     m: &Placement,
     patch: ContactPatch,
     old: Option<&PatchSolution>,
-) -> Result<(PatchSolution, forces::Integrals), WheelRailError> {
+    force: Option<f64>,
+) -> Result<(PatchSolution, Loads, f64), WheelRailError> {
     let f = patch.frame;
-    let pars = p.params;
-    let grid = UniformGrid {
-        mx: f.mx,
-        my: f.my,
-        dx: f.dx,
-        dy: f.dy,
-    };
-    let mut geom = patch.geometry(m, p.rail, &p.wheelset, state, pars.dqrel)?;
-    // SteadyGS 采用一个纵向单元的滚动步长（m_sdis.f90:160–186）。
+    let mut geom = patch.geometry(m, p.rail, &p.wheelset, state, p.params.dqrel)?;
     geom.dq = f.dx;
+    // module 1 在内部右侧视图中续算；RE 83 将导出的网格和蠕滑率交给单斑求解器。
+    // SteadyGS 的横向扫描有顺序，左轮须在与调用方相同的坐标系内求解。
     let left = p.side == Side::Left;
-    if left {
+    let mirror = left && force.is_none();
+    let solver_side = if left && force.is_some() {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    let local_sign = solver_side.sign();
+    let sign = p.side.sign();
+    let output_sign = sign * local_sign;
+    if mirror {
         mirror_rows(&mut geom.h, f.mx);
     }
-    let elastic = elastic_piecewise_constant(
-        ElasticParams {
-            ak: 0.,
-            nu: pars.poisson,
-        },
-        GridSpec {
+    let mesh = Mesh {
+        grid: UniformGrid {
             mx: f.mx,
             my: f.my,
             dx: f.dx,
             dy: f.dy,
-            xshift: 0.,
-            yshift: 0.,
         },
-    )?;
-    let estimate = ContactEstimate {
-        grid,
-        h: &geom.h,
-        control: NormalControl::Penetration(geom.pen),
-        shear_modulus: pars.shear_modulus,
-        nu: pars.poisson,
-        radius: p.wheelset.nominal_radius,
-    };
-    let mut seed = Initial::new(p, &patch, &estimate, old)?;
-    let contact0 = seed.mask.iter().filter(|&&v| v).count();
-    let norm = NormalProblem {
-        grid,
-        h: &geom.h,
-        influence: &elastic,
-        shear_modulus: pars.shear_modulus,
-        control: estimate.control,
-        solver: SolverParams {
-            maxcg: pars.maxgs,
-            eps: pars.eps,
-            ..SolverParams::default()
+        xc1: f.xc1,
+        yc1: if solver_side == Side::Left {
+            f.yc1
+        } else {
+            patch.y_first
         },
-        initial: Some(InitialState {
-            in_contact: &seed.mask,
-            pressure: &seed.pn,
-        }),
+        h: std::mem::take(&mut geom.h),
     };
-    let labels = patch.planform.as_ref().map(|form| {
-        planform_labels(
-            &PatchFrame {
-                yc1: patch.y_first,
-                ..f
-            },
-            form,
-            Side::Right,
-        )
-    });
+    let settings = p.params.settings()?;
+    let control = force.map_or(NormalControl::Penetration(geom.pen), NormalControl::Force);
+    let seed = initial::seed(p, &patch, &mesh.estimate(control, &settings), old)?;
+    let labels = patch
+        .planform
+        .as_ref()
+        .map(|form| planform_labels(&PatchFrame { yc1: mesh.yc1, ..f }, form, solver_side));
     let sub = patch
         .planform
         .as_ref()
@@ -199,129 +191,83 @@ fn solve_patch(
             label,
             facsep: &form.facsep,
         });
-    let mut n = solve_with_slip(&norm, sub, Some(&mut seed.slip))?;
-    let mut slip0 = 0;
-    let mut contact = 0;
-    let initial_state = n
-        .in_contact
-        .iter()
-        .enumerate()
-        .map(|(i, &inside)| {
-            if !inside {
-                seed.px[i] = 0.;
-                seed.py[i] = 0.;
-                ElementState::Exterior
-            } else {
-                contact += 1;
-                if seed.slip[i] {
-                    slip0 += 1;
-                    ElementState::Slip
-                } else {
-                    ElementState::Adhesion
-                }
-            }
-        })
-        .collect::<Vec<_>>();
     let reference = patch.reference();
     let spin = reference.to_local(reference).origin;
-    let sign = p.side.sign();
-    let roll = SteadyRollingProblem {
-        grid,
-        x0: f.xc1 - spin.x,
-        y0: patch.y_first - spin.y,
-        influence: &elastic,
-        shear_modulus: pars.shear_modulus,
-        normal_pressure: &n.pressure,
-        in_contact: &n.in_contact,
-        friction: pars.fstat,
+    let motion = Motion {
         creepage: Creepage {
             cksi: geom.cksi,
-            ceta: sign * geom.ceta,
-            cphi: sign * geom.cphi,
+            ceta: output_sign * geom.ceta,
+            cphi: output_sign * geom.cphi,
         },
         chi: geom.chi,
-        solver: SteadyRollingSolverParams {
-            maxgs: pars.maxgs,
-            maxin: pars.maxin,
-            eps: pars.eps,
+        veloc: geom.veloc,
+        spin: if force.is_some() {
+            [0.; 2]
+        } else {
+            [spin.x, spin.y]
         },
     };
-    let (mut t, slip_work) = steady_rolling_with_work(
-        &roll,
-        Some(&SteadyRollingInitial {
-            state: &initial_state,
-            px: &seed.px,
-            py: &seed.py,
-        }),
-    )?;
-    let mut eldiv: Vec<_> = t
-        .state
-        .iter()
-        .map(|&s| match s {
-            ElementState::Exterior => 0,
-            ElementState::Adhesion => 1,
-            ElementState::Slip => 2,
-        })
-        .collect();
-    let slip = eldiv.iter().filter(|&&v| v == 2).count();
-    let area = f.dx * f.dy;
-    let npot = geom.h.len();
-    let counts = SolverCounts {
-        contact0,
-        exterior0: npot - contact0,
-        contact,
-        exterior: npot - contact,
-        cg_iterations: n.iterations,
-        adhesion0: contact - slip0,
-        slip0,
-        adhesion: contact - slip,
-        slip,
-        gs_iterations: t.inner_iterations,
-    };
-    let sums = forces::integrate(p, m, &patch, &geom, &n, &t, slip_work);
-    let elastic_energy = forces::energy(&elastic, pars.shear_modulus, &n, &t)?;
+    let (mut result, sums) = solve_grid(mesh, control, motion, &settings, seed, sub)?;
+    let [fnorm, fx, fy, mz] = result.contact_forces;
+    let [mx, my, _] = sums.torque;
+    let loads = Loads::new(
+        m,
+        reference,
+        Vec3::new(fx, local_sign * fy, fnorm),
+        Vec3::new(local_sign * mx, my, local_sign * mz),
+    );
+    let center =
+        reference.point_to_global(Vec3::new(sums.center[0], local_sign * sums.center[1], 0.));
     let mut location = patch.contact_location(m);
-    location[14..17].copy_from_slice(&sums.center);
-    // F=0 的刚性钢轨无挠度，库同时把第 20 项设为零。
+    location[14..17].copy_from_slice(&[center.x, sign * center.y, center.z]);
     location[17..20].fill(0.);
-    let pmax = n.pressure.iter().fold(0f64, |a, v| a.max(v.abs()));
-    if left {
+    if mirror {
         for field in [
-            &mut geom.h,
-            &mut n.pressure,
-            &mut t.px,
-            &mut t.py,
-            &mut t.sx,
-            &mut t.sy,
+            &mut result.h,
+            &mut result.pn,
+            &mut result.px,
+            &mut result.py,
+            &mut result.sx,
+            &mut result.sy,
+            &mut result.wx,
+            &mut result.wy,
         ] {
             mirror_rows(field, f.mx);
         }
-        mirror_rows(&mut eldiv, f.mx);
-        for v in t.py.iter_mut().chain(&mut t.sy) {
+        mirror_rows(&mut result.eldiv, f.mx);
+        for v in result
+            .py
+            .iter_mut()
+            .chain(&mut result.sy)
+            .chain(&mut result.wy)
+        {
             *v = -*v;
         }
+        result.wear.mirror_rows(f.yc1, f.dy);
     }
+    geom.h = result.h;
     let sol = PatchSolution {
         patch,
         geometry: geom,
-        pn: n.pressure,
-        px: t.px,
-        py: t.py,
-        sx: t.sx,
-        sy: t.sy,
-        eldiv,
-        contact_forces: sums.contact,
-        global_forces: sums.loads.output(m, p.side),
+        approach: result.pen,
+        pn: result.pn,
+        px: result.px,
+        py: result.py,
+        sx: result.sx,
+        sy: result.sy,
+        wx: result.wx,
+        wy: result.wy,
+        eldiv: result.eldiv,
+        contact_forces: [fnorm, fx, output_sign * fy, output_sign * mz],
+        global_forces: loads.output(m, p.side),
         location,
-        areas: [
-            contact as f64 * area,
-            (contact - slip) as f64 * area,
-            slip as f64 * area,
-        ],
-        pmax,
-        elastic_energy,
-        frictional_power: sums.power,
-        counts,
+        areas: result.areas,
+        pmax: result.pmax,
+        ptmax: result.ptmax,
+        elastic_energy: result.elastic_energy,
+        frictional_power: result.frictional_power,
+        wear: result.wear,
+        counts: result.counts,
     };
-    Ok((sol, sums))
+    Ok((sol, loads, local_sign * sums.fs_rel))
 }

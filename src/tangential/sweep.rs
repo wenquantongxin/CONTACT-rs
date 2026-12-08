@@ -1,6 +1,6 @@
 use super::element::{solve_element, Coefficients};
 use super::operators::{length, rms, Kernel};
-use super::rolling::{relaxation, SteadyRollingProblem, SteadyRollingSolverParams};
+use super::rolling::{relaxation, RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
 use super::solve::Fields;
 use super::{ElementState, Pair, TangentialError, TangentialIteration};
 use std::f64::consts::PI;
@@ -134,9 +134,7 @@ impl Sweep {
         let mx = p.grid.mx;
         let ncon = kernel.sites.len();
         let dq = p.grid.dx;
-        let xofs = (p.chi.cos() * dq) * (1.0 / 6.0);
-        let yofs = (p.chi.sin() * dq) * (1.0 / 6.0);
-        let c = p.creepage;
+        let rhs = RollingRhs::new(p.chi, dq, p.creepage);
         let mut bounds = vec![0.0; kernel.npot];
         let mut visits: Vec<_> = kernel
             .sites
@@ -144,14 +142,10 @@ impl Sweep {
             .enumerate()
             .map(|(j, site)| {
                 bounds[site.index] = site.bound;
-                let [x, y] = site.xy;
                 Visit {
                     site: j,
                     tail: (site.index / mx) * mx + dir.tail(mx),
-                    rhs: [
-                        dq * (-(y + yofs) * c.cphi + c.cksi),
-                        dq * ((x + xofs) * c.cphi + c.ceta),
-                    ],
+                    rhs: rhs.at(site.xy, [0.; 2]),
                 }
             })
             .collect();

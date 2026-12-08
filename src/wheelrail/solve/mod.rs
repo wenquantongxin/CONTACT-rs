@@ -9,7 +9,7 @@ mod forces;
 mod initial;
 mod position;
 mod vertical;
-pub use position::solve_at_position;
+pub use position::{solve_at_position, solve_at_position_with_patch_forces};
 pub use vertical::solve_vertical_force;
 /// 相同弹性半空间、常数摩擦及 Johnson 单轮求解的参数（m_wr_solvecp.f90:291–309、496–501）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +35,23 @@ pub struct Module1Params {
     /// 几何阶段的相对滚动步长，SteadyGS 在求解前将实际步长置为 dx。
     pub dqrel: f64,
 }
+impl Module1Params {
+    fn settings(&self) -> Result<crate::module3::Settings, WheelRailError> {
+        let solver = crate::tangential::SteadyRollingSolverParams {
+            maxgs: self.maxgs,
+            maxin: self.maxin,
+            eps: self.eps,
+        };
+        Ok(crate::module3::Settings::new(
+            self.shear_modulus,
+            self.poisson,
+            self.fstat,
+            self.fkin,
+            self.maxout,
+            solver,
+        )?)
+    }
+}
 /// 轮轨材料、几何与运动状态。力控时高度初值取 0（m_wr_totforce.f90:981–1004）。
 #[derive(Clone, Copy, Debug)]
 pub struct WheelRailProblem<'a> {
@@ -58,23 +75,10 @@ pub struct WheelRailProblem<'a> {
 impl WheelRailProblem<'_> {
     pub(super) fn checked(&self) -> Result<Self, WheelRailError> {
         let p = self.params;
-        if ![p.shear_modulus, p.poisson, p.fstat, p.fkin, p.eps, p.dqrel]
-            .iter()
-            .all(|v| v.is_finite())
-            || p.shear_modulus <= 0.
-            || p.poisson <= -1.
-            || p.poisson > 0.5
-            || p.fstat != p.fkin
-            || p.eps <= 0.
-            || p.eps >= 1.
-            || p.maxgs == 0
-            || p.maxin == 0
-            || p.maxout != 1
-        {
+        if !p.dqrel.is_finite() {
             return Err(WheelRailError::InvalidInput);
         }
-        // L=0 的库入口给常数摩擦设置正下限（contact_addon.f90:1825–1829）。
-        let mu = p.fstat.max(1e-6);
+        let mu = p.settings()?.friction;
         Ok(Self {
             params: Module1Params {
                 fstat: mu,
@@ -86,30 +90,7 @@ impl WheelRailProblem<'_> {
     }
 }
 
-/// 一个真实斑的一次法、切向求解计数（m_snorm.f90:131–203、m_stang.f90:380–387、701–702）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SolverCounts {
-    /// 初始接触单元数。
-    pub contact0: usize,
-    /// 初始外部单元数。
-    pub exterior0: usize,
-    /// 求解后接触单元数。
-    pub contact: usize,
-    /// 求解后外部单元数。
-    pub exterior: usize,
-    /// NormCG 迭代数。
-    pub cg_iterations: usize,
-    /// 首轮 SteadyGS 的初始粘着数。
-    pub adhesion0: usize,
-    /// 首轮 SteadyGS 的初始滑动数。
-    pub slip0: usize,
-    /// 最终粘着单元数。
-    pub adhesion: usize,
-    /// 最终滑动单元数。
-    pub slip: usize,
-    /// SteadyGS 累计扫描数。
-    pub gs_iterations: usize,
-}
+pub use crate::module3::SolverCounts;
 /// 真实斑的几何、场和力。各分量采用 CONTACT 库的符号和行序（contact_addon.f90:4828–5013、5305–5876）。
 #[derive(Clone, Debug)]
 pub struct PatchSolution {
@@ -117,6 +98,16 @@ pub struct PatchSolution {
     pub patch: ContactPatch,
     /// 未变形距离、压入量及稳态运动学。
     pub geometry: PatchGeometry,
+    /// 求解所用或由法向力反求的压入量（m_snorm.f90:199–216），单位 mm。
+    pub approach: f64,
+    /// 纵向刚性滑移 hs1_x/dq，按库的横向行序输出（contact_addon.f90:5814–5821）。
+    pub wx: Vec<f64>,
+    /// 横向刚性滑移（contact_addon.f90:5818–5821）。
+    pub wy: Vec<f64>,
+    /// 切应力向量模的最大值，单位 N/mm²（cntc_getMaximumTraction）。
+    pub ptmax: f64,
+    /// RE 83 磨耗数及横向两种功密度，采用库的输出行序（contact_addon.f90:5756–5876）。
+    pub wear: crate::module3::Wear,
     /// 法向压力。
     pub pn: Vec<f64>,
     /// 纵向切向面力。
@@ -314,5 +305,18 @@ impl From<TangentialError> for WheelRailError {
 impl From<HertzError> for WheelRailError {
     fn from(e: HertzError) -> Self {
         Self::Hertz(e)
+    }
+}
+
+impl From<crate::module3::PatchError> for WheelRailError {
+    fn from(e: crate::module3::PatchError) -> Self {
+        use crate::module3::PatchError;
+        match e {
+            PatchError::InvalidInput => Self::InvalidInput,
+            PatchError::Hertz(e) => Self::Hertz(e),
+            PatchError::Influence(e) => Self::Influence(e),
+            PatchError::Normal(e) => Self::Normal(e),
+            PatchError::Tangential(e) => Self::Tangential(e),
+        }
     }
 }

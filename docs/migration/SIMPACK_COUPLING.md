@@ -457,6 +457,8 @@ Hertz 模式：
 - **点头角**：SIMPACK 记录的是累计转角；车轮旋转对称，代入 CONTACT 时取 0。
 - **速度**：取铰速度，m/s 换算为 mm/s。
 
-**下一步**：C13 验收后，在这 22 个状态上做论文的三种 CONTACT 计算：
+C13 已于 2026-12-07 验收（[dossiers/paper_case2_contact.md](dossiers/paper_case2_contact.md)）：Hertz 模式、按接触斑给定法向力与磨耗输出都与库一致。
+
+**下一步**：在这 22 个状态上做论文的三种 CONTACT 计算。开始前须查明蠕滑率的符号约定（LEDGER L-052），并补上 module 1 的材料常数组合（L-051）。三种计算是：
 - 非 Hertz：给定每侧竖向力 Q（N = 1），或按接触斑给定 RE 79 的法向力 N；
 - Hertz 模式：半轴取 RE 80 的 lp/2、wp/2，给定法向力 N，蠕滑率取 RE 79 的 νx、νy、φz。

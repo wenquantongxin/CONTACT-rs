@@ -5,6 +5,7 @@
 pub mod fft;
 pub mod hertz;
 pub mod influence;
+pub mod module3;
 pub mod normal;
 pub mod profile;
 pub mod spline;

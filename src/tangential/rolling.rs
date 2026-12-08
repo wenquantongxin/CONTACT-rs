@@ -16,6 +16,29 @@ pub struct Creepage {
     pub cphi: f64,
 }
 
+/// set_tang_rhs 的滚动位移。SteadyGS 右端为 −hs1，库输出使用 hs1/dq。
+pub(crate) struct RollingRhs {
+    offset: Pair,
+    dq: f64,
+    creep: Creepage,
+}
+impl RollingRhs {
+    pub fn new(chi: f64, dq: f64, creep: Creepage) -> Self {
+        Self {
+            offset: [(chi.cos() * dq) * (1. / 6.), (chi.sin() * dq) * (1. / 6.)],
+            dq,
+            creep,
+        }
+    }
+    pub fn at(&self, [x, y]: Pair, spin: Pair) -> Pair {
+        let c = self.creep;
+        [
+            self.dq * (-(y + self.offset[1] - spin[1]) * c.cphi + c.cksi),
+            self.dq * ((x + self.offset[0] - spin[0]) * c.cphi + c.ceta),
+        ]
+    }
+}
+
 /// 稳态滚动 SteadyGS 和外层 TANG 的迭代参数（`m_solvpt.f90:2450,2638–2640`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SteadyRollingSolverParams {

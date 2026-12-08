@@ -1,6 +1,6 @@
 # 规格：论文算例 2 的 CONTACT 一侧——Hertz 模式、按接触斑给定法向力、磨耗输出（任务 C13）
 
-- 版本：v1，2026-12-07。由 Claude 起草，交给用户的 Codex 线程实现（任务 C13），任务期间冻结。
+- 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C13），任务期间冻结；v1.1 为验收后的附录，见文末。
 - 决策：D-029。依赖 C12（[wr_module1_solve.md](wr_module1_solve.md)）以及 `hertz`、`normal`、`tangential`、`influence`。
 - 调研报告（只读，**主要依据**）：contact_Assist 的 `orchestration/paper2-survey/hertz_mode.md`（Hertz 模式的完整路径，含行号、公式与易错点）。第 2 项沿用 `step3-survey/patch_solve_forces.md`。
 - 论文：Vollebregt, Weidemann, Kienberger, *Use of "CONTACT" in multi-body vehicle dynamics and profile wear simulation: initial results*, IAVSD 2011。第 2.3 节和图 2 是接口，第 4 节和图 3–6 是算例 2 的结果。
@@ -211,3 +211,68 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
 - 已有公开类型的字段不变（见第 2 节开头）；`wheelrail::SolverCounts` 的路径须保留；
 - 每个公开项写中文 rustdoc，注明 Fortran 位置；
 - 有意的偏离逐条写进报告的 `deviations_from_spec`。
+
+## 附录 v1.1（C13 验收后，2026-12-07）
+
+1. **标定后的判据**【运行】。实测值取自完整数据：
+   - Hertz 模式 50 个算例，56,279 个单元；
+   - module 3 显式网格给定法向力 332 次；
+   - module 1 按接触斑给定法向力 332 个接触斑解；
+   - module 1 的新输出 338 个接触斑解，即 166 个状态的 N = 0 与 N = 1；
+   - 42 个官方工况。
+
+   release 构建下验收测试用时 15 s。判据全部沿用第 4 节的暂定值，只把两处说法写确切。
+
+   | 编号 | 判据 | 实测最大 |
+   |---|---|---|
+   | T-Z1 | 不变 | mx、my 全部相同；xc1、yc1、dx、dy 4.1e-16（L16）；Hertz 量 6.3e-16（L04）；h 7.4e-16·max h（L16） |
+   | T-Z2 | 不变。"面积相同"写确切为：三类单元数完全相同，三项面积的相对差 ≤ 1e-14，与 C12 的验收测试相同 | eldiv 与十项计数全部相同；pn/px/py 3.1e-13·pmax（long）；sx/sy 1.8e-13；给定力时 pen 2.4e-15（L16），给定压入量时 fn 1.3e-15（L18）；tx、ty、mz 以 fn 为尺度不超过 7.3e-16；pmax 8.2e-15，ptmax 1.9e-14；150 项面积中 17 项差 1–5 ulp，相对差最大 6.6e-16 |
+   | T-F1 | 同 T-Z2 | 离散结果全部相同；pn/px/py 9.1e-13（S7.50b ×1.25）；sx/sy 6.7e-13；pen 2.0e-15；pmax、ptmax 9.5e-14；面积逐位相同 |
+   | T-F2 | 不变 | 接触斑数、网格、eldiv 与计数全部相同；pn/px/py 1.7e-10·pmax（L02 ×0.8）；approach 4.9e-12（S5.00b ×0.8）；接触力 2.9e-13·fn；pmax、ptmax 6.3e-11。合并斑自洽：approach 6.3e-8·pen（L-5.0），pn 1.7e-5·pmax（R11） |
+   | T-O1 | 不变 | module 3：T-F1 逐位相同，T-Z 1.0e-17；module 1：5.5e-15 |
+   | T-O2 | 不变 | T-Z、T-F1 见上；T-F2 6.3e-11；module 1 的 N = 0、N = 1 为 7.8e-11（S6.50b） |
+   | T-O3 | 不变。尺度写确切为整个接触斑的绝对功：磨耗数与蠕滑功密度取 Σ(\|px·wx\| + \|py·wy\|)·dA，滑移功密度取 Σ(\|px·sx\| + \|py·sy\|)·dA；逐行密度的差先乘 dy 再除以尺度 | T-Z 4.3e-15；T-F1 1.8e-14；T-F2 1.0e-11；module 1 1.3e-10（S6.50b）；两个恒等式 3.7e-15 |
+   | T-O4 | 不变 | 42 个工况全部在末位半个单位内，最大 0.95 个半单位（L19） |
+   | T-R | 不变 | 全部测试通过，共 163 项，另有 1 项计时测试按约定忽略；C12 的完整回归与 C12 验收时的实测值逐项相同 |
+
+2. **标定依据**：
+   - **面积**：
+     - 库的面积是 f32(单元数)·dx·dy（contact_addon.f90:5517-5519），Rust 照此计算。T-F1 与 module 1 的网格与库逐位相同，面积也逐位相同。
+     - Hertz 模式的网格由半轴生成。Rust 的 hertz3d 按 D-003 用独立的 Carlson 椭圆积分，半轴与库差几个 ulp，于是 dx 差 1 ulp，面积差 1–5 ulp。
+     - Codex 的诊断（contact_Assist 的 `orchestration/C13/diagnostics.json`）改用库的半轴重建网格后，50 个算例的网格与面积全部逐位相同。
+     - 所以单元数要求完全相同，面积取 C12 的 1e-14。
+   - **磨耗密度的尺度**：第 4 节的本意就是整斑尺度。逐行各自归一不适合作判据：
+     - 边缘行的功只占全斑的 1e-5 左右，几何输入的差（C12 附录第 2 条，h 约 1e-13 mm）在那里被放大；
+     - 例如 R07 ×1.25 的横向第 7 行（iy = 6）只占全斑滑移功的 1.5e-5，滑移功密度差 1.6e-11 N/mm；换用库的几何后降到 3.3e-16 N/mm；
+     - 若按逐行归一，T-F2 最大为 8.1e-9，N = 0、N = 1 最大为 2.2e-9。
+   - **T-O4**：0.95 个半单位接近 1，由打印舍入决定。Rust 的摩擦功率与库相差 1e-11 量级，打印值则是库值舍入到 4 位有效数字。
+
+3. **接受的偏离与规格的更正**：
+   - **eldiv0 给定力分支的运算次序**按本机生产库实现（D-010，与 L-038 同类，见 L-045）。Claude 反汇编 `contact_addon_linux64.so` 的 `m_sdis_mp_eldiv0_` 核实了以下几点：
+     - fac 按 C − ν·C 计算，C = 0.75·√π 折叠为常数 1.329340388179137；
+     - penmax = fac·fnscal/√dxdy；初始上界处 fnmax = penmax·√(dxdy·ncnmax)/fac，与源码次序相同；
+     - 循环外先求 1/fac，循环内 fnmid = (penmid·(1/fac))·√(dxdy·ncnmid)。
+
+     这一次序在平局时决定二分的分支。前 k 次 penmid 都偏大时 penmid = penmax/2^k；若此时计数恰为 4^k，fnmid 在精确算术下正好等于 fnscal。L06 ×1.25 的第 5 次即如此，计数为 1024：
+     - 源码次序得 fnmid = fnscal，于是降上界；
+     - 生产库次序得 fnscal − 1 ulp，于是升下界。
+
+     只有后者与库的初始接触数 1027 一致。改动后 C8 的回归全部通过。
+   - **IPOTCN = −2 的 aob**：第 3 节第 1 条写的 aob = aa/bb 不适用于 −2。
+     - 库保留输入的半轴比（m_hertz.f90:76-82，cntc_getHertzContact），Rust 照此实现；
+     - 若改为 aa/bb，与库的相对差为 6.5e-9；
+     - −1、−3 仍由两条半轴计算。
+   - **输入下限**：按库的 setter（cntc_setHertzContact，单位 mm），曲率不小于 1e-12，半轴、半轴比、scale 不小于 1e-6。在此之前先检查输入为有限正数，否则返回错误。
+   - **二维给定力的半径**：显式 h（IBASE = 9）在 eldiv0 的二维分支中取 rm = 1 mm（m_sdis.f90:868-876）。
+     - C12 曾传入名义滚动半径；
+     - 但 module 1 原先只用压入量控制，三维接触斑也不用这个半径，所以没有影响。
+   - **左轮的按斑给力**：在导出网格（库的输出坐标）中冷启动并求解，自旋中心为网格原点，与 RE 83 回放相同，SteadyGS 的横向扫描顺序因此与库一致。N = 0、N = 1 两个入口仍在内部右侧视图中热启动，行为与 C12 相同。
+
+4. **审阅中发现的遗留问题：module 1 没有组合材料常数**（L-051）：
+   - 库在 setter 与 `contac` 中都调用 combin_mater（contact_addon.f90:1465，m_scontc.f90:73），module 1 也经 `contac` 求解（m_wr_solvecp.f90:808）；
+   - C13 的 module 3 入口照做了，module 1（C12）却直接用输入的 G、ν；
+   - 两体相同时：
+     - G 的往返在 7e4–9e4 N/mm² 内总是精确；
+     - ν 在 0.2–0.35 内随机抽 20 万组，约 10% 差 1 ulp；
+   - 参照数据的 ν 为 0.28、0.3，往返精确，所以测试查不出来；
+   - 留给下一个 Codex 任务：把组合放进两条路径共用的 `Settings`。

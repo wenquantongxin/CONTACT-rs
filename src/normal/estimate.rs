@@ -73,19 +73,23 @@ pub fn estimate_initial_contact(input: &ContactEstimate<'_>) -> Result<Vec<bool>
         }
         NormalControl::Force(f) => {
             let force = f / g;
-            let fac = 0.75 * std::f64::consts::PI.sqrt() * (1.0 - input.nu);
+            // 生产库先将 C·(1−ν) 展开，并在二分循环中把除法提到循环外。
+            // fnmid 接近给定力时，这一舍入顺序可改变区间分支（m_sdis.f90:903–962）。
+            let c = 0.75 * std::f64::consts::PI.sqrt();
+            let fac = c - c * input.nu;
+            let inv_fac = 1.0 / fac;
             let area = grid.dx * grid.dy;
-            let estimate_force = |p| {
+            let root_area = |p| {
                 let count = input.h.iter().filter(|&&h| inside(h, p)).count();
-                (p * (area * count as f64).sqrt()) / fac
+                (area * count as f64).sqrt()
             };
             let (mut low, mut high) = (0.0, fac * force / area.sqrt());
-            let (mut flow, mut fhigh) = (0.0, estimate_force(high));
+            let (mut flow, mut fhigh) = (0.0, high * root_area(high) / fac);
             let mut iterations = 0;
             while iterations < 50 && (fhigh - flow).abs() > f64::from(0.01_f32) * force {
                 iterations += 1;
                 let mid = 0.5 * (high + low);
-                let fmid = estimate_force(mid);
+                let fmid = (mid * inv_fac) * root_area(mid);
                 if fmid < force {
                     (low, flow) = (mid, fmid);
                 } else {
@@ -117,6 +121,27 @@ mod tests {
             nu: 0.25,
             radius: 1.0,
         }
+    }
+
+    #[test]
+    fn force_bisection_resolves_one_ulp_below_target() {
+        // fnmid 贴近目标时，先除 fac 将使它恰好等于目标，遗漏最后一个单元。
+        let mut h = [0.; 65];
+        h[64] = 0.00438;
+        let input = ContactEstimate {
+            grid: UniformGrid {
+                mx: 13,
+                my: 5,
+                dx: 0.2,
+                dy: 0.2,
+            },
+            h: &h,
+            control: Force(1000.),
+            shear_modulus: 82000.,
+            nu: 0.28,
+            radius: 1.,
+        };
+        assert_eq!(estimate_initial_contact(&input).unwrap(), vec![true; 65]);
     }
 
     #[test]
