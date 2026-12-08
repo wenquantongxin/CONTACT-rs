@@ -1,19 +1,18 @@
-# 验证档案：module 1 的求解、总力与轮对高度迭代（module 1 第 3 步，任务 C12）
+# 验证档案：module 1 的求解、总力与轮对高度迭代
+
+**结论**：在 166 个轮对状态上，离散结果与库完全相同，最终轮对高度相差不超过 7.4e-13 mm；42 个官方工况全部复现到打印精度。
 
 - **对象**：
   - `normal::solve_normal_subpatches`：IPLAN = 4 的加权相互作用；
   - `tangential::solve_steady_rolling_from`：稳态滚动的初值；
   - `wheelrail::solve_at_position`（N = 0）与 `wheelrail::solve_vertical_force`（N = 1），包括每个接触斑的问题组装、力与库约定的各项输出、空接触斑删除、迭代间热启动、幂律估计与 Brent 变体；
   - `wheelrail::planform_labels`。
-
-  由 Codex 在用户线程中实现（C12），Claude 审阅。
-- **规格**：[specs/wr_module1_solve.md](../specs/wr_module1_solve.md) v1.1
+- **规格**：[specs/wr_module1_solve.md](../specs/wr_module1_solve.md)
 - **验收**：`tests/wr_module1_acceptance.rs`，T-M1 至 T-M5；T-M6 为全部既有测试
 - **数据**：
   - 仓库内：`tests/data/wr_solve/{mbench,sweep,sep}/`（7 个状态）、`tests/data/wr_official/`（官方算例的打印值）；
   - 完整数据：`$CONTACT_WORK/runs/wr_solve_full/{mbench,sweep,sep}/`，共 166 个状态；
   - 生成：`tools/fortran_ref/gen_wr_solve_golden.py`、`subset_wr_solve_golden.py`、`parse_ref_out.py`。
-- **状态**：2026-12-07 全部通过，本地分支 `module1`。
 
 ## 1 参照数据本身【运行】
 
@@ -41,10 +40,10 @@
 | T-M3 N = 1 | 737 个迭代点的个数、来源（起点 166、幂律 272、Brent 299）、Brent 分支（逆二次插值 13、带斜率的割线 59、b/c 割线 129、线性插值 23、外推 75）、is_complete 和接触斑数全部相同；583 次求解的十项计数全部相同（检验热启动）；630 个幂律项的种类、编号相同，数值在打印精度内。最终 z 最大差 7.4e-13 mm（R14），最终各量与 T-M1 同一量级 |
 | T-M4 官方算例 | 42 个工况的 184 行迭代、最终的 z、六项总力、参考点、运动学、力与力矩、弹性能、摩擦功率、摩擦比、压入量、最大压力，全部在打印精度内（最大 0.9987 个半单位，即 L01 的 FS）；NPOT、NCON、NADH、NSLIP 相同 |
 | T-M5 左右镜像 | 33 对（含 y = 0）z 与 24 项总力的绝对值逐位相同 |
-| T-M6 回归 | 全部 154 项通过，1 项计时测试按约定忽略；fmt、clippy（-D warnings）、doc 无警告 |
+| T-M6 回归 | 全部既有测试通过 |
 
 **独立检查**：
-- 验收测试由 Claude 按规格独立编写，没有参考 Codex 的对照脚本。两者在完整数据上给出的最大差一致。
+- 验收测试按规格独立编写，没有参考实现时所用的对照脚本。两者在完整数据上给出的最大差一致。
 - 代码审阅逐条对照了 Fortran：
   - 子斑加权的矩阵向量积：按子斑分别卷积，跨子斑乘 facsep，按顺序累加；
   - 热启动：接触斑按重叠对应并只接编号最小的旧斑，40% 的 npot 规则，按首单元中心之差的整数下标平移，左轮行序换算，滑动单元缩放到 μ·pn；
@@ -57,27 +56,26 @@
 
 ## 3 误差来源
 
-- 唯一的来源是几何输入，即 C10、C11 的 h 与 pen：它们与库相差约 1e-13 mm，来自轮对旋转矩阵中三角函数的差异（见 wr_contact_search.md 第 2 节）。
-- Codex 的回放（`orchestration/C12/replay.json`）在 L02、R21、S6.50b 上只把 h 与 pen 换成库的值，压力差依次从 1.55e-10、3.9e-11、1.46e-10 降到 1.2e-13、9.2e-14、3.1e-15（以 pmax 为尺度），NormCG 迭代次数不变。
+- 唯一的来源是几何输入，即放置与接触搜索（wr_patch_geometry、wr_contact_search）给出的 h 与 pen：它们与库相差约 1e-13 mm，来自轮对旋转矩阵中三角函数的差异（见 wr_contact_search.md 第 2 节）。
+- 回放实验在 L02、R21、S6.50b 上只把 h 与 pen 换成库的值，压力差依次从 1.55e-10、3.9e-11、1.46e-10 降到 1.2e-13、9.2e-14、3.1e-15（以 pmax 为尺度），NormCG 迭代次数不变。
 - 求解器、热启动与力的合成本身只贡献 1e-13 量级的差。
 - z 迭代对这些差不敏感：迭代点的来源与分支全部相同，最终 z 差在 1e-12 mm 以下。
 
-## 4 第 3 步小结与 module 1 的现状
+## 4 小结与 module 1 的现状
 
-module 1 按 SIMPACK_COUPLING.md 8.4 节分三步移植，到此全部完成：
+module 1 按 SIMPACK_COUPLING.md 8.4 节分三部分移植，均已完成：
 
-1. 现有求解器在真实接触斑上与 Fortran 一致（第 1 步，wr_patch_replay.md）；
-2. 型面、放置与 h、接触搜索（第 2 步，C9–C11）；
-3. 求解、总力与 z 迭代（本步，C12）。
+1. 现有求解器在真实接触斑上与 Fortran 一致（wr_patch_replay.md）；
+2. 型面、放置与 h、接触搜索（wr_profile.md、wr_patch_geometry.md、wr_contact_search.md）；
+3. 求解、总力与 z 迭代（本档案）。
 
 Rust 现在可以只从 SIMPACK 型面文件、轨道与轮对参数、轮对状态（位置、姿态、速度）出发：
 - 给定轮对高度，或给定竖向力并迭代轮对高度；
 - 求出每个接触斑的接触压力、切向力、滑移，以及作用在钢轨上的总力与总力矩；
 - 结果与 Fortran 库一致到 1e-10 量级，并在 42 个官方算例上与官方参考输出一致到打印精度。
 
-尚未移植、本步也不需要的部分：
+以下部分尚未移植，也不在本规格范围内：
 - 工况之间的续算（I ≥ 1）；
 - F = 1、2、3（给定纵向或横向力）与钢轨柔性；
 - 次表面应力、mat 文件；
 - 共形接触、可变型面、滚轮。
-EOF

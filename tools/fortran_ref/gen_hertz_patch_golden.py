@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Golden data for the Hertzian mode of module 3 (task C13, item 1): cntc_setHertzContact with ipotcn
+"""Golden data for the Hertzian mode of module 3 (spec paper_case2_contact, item 1): cntc_setHertzContact with ipotcn
 -1 (curvatures a1, b1), -2 (curvature a1 and ellipticity aa/bb) or -3 (semi-axes aa, bb, the mode used
 by SIMPACK in the IAVSD 2011 paper), mx x my elements and the scale factor of the potential contact
 area; normal force (N=1) or penetration (N=0) prescribed; steady rolling (T=3) with given creepages.

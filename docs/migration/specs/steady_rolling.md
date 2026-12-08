@@ -1,13 +1,12 @@
-# 规格：稳态滚动 SteadyGS（切向阶段第二、三步：Carter 与三维稳态滚动）
+# 规格：稳态滚动 SteadyGS（Carter 与三维稳态滚动）
 
-- 版本：v1.1，2026-12-06。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C7）；v1.1 为验收后的附录，见文末
 - Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_solvpt.f90:2326-2755`（`stdygs`），`:2779-3308`（`plstrc`），`:2759-2775`（`elmtrc`）。下文不带文件名的行号都指 m_solvpt.f90
   - `m_stang.f90:28-517`：求解器选择 :153-184，松弛参数 :191-217，TANG 循环 :369-517
   - `m_sdis.f90:140-202`（`check_roll_stepsize`，dq = dx），`:497-583`（`set_tang_rhs`，含 1/6 偏移）
   - `m_leadedge.f90:92-332`（`sxbnd`；SteadyGS 下前缘放在末个接触单元之后 2·dx，因而接触单元的 facdt 都等于 1）
   - `m_aijpj.f90:97-254`（`gf3_AijPj`），`m_gridfunc.f90:580-637`（`areas`）
-- 依赖：[specs/tangential_shift.md](tangential_shift.md) v1.1。复用其中的 `ElementState`、`TangentialSolution`、T5/T7、`AijPj1`、rms、facnel 等定义。
+- 依赖：[specs/tangential_shift.md](tangential_shift.md)。复用其中的 `ElementState`、`TangentialSolution`、T5/T7、`AijPj1`、rms、facnel 等定义。
 - 方法来源：CONTACT 的 SteadyGS，即按滚动方向逐行扫描、以面力差 dp 为未知量的非线性块 Gauss-Seidel 法。算法细节以源码为准。
 
 ## 1 问题与范围
@@ -29,13 +28,13 @@
 | L | 0 | 库仑摩擦，μ = fstat |
 | M | 0 | 纯弹性。plstrc 中的塑性分支对 M=0 没有作用，见 3.5 节 |
 | G | 0 | 求解器为 SteadyGS（m_stang.f90:164-165），松弛参数按 :191-217 取缺省值 |
-| K | 0 | 两体材料相同。K≠0 时右端还有一项 uvn，要用平移后的影响系数 cv，本版不实现，返回错误 |
+| K | 0 | 两体材料相同。K≠0 时右端还有一项 uvn，要用平移后的影响系数 cv，不在本规格范围内，返回错误 |
 | χ | 0 或 π | 与之相差 0.01 rad 以内即可 |
 | dq | dx | SteadyGS 强制取 dx（check_roll_stepsize） |
 | maxout | 1 | 不做 Panagiotopoulos 往复 |
 
 **不包括**：
-- ConvexGS：接触区触及尾缘列时 Fortran 改用它（m_stang.f90:179-184），本版返回错误；
+- ConvexGS：接触区触及尾缘列时 Fortran 改用它（m_stang.f90:179-184），Rust 返回错误；
 - GDsteady（G=5）；
 - 固定松弛参数（G=3）；
 - 力控制；
@@ -347,7 +346,7 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 | (1,3)、(2,3) 平面不全为零 | `CouplingNotSupported` |
 | maxgs、maxin 为 0，或 eps 不在 (0,1) | `InvalidSolverParams` |
 
-## 5 测试与质量要求（Codex 负责）
+## 5 测试与质量要求
 
 **模块内单元测试**，至少覆盖：
 
@@ -367,17 +366,13 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 - 单个文件不超过约 400 行。
 - rustdoc 用中文，注明 Fortran 行号。
 
-**文件分工**：`tests/`、`docs/`、`tools/` 由 Claude 负责，你不要修改。
-
-改名会使 `tests/tangential_acceptance.rs` 暂时无法编译（它用到 `cg_iterations`），这由我在验收时同步修改。你运行 cargo test 和 clippy 时，可以先在本地临时改那一处确认通过，但交付前要还原，不要留下改动。
-
-## 6 验收（Claude 负责，tests/rolling_acceptance.rs）
+## 6 验收（`tests/rolling_acceptance.rs`）
 
 数据在 `tests/data/rolling/`，由 `tools/fortran_ref/gen_roll_golden.py` 生成：
 - 23 个算例：二维 Carter 条带（三种网格）、三维圆形和椭圆、覆盖四档松弛参数的算例、Kalker 线性区算例、未收敛算例、触及尾缘的算例；
 - 每个算例两次运行：r1 的 eps = 1e-8，r2 的 eps = 1e-12。
 
-**容差依据**：1 ulp 输入扰动下，Fortran 自身的解最多变化 2.0e-13·qmax（r1）和 2.3e-13·qmax（r2），单元状态从未改变。沿用 100·eps 的规则，与 C4、C6 相同。
+**容差依据**：1 ulp 输入扰动下，Fortran 自身的解最多变化 2.0e-13·qmax（r1）和 2.3e-13·qmax（r2），单元状态从未改变。沿用 100·eps 的规则，与 NormCG、TangCG 相同。
 
 | 编号 | 内容 | 判据 |
 |---|---|---|
@@ -387,7 +382,7 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 | T-R4 | 解析参照：Carter（二维）、Kalker 线性理论 C11、C22、C23（ν=0.25 的圆形接触） | 偏离解析值不超过 Fortran 的偏离 + 100·eps；Carter 偏离随网格加密不增；C11 在 48×48 上比 24×24 更接近表值 |
 | T-R5 | 错误路径 | G1 返回 TrailingEdgeContact；χ = 1 返回 InvalidRollingDirection；K≠0 返回 CouplingNotSupported |
 
-## 附录 v1.1（2026-12-06，C7 验收后）
+## 附录：验收标定与补充
 
 本附录不改变第 3 节的兼容语义，只修订 T-R2 的判据。
 
@@ -399,11 +394,11 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 
 **依据**【运行】：
 - 端到端时，库的法向求解从 eldiv0 的估计出发，`solve_normal(initial: None)` 从 NormCG 自己的初值出发（L-034），两者停在 eps 处的压力不同。
-- C7 报告中，Codex 用 Fortran 直调 normcg 从空集冷启动。它与 Rust 只差 ≤ 5e-14·pmax；而它与库接口的结果，在三种 Carter 条带上相差 1.0e-10 至 1.3e-10·pmax（eps=1e-12）。三维网格上的同类差值不超过 1.2e-11·pmax。
+- 用 Fortran 直调 normcg 从空集冷启动作对照：它与 Rust 只差 ≤ 5e-14·pmax；而它与库接口的结果，在三种 Carter 条带上相差 1.0e-10 至 1.3e-10·pmax（eps=1e-12）。三维网格上的同类差值不超过 1.2e-11·pmax。
 - 1000·eps 相对 Fortran 自身的这一差值留约 8 倍余量。
 - 滑移单元 q = μ·pn·方向，法向差按 μ 直接传入面力；粘着区也会随之重新分配，所以取 2 倍。
 - 实测 |Δq|/(μ·max|Δpn|) 在 0.54 至 1.00 之间，最多占限值的 34%。
 
 **隔离验证**：
-- 给定同一份法向压力时（T-R1 和 Codex 的 held_pressure 核查），面力差不超过 2.9e-13·qmax；
+- 给定同一份法向压力时（T-R1 和补充核查），面力差不超过 2.9e-13·qmax；
 - 把 eldiv0 的掩码作为初值传入 Rust 后，C2/r2 的差从 1.05e-10 降到 2.9e-14·qmax。

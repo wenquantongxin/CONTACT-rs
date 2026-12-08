@@ -66,15 +66,15 @@ python3 -I tools/fortran_ref/gen_hertz_golden.py --out-dir <目录> --report <�
 
 加载 Rust 工具链后运行 `cargo test`。若要求只读运行，用 `CARGO_TARGET_DIR` 把构建目录指到运行目录。
 
-以上步骤已由 Codex 在 C2 中独立走通。
+以上步骤已只凭本文档独立走通一次。
 
 ## 复现上游参考输出
 
-2026-12-06，在 `$CONTACT_WORK/runs/baseline_hertz/` 中按上节第 2 步运行。【运行】
+在 `$CONTACT_WORK/runs/baseline_hertz/` 中按上节第 2 步运行。【运行】
 
 | 示例 | Hertz 选项 | 耗时 | 与 ref_out 的差异 |
 |---|---|---|---|
-| fastsim | IPOTCN=-3，aa=8，bb=4 | 0.31 s | 仅版本串、线程数、计时表和空行不同，数值完全一致 |
+| fastsim | IPOTCN=-3，aa=8，bb=4 | 0.31 s | 数值完全一致，只有版本串、线程数、计时表和空行不同 |
 | tractcurv | IPOTCN=-2，A1=0.0008，AOB=0.5 | 4.9 s | 同上 |
 | cattaneo | IPOTCN=-3，aa=bb=1 | 0.01 s | 有一行数值不同：`Fyk` 为 1.549E-20，参考值为 1.677E-20，都是舍入噪声量级 |
 

@@ -1,12 +1,11 @@
-# 规格：法向接触求解 NormCG（C 层第二步）
+# 规格：法向接触求解 NormCG
 
-- 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C4）
 - Fortran 来源（只读）：
   - 上游 CONTACT 的 `src/m_solvpn.f90:25-470`（`normcg`），下文的行号都指这个文件
   - 调用方 `m_snorm.f90:31-241`（`snorm`）
   - 矩阵向量乘 `m_aijpj.f90`（`gf3_VecAijPj`、`gf3_AijPj`）
   - 网格函数 `m_gridfunc.f90`（`gf3_dot`、`gf3_rms`、`gf3_proj_avg`、`gf3_sum`）
-- 依赖：[specs/inflcf_elastic.md](inflcf_elastic.md)，本步用到 `InfluenceMatrix` 的 (3,3) 分量。
+- 依赖：[specs/inflcf_elastic.md](inflcf_elastic.md)，本规格用到 `InfluenceMatrix` 的 (3,3) 分量。
 - 方法来源：Vollebregt (2014), *J. Comput. Phys.* 257，即带有效集的共轭梯度法（Polak–Ribière）。
 
 ## 1 问题与范围
@@ -47,7 +46,7 @@
 
 ## 2 公共 API（契约）
 
-验收测试按此编写，名称不得改动。
+验收测试按此编写。
 
 ```rust
 // src/lib.rs 增加 pub mod normal;
@@ -103,7 +102,7 @@ pub mod normal {
 }
 ```
 
-`InfluenceMatrix` 需要 dx、dy 的访问方法时可以补充，但不能改动已有的公共签名。
+`InfluenceMatrix` 可以补充 dx、dy 的访问方法，已有的公共签名保持不变。
 
 ## 3 兼容语义（逐行复现 normcg，:25-470）
 
@@ -250,9 +249,9 @@ v、r_prv、dd 初值为 0
 
 ### 3.7 算术约定
 
-与前两个规格相同：不用 FMA，循环顺序按单元下标递增，tiny = 1e-20。
+与 Hertz 规格、影响系数规格相同：不用 FMA，循环顺序按单元下标递增，tiny = 1e-20。
 
-这一步的验收在**解的层面**进行。本机 Fortran 二进制的矩阵向量乘用的是 MKL FFT，不可能做到逐位一致。所以运算顺序只需合理，无需逐位追随。
+本规格的验收在**解的层面**进行。本机 Fortran 二进制的矩阵向量乘用的是 MKL FFT，不可能做到逐位一致。所以运算顺序只需合理，无需逐位追随。
 
 ## 4 错误契约
 
@@ -271,7 +270,7 @@ v、r_prv、dd 初值为 0
 
 压入控制允许任意有限的 pen。pen 很小时走 3.4 节的零接触提前返回。
 
-## 5 测试与质量要求（Codex 负责）
+## 5 测试与质量要求
 
 **模块内单元测试**，至少覆盖：
 
@@ -290,5 +289,3 @@ v、r_prv、dd 初值为 0
 - 单个文件不超过约 400 行。
 - rustdoc 用中文，注明对应的 Fortran 行号。
 - 单元测试使用小网格（不超过 24×24），debug 构建下也能很快跑完。
-
-**文件分工**：`tests/`、`docs/migration/`、`tools/` 由 Claude 负责，你不要修改。

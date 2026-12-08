@@ -1,6 +1,6 @@
-# 规格：轮轨接触斑重算（module 1 第 1 步）
+# 规格：轮轨接触斑重算
 
-- 版本：v1，2026-12-07，Claude 起草。本步不新增库代码，规格只规定数据的提取方式和验收判据。
+- 本规格不新增库代码，规定数据的提取方式和验收判据。
 - 路线见 [SIMPACK_COUPLING.md](../SIMPACK_COUPLING.md) 第 8.4 节。
 - Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 算例设置：`test_mbench.f90:78-200`（Manchester A-2.2，用户手册 5.7 节），21 个状态见 `:208-223`；
@@ -12,15 +12,15 @@
 
 先用 Fortran module 1 求出每个接触斑，再把它当作 module 3 问题，交给 CONTACT-rs 现有的求解器（eldiv0、NormCG、SteadyGS）。目的有两个：
 
-1. 在移植几何之前，确认现有求解器在真实轮轨接触斑上与 Fortran 一致；
+1. 以 Fortran 给出的几何为输入，单独确认 CONTACT-rs 的求解器在真实轮轨接触斑上与 Fortran 一致；
 2. 弄清"module 1 的一个接触斑就是一个 module 3 问题"这一对应在什么条件下成立。
 
 **范围**：D = 2（平面接触），T = 3，F = 0，L = 0，M = 0，C3 = 2，G = 0，且为单区域接触斑（IPLAN = 1）。轮对层面 N = 1；module 1 迭代轮对高度来满足竖向力，所以单个接触斑上相当于给定压入量（N = 0）。
 
 **不包括**：
-- 由多个子接触斑合并成的计算接触斑（IPLAN = 4）。module 1 会削弱子接触斑之间的法向相互作用，CONTACT-rs 还没有这一功能，见 LEDGER L-037；
-- 几何：型面、轮对位姿、接触搜索、h 的计算，属于第 2 步；
-- 轮对高度的迭代与多接触斑的合力，属于第 3 步。
+- 由多个子接触斑合并成的计算接触斑（IPLAN = 4）。module 1 会削弱子接触斑之间的法向相互作用，这一功能由 [wr_module1_solve](wr_module1_solve.md) 覆盖，见 LEDGER L-037；
+- 几何：型面、轮对位姿、接触搜索、h 的计算，由 [wr_profile](wr_profile.md)、[wr_patch_geometry](wr_patch_geometry.md)、[wr_contact_search](wr_contact_search.md) 覆盖；
+- 轮对高度的迭代与多接触斑的合力，由 [wr_module1_solve](wr_module1_solve.md) 覆盖。
 
 ## 2 对应关系：module 1 的接触斑 → module 3 问题【源码】
 
@@ -71,6 +71,6 @@
 
 ## 5 容差依据
 
-- **T-W1**：沿用 C4 以来的统一判据。两边起点相同（eldiv0），算法相同，差异只来自卷积的舍入（自写 FFT 对 MKL 的 FFT）。
+- **T-W1**：沿用 NormCG 以来的统一判据。两边起点相同（eldiv0），算法相同，差异只来自卷积的舍入（自写 FFT 对 MKL 的 FFT）。
 - **T-W2**：两条路径停在同一个 eps，但起点不同：module 1 在轮对高度的迭代中热启动，重算则从 eldiv0 冷启动。生成器统计的 Fortran 两条路径之差为：r1 ≤ 2.6e-5·pmax，r2 ≤ 1.06e-11·pmax，都在 100·eps 之内，单元状态全部相同。
 - **T-W3**：r2 的间隙残差由 NormCG 的停止条件控制；库仑条件的判据沿用 T-R3。

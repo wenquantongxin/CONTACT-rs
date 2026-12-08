@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移植。CONTACT 是 Vtech CMCC 开发的三维摩擦滚动与滑动接触程序，本项目侧重轮轨接触。移植紧贴 Fortran 代码，并按数值核逐个与编译好的 Fortran 库对照验证。本项目与 Vtech CMCC 没有隶属关系，也未经其认可。
+CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移植。CONTACT 是 Vtech CMCC 开发的三维摩擦滚动与滑动接触程序，本项目侧重轮轨接触。移植紧贴 Fortran 代码，按数值核逐个进行。每个核都与编译好的 Fortran 库对照验证，并尽可能用独立参照复核，例如 mpmath 高精度值和解析解。
 
-项目处于早期阶段（0.1 版）。下表所列部分已移植并验证，接口仍可能变动。
+0.1 版包含下表所列的单接触斑求解器与轮轨模块。随着更多 CONTACT 功能移植进来，接口还会继续演进。
 
 ## 已移植的部分
 
@@ -18,7 +18,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | 单接触斑（module 3） | 显式网格或 Hertz 潜在接触区；给定力或压入量；力、面力、滑移、面积、最大剪应力、磨耗量 | Fortran 库 |
 | 轮轨接触（module 1） | SIMPACK 型面文件与样条；轮对放置；接触搜索；平面接触斑，含合并的子斑；蠕滑率；总力；给定竖向力时迭代轮对高度 | 166 个轮对状态上的 Fortran 库结果；Manchester 基准的官方参考输出 |
 
-尚未移植的有：工况之间的续算、给定切向力、钢轨柔性、共形接触、黏弹性与塑性材料模型、FASTSIM 与 FaStrip、次表面应力等。
+下一步可移植的功能包括：工况之间的续算、给定切向力、钢轨柔性、共形接触、黏弹性与塑性材料模型、FASTSIM 与 FaStrip、次表面应力等。
 
 ## 验证
 
@@ -26,11 +26,12 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 - **椭圆积分**：与 Fortran 库相差不超过 4 ulp，与 50 位 mpmath 值相差不超过 1 ulp。
 - **影响系数**：与 Fortran 库的差不超过系数峰值的 1.3e-13（13 种网格，共 32,112 个系数）。
-- **法向与切向求解器**：逐单元复现库的接触区与滑动区。压力和面力的相对差一般在 1e-13 量级；最差的情形列在档案里，病态输入下可达 1e-9 量级。
+- **法向与切向求解器**：逐单元复现库的接触区与滑动区。压力和面力的相对差一般在 1e-13 量级。少数较大的差别出现在病态输入上，可达 1e-9 量级；这些情形下，输入扰动 1 ulp 引起的 Fortran 解自身的变化更大。
 - **轮轨 module 1**，在 166 个轮对状态上：
   - 接触斑、单元划分、求解迭代次数，以及轮对高度迭代的全部 737 个迭代点，都与库相同；
   - 最终的轮对高度相差不超过 7.4e-13 mm；
   - CONTACT 自带的 Manchester 基准算例（mbench_a22）共 42 个工况，全部与官方参考输出一致到打印精度。
+- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 52 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
 
 测试只用 `tests/data` 中的小型数据子集。完整的参照数据可以用 `tools/fortran_ref` 中的脚本重新生成，这需要本机编译好的 Fortran 库。
 
@@ -48,7 +49,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 在这个算例中，轮对从对中位置横移到轮缘接触，摇头角同时增大到 24 mrad。论文比较了 SIMPACK 的等效弹性接触加 FASTSIM，与 CONTACT 的 Hertz、非 Hertz 两种接触几何。
 
-示例以 SIMPACK 2021x 对 RE_083 模型的计算结果为输入，包括轮对状态，以及每个接触斑的法向力、蠕滑率和等效椭圆。CONTACT-rs 只由这些输入计算接触，不替代多体动力学计算。
+CONTACT-rs 在这里承担的正是 CONTACT 在论文中的角色：在多体动力学的计算结果上求解接触。输入是 SIMPACK 2021x 对 RE_083 模型的计算结果，包括轮对状态，以及每个接触斑的法向力、蠕滑率和等效椭圆。接触一侧的全部计算由 CONTACT-rs 完成，包括由轮轨型面计算未变形距离。
 
 在这 22 个状态上，无论 module 1 还是 Hertz 接触斑，CONTACT-rs 的离散结果都与 Fortran 库相同。
 
@@ -67,9 +68,9 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 各图依次对应论文图 3 至图 6：SIMPACK 为黑色，CONTACT-rs Hertzian 为红色，CONTACT-rs non-Hertzian 为绿色。与论文图上的读数相比：
 
-- 非 Hertz 的压入量、最大压力和蠕滑力都在读数误差内，只有 y = 5 mm 例外，那里 SIMPACK 在一个和两个接触斑之间切换；
+- 非 Hertz 的压入量、最大压力和蠕滑力，视具体量不同，在 21 个横移位置中有 19 至 21 个落在读数误差内；偏差最大的是 y = 5 mm，那里 SIMPACK 在一个和两个接触斑之间切换；
 - y = 1 mm 的接触斑形状、面力与磨耗分布与论文一致；
-- 给定压入量时的非 Hertz 法向力（论文图 3 左上）没有复现。
+- 给定压入量时的法向力（论文图 3 左上）：Hertz 结果与论文一致。论文在这一图中的非 Hertz 曲线，与它自己的压入量（右上图）在同一几何下不能同时成立；CONTACT-rs 两者用同一几何，结果与右上图一致。
 
 详见 [docs/migration/SIMPACK_COUPLING.md](docs/migration/SIMPACK_COUPLING.md) 第 8.7 节。
 
@@ -148,7 +149,7 @@ cargo doc --no-deps
 
 ## 许可与署名
 
-CONTACT-rs 以 [Apache License 2.0](LICENSE) 发布。下列署名也汇总在 [NOTICE](NOTICE) 文件中。
+CONTACT-rs 以 [Apache License 2.0](LICENSE) 发布。本项目独立开发，与 Vtech CMCC 没有隶属关系，也未经其认可。下列署名也汇总在 [NOTICE](NOTICE) 文件中。
 
 - **CONTACT**：CONTACT-rs 移植自 CONTACT（Copyright 1979–2026 Vtech CMCC），后者同样以 Apache License 2.0 发布。代码注释注明了各部分所依据的 Fortran 例程和行号。数值行为与 Fortran 库一致，但代码经过重新组织，用 Rust 重写。
 - **测试数据**：包含随 CONTACT 示例发布的 MBench 钢轨与车轮型面和参考输出，以及用 CONTACT 库生成的结果。

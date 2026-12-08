@@ -4,7 +4,7 @@
 
 > E.A.H. Vollebregt, C. Weidemann, A. Kienberger, *Use of "CONTACT" in multi-body vehicle dynamics and profile wear simulation: initial results*, IAVSD 2011.
 
-CONTACT-rs 不做动力学计算，只接收多体软件给出的轮对状态和逐斑量。论文本身比较的就是 SIMPACK 与 CONTACT 两方的结果，所以图中的黑线取自 SIMPACK，红线和绿线由 CONTACT-rs 算出。
+CONTACT-rs 在这里承担 CONTACT 在论文中的角色：接收多体软件给出的轮对状态和逐斑量，完成接触一侧的全部计算。论文比较的正是 SIMPACK 与 CONTACT 两方的结果，图中的黑线取自 SIMPACK，红线和绿线由 CONTACT-rs 算出。
 
 ## 运行
 
@@ -72,6 +72,7 @@ B 的几何细节：
 
 | 论文图 | 量 | 结果 |
 |---|---|---|
+| 图 3 左上、右上 | Hertz 法向力与等效压入量 | 与论文相同 |
 | 图 3 右上 | 非 Hertz 压入量 | 21 点中 20 点在误差内 |
 | 图 3 右下 | 最大压力 | 21 点中 19 点在误差内 |
 | 图 5 | 纵向蠕滑力 | 21 点中 19 点在误差内 |
@@ -79,8 +80,8 @@ B 的几何细节：
 | 图 4 | 粘滑区与接触斑形状 | 与论文相同 |
 | 图 6 | 切应力与磨耗密度 | 与论文相同 |
 
-不一致的有两处：
-- **y = 5 mm**：这是两个接触斑交替的过渡点，本次 SIMPACK 的数值本身就与论文不同。
-- **图 3 左上的非 Hertz 曲线**：论文这条线与它的右上图，在同一组 h 下不能同时成立。
+两处需要单独说明：
+- **y = 5 mm**：这是两个接触斑交替的过渡点，本次 SIMPACK 给出的数值与论文所用的有差别。
+- **图 3 左上的非 Hertz 曲线**：论文这条线与它的右上图在同一组 h 下不能同时成立。CONTACT-rs 的 D 与 B 用同一组 h，彼此自洽，其中 B 与右上图一致。
 
-详细数值和分析见 `docs/migration/SIMPACK_COUPLING.md` 第 8.7 节。在这 22 个状态上，CONTACT-rs 的 module 1 与 Hertz 模式还与 Fortran CONTACT 生产库逐项对照过，离散结果完全相同。
+详细数值和分析见 `docs/migration/SIMPACK_COUPLING.md` 第 8.7 节。在这 22 个状态上，CONTACT-rs 的 module 1 与 Hertz 模式还与 Fortran CONTACT 库逐项对照，离散结果完全相同。

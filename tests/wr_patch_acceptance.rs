@@ -1,4 +1,4 @@
-//! module 1 第 1 步验收：用现有的 module 3 求解器重算 module 1 的轮轨接触斑。
+//! 验收：用 module 3 求解器重算 module 1 的轮轨接触斑。
 //!
 //! 数据：`tests/data/wr_patch/*.csv`，由 `tools/fortran_ref/gen_wr_patch_golden.py` 通过 CONTACT 库接口生成。
 //! 算例为 CONTACT 官方的 Manchester A-2.2（上游库测试 `src/test_mbench.f90`），左右轮各 21 个状态。

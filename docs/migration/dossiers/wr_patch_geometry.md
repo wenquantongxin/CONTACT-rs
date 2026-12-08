@@ -1,13 +1,14 @@
-# 验证档案：轮轨放置、未变形距离 h 与蠕滑率（module 1 第 2 步，任务 C10）
+# 验证档案：轮轨放置、未变形距离 h 与蠕滑率
 
-- **对象**：`wheelrail` 模块，包括标记、放置、接触参考点的各坐标、平面接触的 h 与 pen、稳态滚动的蠕滑率。由 Codex 在用户线程中实现（C10），Claude 审阅。接触参考点与网格暂取自 Fortran 库，C11 移植接触搜索后改由 Rust 计算。
-- **规格**：[specs/wr_patch_geometry.md](../specs/wr_patch_geometry.md) v1.1
+**结论**：在 42 个接触斑、80,411 个有效单元上，h 与库相差不超过 1.2e-13 mm，pen 不超过 4.6e-13 mm；放置标记最大差 3 ulp，χ、dq 与库相等。
+
+- **对象**：`wheelrail` 模块，包括标记、放置、接触参考点的各坐标、平面接触的 h 与 pen、稳态滚动的蠕滑率。本档案中接触参考点与网格取自 Fortran 库，由 Rust 接触搜索给出的情形见 [wr_contact_search](wr_contact_search.md)。
+- **规格**：[specs/wr_patch_geometry.md](../specs/wr_patch_geometry.md)
 - **验收**：`tests/wr_patch_geometry_acceptance.rs`，T-H1 至 T-H5
 - **数据**：
   - 仓库内 `tests/data/wr_geometry/`：L11、R11、R14、R21；
   - 完整数据 42 个接触斑，在 `$CONTACT_WORK/runs/wr_geometry_full/`；
   - 由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成：以 N=1 收敛的 z 做一次 N=0 计算，在固定的 z 上几何与 N=1 逐位相同。
-- **状态**：2026-12-07 全部通过，本地分支 `module1`。
 
 ## 1 证据【运行】
 
@@ -32,7 +33,7 @@
 
 ## 3 误差来源
 
-- 库计算轮对旋转矩阵时用 Intel 的向量化 sin/cos，与 Rust 标准库相差最多 3.3e-16，经约 750 mm 的力臂放大。把库的旋转矩阵代入 Rust 后，接触参考点在车轮坐标中的差消失，pen 的差降到 9.7e-14（Codex 的对照，`orchestration/C10/`）。
+- 库计算轮对旋转矩阵时用 Intel 的向量化 sin/cos，与 Rust 标准库相差最多 3.3e-16，经约 750 mm 的力臂放大。把库的旋转矩阵代入 Rust 后，接触参考点在车轮坐标中的差消失，pen 的差降到 9.7e-14。
 - h 的余差来自锚定切片的坐标、坐标变换和双线性权重的舍入。
 
 ## 4 适用范围与已知限制
@@ -43,6 +44,6 @@
 - 三参数轮对尺寸。
 
 **已知限制**：
-- **接触参考点与网格须由外部给出**：本任务取自库，C11 移植后改由 Rust 计算。
-- **钢轨弧长 s_r 的补充校正**：参考点的 s_r 由回代后的 y 再反求，因此补了一步 Newton 校正（规格附录第 3 条）。C11 直接传递搜索得到的 s_r 后可以去掉。
-- **IPLAN = 4 的平面形状**留到第 3 步。
+- **接触参考点与网格作为输入给出**：本档案取自库；由 Rust 接触搜索计算的情形见 [wr_contact_search](wr_contact_search.md)。
+- **钢轨弧长 s_r 的补充校正**：参考点的 s_r 由回代后的 y 再反求，因此补了一步 Newton 校正（规格附录第 3 条）。接触搜索直接传递搜索得到的 s_r，可以省去这一步。
+- **IPLAN = 4 的平面形状**：平面形状掩码由 [wr_contact_search](wr_contact_search.md) 给出，法向求解中的加权相互作用由 [wr_module1_solve](wr_module1_solve.md) 覆盖。

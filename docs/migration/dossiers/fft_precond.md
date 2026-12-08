@@ -1,10 +1,11 @@
 # 验证档案：自写 FFT 与 NormCG 的 FFT 预条件器
 
+**结论**：带 FFT 预条件器的 NormCG 与 Fortran 生产路径在 eps=1e-8 和 1e-12 两档下迭代次数全部相同，接触集逐单元相同，压力差不超过 6.5e-14·pmax；eps=1e-12 时接触区间隙不超过 1.27e-12·pen，L-027 由此解决。自写 FFT 的误差最多用到容差的 7.5%。
+
 - Rust 代码：
   - `contact_rs::fft`（`src/fft/`）
   - `contact_rs::influence::fft_preconditioner`
   - `normal::Preconditioner::Fft`，默认启用
-  - 以上由 Codex 在用户线程中实现（任务 C5），Claude 审阅。
 - Fortran 源：
   - `m_aijpj.f90:457-708`（`fft_makePrec`，内部调用 MKL DFTI）
   - `m_solvpn.f90:205-212`
@@ -21,7 +22,7 @@
 
 **二维**：共 8 种形状，含 48×36 和 82×1。
 
-**Codex 的另一组独立自检**：66 组输入，参照为 70 位精度的直接 DFT，最大误差 1.44e-14，约占限值的 5%。
+**另一组独立自检**：66 组输入，参照为 70 位精度的直接 DFT，最大误差 1.44e-14，约占限值的 5%。
 
 ## 2 预条件器
 

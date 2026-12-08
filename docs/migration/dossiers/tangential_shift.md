@@ -1,12 +1,13 @@
 # 验证档案：切向平移问题 TangCG（Cattaneo）
 
-- **Rust**：`contact_rs::tangential::solve_shift`（`src/tangential/`）和 `influence::fft_preconditioner_tangential`。由 Codex 在用户线程中实现（任务 C6），Claude 对照规格逐段审阅。
+**结论**：以 Fortran 法向解为输入时，单元状态、TangCG 迭代次数和每次迭代的粘滑单元数全部与 Fortran 相同，合力差不超过 5.6e-13·μFn；端到端求解时，接触集和单元状态也与库全部相同。
+
+- **Rust**：`contact_rs::tangential::solve_shift`（`src/tangential/`）和 `influence::fft_preconditioner_tangential`。
 - **Fortran**：`m_solvpt.f90:1342-1943`（`tangcg`），外层为 `m_stang.f90:369-517`（TANG 循环），右端项见 `stang_rhs`、`set_tang_rhs`，输出见 `m_soutpt.f90:445-498`。适用配置为 T=1、F=0、P=2、I=0、L=0、M=0、G=0。
-- **规格**：[specs/tangential_shift.md](../specs/tangential_shift.md) v1.1
+- **规格**：[specs/tangential_shift.md](../specs/tangential_shift.md)
 - **验收**：`tests/tangential_acceptance.rs`，共 5 项
 - **数据**：`tests/data/tangential/`，由 `tools/fortran_ref/gen_tang_golden.py` 通过 CONTACT 库接口生成
 - **解析参照**：`tools/oracle/tang_oracle.py`（Cattaneo–Mindlin）
-- **状态**：2026-12-06 全部通过，本地分支 `layer-c-tang`
 
 ## 1 问题定义
 
@@ -101,14 +102,14 @@ Fortran 自身的解满足库仑条件：
 - 不用预条件器时迭代 32、42、44 次，用 FFT 预条件器时 21、23、20 次；
 - 单元状态相同，max|Δq|/qmax ≤ 1.5e-8，在 100·eps 以内。
 
-### 2.4 Codex 的独立核查【运行，Codex，见 $CONTACT_WORK/orchestration/C6/】
+### 2.4 独立核查【运行】
 
 - **history 逐步对照**：16 次运行共 299 步，(nadh, nslip) 逐项相同。
 - **法向预条件器不变**：重构前后，5 种网格、3 个 G 值下全部九个平面共 76,680 个系数逐位相同。
-- **不带 MKL 的 Fortran 路径**：Codex 用 ifx 单独编译原 TangCG 源码（关闭 WITH_MKLFFT 分支），与 Rust 的 None 路径对照 6 次。
+- **不带 MKL 的 Fortran 路径**：用 ifx 单独编译原 TangCG 源码（关闭 WITH_MKLFFT 分支），与 Rust 的 None 路径对照 6 次。
   - 单元状态和迭代次数全部相同；
   - 面力差 ≤ 6.5e-9（r1）和 7.5e-14（r2）。
-  - 这就是 v1.1 附录第 3 条的依据。
+  - 这就是规格附录第 3 条的依据。
 - **S14 的端到端差异**：查明来源是库在 NormCG 之前调用 eldiv0（L-034）。把 eldiv0 的掩码作为初值传入 Rust 后，切向状态、迭代次数和 history 全部对上。
 
 ## 3 容差依据
@@ -116,18 +117,18 @@ Fortran 自身的解满足库仑条件：
 | 比较 | 判据 | 依据 |
 |---|---|---|
 | 对 Fortran（T-T1、T-T2） | 单元状态相同；迭代次数差 ≤ 1；\|Δq\| ≤ 100·eps·qmax；滑移量、合力、力矩按同一比例 | 1 ulp 输入扰动实验【运行】：Fortran 自身的解最多变化 4.5e-8·qmax（r1）和 3.5e-12·qmax（r2），状态从未改变。限值相对实测分别留有 22 倍和 29 倍余量。实测 Rust 差值远小于限值 |
-| history（T-T1） | (nadh, nslip) 逐步相同；dif 只在更新量 ≥ 1e-6·\|Pt\| 时比较，允许 0.6% 加 100·eps·qmax | 日志保留三位有效数字。接近收敛时的 dif 在 Fortran 自身的扰动下就会越界（Codex 实测，S4/r2） |
+| history（T-T1） | (nadh, nslip) 逐步相同；dif 只在更新量 ≥ 1e-6·\|Pt\| 时比较，允许 0.6% 加 100·eps·qmax | 日志保留三位有效数字。接近收敛时的 dif 在 Fortran 自身的扰动下就会越界（实测，S4/r2） |
 | 库仑条件（T-T3） | 滑移区 8ε 相对误差；方向和粘着残差不超过 Fortran 的 2 倍加 1e-12 | 两者执行同一停止判据，残差量级由 eps 决定，而非实现 |
 | Mindlin（T-T4） | 偏离 ≤ Fortran 的偏离 + 100·eps；24×24 时 ≤ 1e-3；48×48 的偏离小于 24×24 | 离散误差属于方法本身，Rust 不应比 Fortran 离解析解更远 |
 
 ## 4 适用范围与已知限制
 
-- **范围**：只覆盖 T=1、F=0、P=2、I=0、L=0、M=0、G=0。滚动、力控制、前一时刻状态、速度相关摩擦、塑性、Panagiotopoulos 往复都不在此列（规格第 1 节）。
-- **未被基线触发的分支**：TANG 外层循环的复查分支（T5、T7）在全部基线中都没有触发，maxgs 降到 4 时也没有。只有 TangCG 未收敛、且违反量超过容差时才会进入。这两个分支由 Codex 的单元测试按源码构造状态覆盖，未与 Fortran 对照。
+- **范围**：T=1、F=0、P=2、I=0、L=0、M=0、G=0。滚动、力控制、前一时刻状态、速度相关摩擦、塑性、Panagiotopoulos 往复都不在此列（规格第 1 节）。
+- **未被基线触发的分支**：TANG 外层循环的复查分支（T5、T7）在全部基线中都没有触发，maxgs 降到 4 时也没有。只有 TangCG 未收敛、且违反量超过容差时才会进入。这两个分支由单元测试按源码构造状态覆盖，未与 Fortran 对照。
 - **照样复现的上游行为**：L-031 的三处单精度常数。
 - **有意不复现的行为**：
   - L-032：输出层的力往返和 Mz 清零；
   - L-033：μ 或 pn 为零时 Fortran 会除零，Rust 返回错误。
-- **与库驱动的差异**：L-034，eldiv0 初值。移植 module 3 驱动层时一并处理。
-- **缺省值**：maxin 的缺省值按 Fortran 改为 20（规格 v1.1 第 1 条，任务 C6b）。
-- **性能**：矩阵向量乘仍为直接卷积，每次 O(ncon²)。48×48 的端到端算例在 debug 构建下也只需数秒；FFT 卷积留待性能阶段。
+- **与库驱动的差异**：L-034，eldiv0 初值，已随 eldiv0 的移植解决（[specs/fft_convolution.md](../specs/fft_convolution.md)）。
+- **缺省值**：maxin 的缺省值按 Fortran 取 20（规格附录第 1 条）。
+- **性能**：规格中的矩阵向量乘为直接卷积，每次 O(ncon²)。48×48 的端到端算例在 debug 构建下也只需数秒；FFT 卷积见 [specs/fft_convolution.md](../specs/fft_convolution.md)。

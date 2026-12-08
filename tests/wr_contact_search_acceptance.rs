@@ -1,6 +1,6 @@
-//! C11 验收：轮轨接触搜索（module 1 第 2 步）。
+//! 验收：轮轨接触搜索（module 1）。
 //!
-//! 数据由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成，格式与 C10 相同。三组状态：
+//! 数据由 `tools/fortran_ref/gen_wr_geometry_golden.py` 生成，格式与 wr_patch_geometry 的数据相同。三组状态：
 //! - mbench：`tests/data/wr_geometry/`（环境变量 `CONTACT_WR_GEOMETRY_DIR` 可指向完整数据）；
 //! - sweep、sep：`tests/data/wr_search/{sweep,sep}/`（环境变量 `CONTACT_WR_SEARCH_DIR` 可指向完整数据的上级目录）。
 //!
@@ -282,7 +282,7 @@ fn t_s1_to_s4_contact_search() {
                     .map(|(a, b)| (a - b).abs())
                     .fold(0.0, f64::max);
                 w_ref = w_ref.max(d);
-                // 标定（规格附录 v1.1）：5e-12 mm 或 rad，同 C10 的 T-H2。轮对旋转矩阵的三角函数与库相差
+                // 标定（规格附录）：5e-12 mm 或 rad，同 wr_patch_geometry 的 T-H2。轮对旋转矩阵的三角函数与库相差
                 // 不到 4.4e-16，经间隙函数、加权中心与接触角放大；换用库的旋转矩阵后差异回到 8.4e-13 以内，
                 // sep 组逐位相同。原生实测最大 2.7e-12（S6.50b）
                 if d > 5e-12 {
@@ -316,7 +316,7 @@ fn t_s1_to_s4_contact_search() {
                 let dk = (g.cksi - r.creep[1]).abs().max((g.ceta - r.creep[2]).abs());
                 let dp = (g.cphi - r.creep[3]).abs();
                 // cphi 标定为 2e-15 rad/mm：参考角由 Rust 自己算出，误差约 2e-13 rad，按 vpitch·Δδ/veloc
-                // 传到 cphi 约 5e-16（原生实测最大 4.4e-16）；C10 的 1e-16 以库的参考角为输入，不适用于此
+                // 传到 cphi 约 5e-16（原生实测最大 4.4e-16）；wr_patch_geometry 的 1e-16 以库的参考角为输入，不适用于此
                 if dv > 1e-13 || dk > 1e-13 || dp > 2e-15 {
                     errs.push(format!("{tag}#{k}: 蠕滑率差 {dv:e}/{dk:e}/{dp:e}"));
                 }

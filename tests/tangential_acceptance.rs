@@ -530,7 +530,7 @@ fn check_history(
                 ));
             }
             // dif 只在更新量不小于 1e-6·|Pt| 时比较（difid = eps·|Pt|）。更晚的迭代中，
-            // Fortran 自身在 1 ulp 输入扰动下的 dif 就会越出三位有效数字的范围（C6 报告，S4/r2）。
+            // Fortran 自身在 1 ulp 输入扰动下的 dif 就会越出三位有效数字的范围（实测，S4/r2）。
             let stable = h.dif >= 1e-6 * h.difid / eps;
             if stable && (r.dif - h.dif).abs() > 0.006 * h.dif.abs() + 100.0 * eps * qmax {
                 errs.push(format!("{tag}: 迭代 {} dif {} vs {}", h.itcg, r.dif, h.dif));

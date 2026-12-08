@@ -1,11 +1,13 @@
 # 验证档案：Hertz 三维核
 
+**结论**：55 个 hzcalc3d 工况的各输出与 Fortran 相差不超过 6 ulp，其中 27 例逐位相同，40 个曲率分支工况的二分判定序列全部相同。独立实现的椭圆积分与 mpmath 相差不超过 2.78 ulp，比 Fortran 更准。
+
 - 对应的 Rust 模块：`contact_rs::hertz`
 - 对应的 Fortran 例程：`m_hertz.f90` 中的 `ellip_bd`、`eli`、`bisec`、`hzcalc3d`、`elliptic_to_curv`
-- 规格：[specs/hertz3d.md](../specs/hertz3d.md)（v1 + 附录 v1.1）
+- 规格：[specs/hertz3d.md](../specs/hertz3d.md)
 - 验收测试：`tests/hertz3d_acceptance.rs`
 - 数据：`tests/data/hertz3d/`，由 `tools/fortran_ref/gen_hertz_golden.py` 生成。可用 `--out-dir` 重新生成并逐字比对。
-- 状态：2026-12-06 全部通过（本地分支 calibration）。用户的 Codex 线程在 C2 中只凭仓库文档独立复现了这些证据。
+- 复现：这些证据已经只凭仓库文档独立复现过一次。
 
 本档案回答"为什么算得对"。证据分为【源码】【运行】【计算】【推断】四类。
 
@@ -42,7 +44,7 @@
 | 比较 | 点数 | 最大偏差 |
 |---|---|---|
 | Rust `assoc_bd` 对 mpmath（50 位） | 150 | B 1 ulp，D 1 ulp |
-| Rust `assoc_bd` 对 mpmath（Codex 自查，85 位） | 171,725 | 2.78 ulp |
+| Rust `assoc_bd` 对 mpmath（补充核查，85 位） | 171,725 | 2.78 ulp |
 | Rust 对 Fortran `ellip_bd` | 150 | B 4 ulp，D 3 ulp |
 | Fortran 对 mpmath | 150 | B 9 ulp（渐近分支，L-016），D 3 ulp |
 | Rust `eli` 对 Fortran | 22 | eli 0.5ε（绝对误差），K 2 ulp，E 1 ulp |
@@ -114,7 +116,7 @@
 
 | 比较 | 容差 | 依据 |
 |---|---|---|
-| assoc_bd 对 mpmath | ≤ 4 ulp | 规格目标；实测最大 1 ulp（150 点），Codex 自查最大 2.78 ulp |
+| assoc_bd 对 mpmath | ≤ 4 ulp | 规格目标；实测最大 1 ulp（150 点），补充核查最大 2.78 ulp |
 | assoc_bd 对 Fortran | ≤ 16 ulp | Fortran 自身最多偏离 9 ulp，加上 Rust 的 4 ulp |
 | eli 对 mpmath / Fortran | 8ε / 16ε（绝对） | eli 的舍入误差以绝对量计，约 1ε |
 | K、E 对 mpmath / Fortran | 8 / 16 ulp | B、D 的误差经一次加法传递 |

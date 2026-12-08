@@ -1,7 +1,7 @@
 //! 法向接触求解（NormCG）验收：对照 Fortran 基线，并做不依赖 Fortran 的独立检查。
 //!
 //! 数据来源：`tests/data/normal/*.csv`，由 `tools/fortran_ref/gen_normal_golden.py` 生成。
-//! - `f0_*`：Fortran normcg，不用预条件器（iprec=0），与 Rust v1 算法相同，矩阵向量乘走 MKL FFT；
+//! - `f0_*`：Fortran normcg，不用预条件器（iprec=0），与 Rust 不带预条件器的算法相同，矩阵向量乘走 MKL FFT；
 //! - `f1_*`：Fortran normcg，带 FFT 预条件器（iprec=1），即 CONTACT 的生产路径。
 //!
 //! 容差依据见 `docs/migration/dossiers/normal_normcg.md`。
@@ -166,7 +166,7 @@ fn displacement(c: &Case, cf: &InfluenceMatrix, p: &[f64]) -> Vec<f64> {
 
 /// T-N1：对 Fortran iprec=0 对照。要求结构完全一致：接触集相同、迭代次数相同；
 /// 数值上要求 |Δp| ≤ 100·eps·pmax，pen 相对差 ≤ 100·eps。
-/// 依据（2026-12-06 实测修订）：在 eps 处停止的迭代解对舍入很敏感。把 h 扰动 1 ulp 后，
+/// 依据（实测）：在 eps 处停止的迭代解对舍入很敏感。把 h 扰动 1 ulp 后，
 /// Fortran 自身的解最多变化 9.4e-7·pmax（n=12），也就是两个同样正确的实现可能相差约 100·eps。
 /// 原先按"CG 前向稳定"推出的 1e-9 已被实测推翻（见档案）。
 /// Rust 实测：7 例的差不超过 2.3e-13，N1_n24 为 1.29e-9。

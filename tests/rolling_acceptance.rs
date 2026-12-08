@@ -656,7 +656,7 @@ fn t_r1_rolling_given_fortran_normal() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// T-R2：端到端（r2），判据见 steady_rolling.md 附录 v1.1
+// T-R2：端到端（r2），判据见 steady_rolling.md 附录
 
 #[test]
 fn t_r2_end_to_end_tight() {
@@ -673,8 +673,8 @@ fn t_r2_end_to_end_tight() {
         let (pn, con) = rust_normal(p, c, &cf, res.eps);
         let tag = format!("{}/r2 端到端", c.name);
         // 法向解的起点不同（库先调用 eldiv0，见 L-034），停在 eps 处的压力随起点而异。
-        // Carter 条带上，Fortran 自身的两种起点就相差 1.3e-10·pmax（C7 报告），所以法向差限为
-        // 1000·eps·pmax；切向差再加上法向差经 q = μ·pn 传入的部分。见 steady_rolling.md 附录 v1.1。
+        // Carter 条带上，Fortran 自身的两种起点就相差 1.3e-10·pmax（规格附录），所以法向差限为
+        // 1000·eps·pmax；切向差再加上法向差经 q = μ·pn 传入的部分。见 steady_rolling.md 附录。
         let mut dpn = 0.0;
         let mut pmax = f64::MIN_POSITIVE;
         if let Some((fpn, fcon)) = fortran_normal(&d, c, "r2", n) {

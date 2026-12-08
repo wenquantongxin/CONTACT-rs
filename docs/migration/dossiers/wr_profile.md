@@ -1,11 +1,12 @@
-# 验证档案：SIMPACK 型面与样条（module 1 第 2 步，任务 C9、C9b）
+# 验证档案：SIMPACK 型面与样条
 
-- **对象**：`spline` 模块（分段三次样条及其查询）、`profile` 模块（SIMPACK 型面的读取、处理与轨距点）。由 Codex 在用户线程中实现（C9、C9b），Claude 审阅。
-- **Fortran**：见规格开头所列位置；调研报告在 `$CONTACT_WORK/orchestration/step2-survey/profiles.md`。
-- **规格**：[specs/wr_profile.md](../specs/wr_profile.md) v1.1
+**结论**：26 个算例的错误码与节点数全部一致；节点坐标、弧长、采样值和轨距点与库逐位相同，倾角最大差 0.6 ulp(π)，来自 atan2 的实现差异。
+
+- **对象**：`spline` 模块（分段三次样条及其查询）、`profile` 模块（SIMPACK 型面的读取、处理与轨距点）。
+- **Fortran**：见规格开头所列位置。
+- **规格**：[specs/wr_profile.md](../specs/wr_profile.md)
 - **验收**：`tests/wr_profile_acceptance.rs`，T-PF1 至 T-PF5
 - **数据**：`tests/data/wr_profile/`，由 `tools/fortran_ref/gen_profile_golden.py` 生成。cntc_setProfileInputFname 之后直接用 cntc_getProfileValues 读回，不经过 calculate。
-- **状态**：2026-12-07 全部通过，本地分支 `module1`。
 
 ## 1 内容
 
@@ -30,12 +31,12 @@
 | 轨距点（16 个钢轨算例，每例 6 个值） | 全部逐位相同 |
 | 倾角 | 最大 0.6 ulp(π) |
 
-**倾角的差异**：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2。Codex 用同一组导数分别调用这两种实现，逐一复现了两边的全部 5908 个角度（`$CONTACT_WORK/orchestration/C9/math-probe.log`）。
+**倾角的差异**：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2。用同一组导数分别调用这两种实现，逐一复现了两边的全部 5908 个角度。
 
 ### 2.2 二进制行为【运行】
 
 - 单位换算按库的实际行为乘以倒数，即 (1000·v)·0.001，见 LEDGER L-038。
-- Codex 对照编译产物，按 ifx 的运算重组次序实现了以下几处，相同输入下结果逐位一致（`orchestration/C9/*_asm.txt`）：
+- 对照编译产物，按 ifx 的运算重组次序实现了以下几处，相同输入下结果逐位一致：
   - 弧长零点的"基值加增量"；
   - 大角窗口协方差对角之差；
   - Q 矩阵的倒数；
@@ -43,7 +44,7 @@
   - 右端项的加法次序；
   - 段末斜率；
   - Newton 中先减目标值再做 Horner。
-- 另以同一组 s、y、z 直接调用库的 `ppspline_make_simple_sec_intpol`：UIC60 的 495 个节点、rail_close_key0 的 126 个节点上，样条系数与 Rust 逐位相同（`orchestration/C9/coeff-probe.log`、`orchestration/C9b/` 下的连续性核查）。
+- 另以同一组 s、y、z 直接调用库的 `ppspline_make_simple_sec_intpol`：UIC60 的 495 个节点、rail_close_key0 的 126 个节点上，样条系数与 Rust 逐位相同。
 
 ### 2.3 独立检查【计算】（T-PF5）
 
@@ -64,21 +65,21 @@
 - **L-039**：`solve_cubic_newton` 的二次退化分支中，当极值落在区间内时没有给 df_ds 赋值，Newton 首步要用它。Rust 取起点处的多项式导数。
 - **L-040**：段数少于 23 时，`get_average_heading` 不给平均走向赋值。Rust 在已有节点上取 22 点窗口计算。
 
-两处都由 Codex 首先指出，Claude 读源码核实。现有数据都没有触发。
+两处都在移植型面模块时发现，并读源码核实；现有数据都不触发这两处。
 
 ## 3 容差依据
 
-见规格附录 v1.1：
+见规格附录：
 - 除倾角外，要求逐位相同；
 - 倾角 ≤ 2 ulp(π)，来源是 atan2 的实现差异；
 - T-PF5 的判据按舍入的放大机理设定。
 
 ## 4 适用范围与已知限制
 
-- **只支持插值样条**：λ = 0、ismooth = 0。平滑样条返回 NotSupported。
-- **不支持的输入**：Miniprof 等其它格式、可变型面、按数值传入型面的接口。
-- **俯视图**（`spline_add_topview`）在 C11 实现。
+- **样条类型**：插值样条，λ = 0、ismooth = 0。平滑样条返回 NotSupported。
+- **不在范围内的输入**：Miniprof 等其它格式、可变型面、按数值传入型面的接口。
+- **俯视图**（`spline_add_topview`）在 [wr_contact_search](wr_contact_search.md) 中实现。
 - **偏离**：
   - abort_run 一律改为返回错误；没有库错误码的 Rust 错误用 −1；
   - 码 121 在已知种类上不单独返回，库同样如此。
-- **规格错误**：v1 的 spline.end 规则写错，C9b 按 v1.1 更正。
+- **规格更正**：spline.end 规则的原文有误，已按规格附录第 1 条更正，实现随之修正。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Golden data for reading and processing SIMPACK wheel and rail profiles (module 1, task C9).
+"""Golden data for reading and processing SIMPACK wheel and rail profiles (module 1).
 
 The library processes a profile completely inside cntc_setProfileInputFname (read the SIMPACK file,
 clean up the points, detect kinks, compute the arc length, build the interpolating spline). The

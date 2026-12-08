@@ -2,9 +2,9 @@
 
 [中文说明](README.zh-CN.md)
 
-CONTACT-rs is an independent Rust port of [CONTACT](https://github.com/eve70a/CONTACT), Vtech CMCC's program for three-dimensional frictional rolling and sliding contact, with a focus on wheel–rail contact. The port follows the Fortran code closely and is checked against the compiled Fortran library one numerical kernel at a time. It is not affiliated with or endorsed by Vtech CMCC.
+CONTACT-rs is an independent Rust port of [CONTACT](https://github.com/eve70a/CONTACT), Vtech CMCC's program for three-dimensional frictional rolling and sliding contact, with a focus on wheel–rail contact. The port follows the Fortran code closely, one numerical kernel at a time. Every kernel is verified against the compiled Fortran library and, where possible, against independent references such as high-precision mpmath values and analytical solutions.
 
-The project is at an early stage (version 0.1). The parts listed below are ported and verified; the API may still change.
+Version 0.1 contains the single-patch solvers and the wheel–rail module listed below. The API will keep evolving as more of CONTACT is ported.
 
 ## What is ported
 
@@ -18,7 +18,7 @@ The project is at an early stage (version 0.1). The parts listed below are porte
 | Single contact patch (module 3) | Explicit grid or Hertzian potential contact; prescribed force or penetration; forces, tractions, slip, areas, maximum tractions, wear quantities | Fortran library |
 | Wheel–rail contact (module 1) | SIMPACK profile files and splines; wheelset placement; contact search; planar contact patches including combined sub-patches; creepages; total forces; iteration on the wheelset height for a prescribed vertical force | Fortran library on 166 wheelset states; official Manchester benchmark outputs |
 
-Not ported yet, among others: continuation between cases, prescribed tangential forces, rail flexibility, conformal contact, viscoelastic and plastic material models, FASTSIM and FaStrip, and subsurface stresses.
+Next candidates for porting include continuation between cases, prescribed tangential forces, rail flexibility, conformal contact, viscoelastic and plastic material models, FASTSIM and FaStrip, and subsurface stresses.
 
 ## Verification
 
@@ -26,11 +26,12 @@ Every kernel has a specification, an independent acceptance test and a verificat
 
 - **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
 - **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
-- **Normal and tangential solvers** reproduce the library's contact and slip areas element by element. Pressures and tractions typically agree to 1e-13 relative; the dossiers list the worst cases, up to a few 1e-9 for ill-conditioned inputs.
+- **Normal and tangential solvers** reproduce the library's contact and slip areas element by element. Pressures and tractions typically agree to 1e-13 relative. The few larger differences, up to a few 1e-9, occur for ill-conditioned inputs, where a 1-ulp perturbation of the input moves the Fortran solution itself by more.
 - **Wheel–rail module 1**, on 166 wheelset states:
   - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
   - the final wheelset height agrees to 7.4e-13 mm;
   - all 42 cases of CONTACT's Manchester benchmark example (mbench_a22) reproduce the official reference output to print precision.
+- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 52 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
 
 The tests run on small data subsets in `tests/data`. The full reference data sets are regenerated with the scripts in `tools/fortran_ref`, which need a local build of the Fortran library.
 
@@ -48,7 +49,7 @@ The tests run on small data subsets in `tests/data`. The full reference data set
 
 In this case a wheelset is moved laterally from the centre to flange contact while its yaw angle grows to 24 mrad. The paper compares SIMPACK's equivalent-elastic contact with FASTSIM against CONTACT, using a Hertzian and a non-Hertzian contact geometry.
 
-The example takes SIMPACK 2021x results for the RE_083 model as input: the wheelset states and, per contact patch, the normal force, the creepages and the equivalent ellipse. CONTACT-rs computes the contact from these inputs; it does not replace the multibody simulation.
+CONTACT-rs takes the role that CONTACT has in the paper: it works on the results of the multibody simulation. The inputs are SIMPACK 2021x results for its RE_083 model, namely the wheelset states and, per contact patch, the normal force, the creepages and the equivalent ellipse. CONTACT-rs computes everything on the contact side, including the undeformed distances from the wheel and rail profiles.
 
 On the 22 states, CONTACT-rs gives the same discrete results as the Fortran library, for both module 1 and the Hertzian patches.
 
@@ -67,9 +68,9 @@ On the 22 states, CONTACT-rs gives the same discrete results as the Fortran libr
 
 The figures follow the paper's Figures 3 to 6: SIMPACK in black, CONTACT-rs Hertzian in red, CONTACT-rs non-Hertzian in green. Compared with readings from the published figures:
 
-- the non-Hertzian penetrations, maximum pressures and creep forces agree within the reading accuracy, except at y = 5 mm, where SIMPACK switches between one and two contact patches;
+- the non-Hertzian penetrations, maximum pressures and creep forces agree within the reading accuracy at 19 to 21 of the 21 lateral positions, depending on the quantity; the largest deviations are at y = 5 mm, where SIMPACK switches between one and two contact patches;
 - the contact patch shapes and the traction and wear patterns at y = 1 mm match the paper's;
-- the non-Hertzian normal force with prescribed penetration (Figure 3, top left) is not reproduced.
+- for the normal force at prescribed penetration (Figure 3, top left), the Hertzian results match the paper. The paper's non-Hertzian curve in that panel does not fit its own penetrations (top right) under one common geometry; CONTACT-rs uses one geometry for both and follows the top right panel.
 
 Details are in [docs/migration/SIMPACK_COUPLING.md](docs/migration/SIMPACK_COUPLING.md), section 8.7.
 
@@ -148,7 +149,7 @@ The crate has no dependencies outside the standard library. The acceptance tests
 
 ## License and attribution
 
-CONTACT-rs is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file collects the attributions below.
+CONTACT-rs is licensed under the [Apache License 2.0](LICENSE). It is an independent project, not affiliated with or endorsed by Vtech CMCC. The [NOTICE](NOTICE) file collects the attributions below.
 
 - **CONTACT**: CONTACT-rs is a port of CONTACT, Copyright 1979–2026 Vtech CMCC, which is also licensed under the Apache License 2.0. Code comments refer to the Fortran routines and line numbers each part is derived from. The numerical behaviour follows the Fortran library, but the code is restructured and rewritten in Rust.
 - **Test data**: includes the MBench rail and wheel profiles and the reference outputs distributed with CONTACT's examples, and results generated with the CONTACT library.

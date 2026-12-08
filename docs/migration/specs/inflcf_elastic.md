@@ -1,6 +1,5 @@
-# 规格：弹性影响系数（分片常数单元，C 层第一步）
+# 规格：弹性影响系数（分片常数单元）
 
-- 版本：v1（2026-12-06），由 Claude 起草，交给用户的 Codex 线程实现（任务 C3）
 - Fortran 来源（只读）：上游 CONTACT 的 `src/m_visc.f90:431-607`，例程 `elascf_pcwcns`。下文行号均指该文件。
 - 相关文档：[验证方法与设计原则](../README.md)（其中规定以二进制行为为准）、[Hertz 规格](hertz3d.md)（同类做法的范例）
 
@@ -26,11 +25,11 @@
 - **K**：Kalker 差异参数，由 `combin_mater` 计算。
 - **ν**：组合泊松比。
 
-Claude 已逐项推导核对，Fortran 中的角点闭式公式就是上面这些积分。
+Fortran 中的角点闭式公式已逐项推导核对，就是上面这些积分。
 
 ## 2 公共 API（契约）
 
-验收测试按此契约编写，名称不得改动。
+验收测试按此契约编写。
 
 ```rust
 // src/lib.rs 增加 pub mod influence;
@@ -150,7 +149,7 @@ cf(1,2) = cf(2,1)
 - `ln`、`atan`、`sqrt` 用 Rust 标准库。
 - x² 写成 x*x。
 
-**以二进制为准**：Claude 会用 Fortran 驱动程序实测二进制的结果。如发现二进制与源码不一致，另写附录说明，你不需要自行反汇编。
+**以二进制为准**：用 Fortran 驱动程序实测二进制的结果作为参照（[dossiers/inflcf_elastic.md](../dossiers/inflcf_elastic.md)）。
 
 ## 4 错误契约
 
@@ -162,12 +161,12 @@ cf(1,2) = cf(2,1)
 
 ν 和 K 不做范围检查，与 Fortran 一致，只要求是有限值。数组大小为 (2mx)·(2my)·9；如果超出 usize 范围或无法分配，返回 `GridTooLarge`。
 
-## 5 已知的 Fortran 边界行为（只需复现，不必修正）
+## 5 Fortran 的边界行为（兼容实现照样复现）
 
-- 若某个角点恰好有 x = y = 0（xshift = 0.5·dx 且 yshift = 0.5·dy 时会出现），则 alr = −∞。|ak| ≥ 1e-6 时，y·alr 会得到 NaN。兼容模式照样计算，Claude 会实测确认后决定是否另作处理。
+- 若某个角点恰好有 x = y = 0（xshift = 0.5·dx 且 yshift = 0.5·dy 时会出现），则 alr = −∞。|ak| ≥ 1e-6 时，y·alr 会得到 NaN。兼容模式照样计算，见 LEDGER L-022。
 - 半格平移（xshift = 0.5·dx）会让观测点落在单元边界上，这时由上面的 tolx 规则处理。
 
-## 6 测试与质量要求（Codex 负责）
+## 6 测试与质量要求
 
 **模块内单元测试**，至少覆盖：
 
@@ -184,5 +183,3 @@ cf(1,2) = cf(2,1)
 - 不引入外部依赖。
 - 单个文件不超过约 400 行。
 - rustdoc 用中文，每个公共项注明对应的 Fortran 行号。
-
-**文件分工**：`tests/`、`docs/migration/`、`tools/` 由 Claude 负责，你不要修改。

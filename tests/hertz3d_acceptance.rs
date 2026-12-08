@@ -166,7 +166,7 @@ fn h0_assoc_bd_vs_oracle_and_fortran() {
     assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));
 }
 
-/// eli 按二进制行为计算，即 mc·D/B（规格附录 v1.1；源码写作 (E−B)/B）。用绝对容差比较：
+/// eli 按二进制行为计算，即 mc·D/B（规格附录；源码写作 (E−B)/B）。用绝对容差比较：
 /// 极扁时 eli 很小，按源码写法的舍入误差约为 1ε（绝对量）。容差为：对 mpmath 不超过 8ε，
 /// 对 Fortran 不超过 16ε。K、E 对 mpmath 不超过 8 ulp，对 Fortran 不超过 16 ulp。
 #[test]
@@ -306,7 +306,7 @@ fn h1_h6_hertz3d_vs_fortran_and_truth() {
 /// T3'：算术精度的独立验收，与 Fortran 无关。a_* 是 mpmath 在 Fortran 的同一组 double 中间量上
 /// 计算的精确公式值：曲率分支取二分末点 x，半轴分支取 fl(1−fl(k·k))。Rust 与 Fortran 的判定
 /// 序列相同时（见 H1–H6），两者的中间量逐位相同，所以 a_* 也就是 Rust 的"无舍入"值。
-/// 容差 8 ulp 的依据：Fortran 对 a_* 的实测最大偏差为 6 ulp；C2 独立核查测得半轴分支的 Rust 最大 3 ulp。
+/// 容差 8 ulp 的依据：Fortran 对 a_* 的实测最大偏差为 6 ulp；独立核查测得半轴分支的 Rust 最大 3 ulp。
 /// 这一项与 T2/T3 不同：T2/T3 对照的是"精确输入的物理解"，其中计入了 mc 舍入和二分步长。
 #[test]
 fn h1_h6_arithmetic_vs_oracle_at_same_intermediates() {

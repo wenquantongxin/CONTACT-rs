@@ -1,4 +1,4 @@
-//! C13 验收：论文算例 2 的 CONTACT 一侧——Hertz 模式、按接触斑给定法向力、磨耗输出。
+//! 验收：论文算例 2 的 CONTACT 一侧——Hertz 模式、按接触斑给定法向力、磨耗输出。
 //!
 //! 参照数据（各文件头有来源说明）：
 //! - Hertz 模式：`tools/fortran_ref/gen_hertz_patch_golden.py`，仓库子集 `tests/data/hertz_patch/`，
@@ -8,7 +8,7 @@
 //! - module 1 的新输出：`tests/data/wr_solve/`，完整数据用 `CONTACT_WR_SOLVE_DIR`；
 //! - 官方参考：`tests/data/wr_official/`。
 //!
-//! 判据与容差依据见 `docs/migration/specs/paper_case2_contact.md` 第 4 节及附录 v1.1。
+//! 判据与容差依据见 `docs/migration/specs/paper_case2_contact.md` 第 4 节及附录。
 //! 运行 `cargo test --release --test paper_case2_acceptance -- --nocapture` 查看统计结果。
 
 use contact_rs::module3::{
@@ -828,7 +828,7 @@ fn t_f2_module1_patch_forces() {
                 n += 1;
             }
         }
-        // 合并斑：库无参照，改查自洽（给定 C12 的 N = 0 法向力，应回到几何压入量与 N = 0 的解）
+        // 合并斑：库无参照，改查自洽（给定 module 1 在 N = 0 时的法向力，应回到几何压入量与 N = 0 的解）
         for srow in rows.iter().filter(|r| MERGED.contains(&r.key.as_str())) {
             let at = format!("{set}/{} 合并斑自洽", srow.key);
             let pos = solve_at_position(&problem(&rail, &wheel, srow)).expect("N = 0");

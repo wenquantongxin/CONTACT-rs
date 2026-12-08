@@ -1,4 +1,4 @@
-//! C10 验收：轮轨放置、未变形距离 h 与蠕滑率（module 1 第 2 步）。
+//! 验收：轮轨放置、未变形距离 h 与蠕滑率（module 1）。
 //!
 //! 数据：`tests/data/wr_geometry/`（L11、R11、R14、R21），由 `tools/fortran_ref/gen_wr_geometry_golden.py`
 //! 通过 CONTACT 库接口生成：在 N=1 收敛的 z 上做一次 N=0 计算。设环境变量 `CONTACT_WR_GEOMETRY_DIR`
@@ -240,7 +240,7 @@ fn t_h1_h2_placement_and_contact_location() {
                 }
             } else {
                 w2 = w2.max(d);
-                // 标定（规格附录 v1.1）：5e-12 mm 或 rad。轮对旋转矩阵的三角函数与库相差约 3e-16，
+                // 标定（规格附录）：5e-12 mm 或 rad。轮对旋转矩阵的三角函数与库相差约 3e-16，
                 // 经约 750 mm 力臂放大，再经样条按 y 反求弧长（除以 |dy/ds|）。实测最大 8.6e-13
                 if d > 5e-12 {
                     errs.push(format!("{}: 第 {item} 项 {a} vs {b}（差 {d:e}）", p.key));
@@ -292,7 +292,7 @@ fn t_h3_h4_undeformed_distance_and_creepage() {
                 p.key, g.chi, g.dq, p.chi, p.dq
             ));
         }
-        // 标定（规格附录 v1.1）：蠕滑率 = 速度差 / veloc。速度约 2000 mm/s，旋转矩阵的舍入约 3e-16，
+        // 标定（规格附录）：蠕滑率 = 速度差 / veloc。速度约 2000 mm/s，旋转矩阵的舍入约 3e-16，
         // 所以 cksi、ceta 的绝对差约 1e-15，cphi（rad/mm）约 1e-18。按绝对差判定：cksi、ceta ≤ 1e-13，
         // cphi ≤ 1e-16 rad/mm；veloc 相对差 ≤ 1e-13。实测最大 1.7e-15、2.1e-17、4.3e-19、9.0e-16
         let dv = (g.veloc - p.veloc).abs() / p.veloc.abs();

@@ -4,7 +4,7 @@
 For each case the undeformed distance h is built from a closed formula on the
 element centres (the Rust test rebuilds it with the same IEEE operations), and
 CONTACT's normcg is run through tools/fortran_ref/drivers/drv_normcg.f90 twice:
-iprec=0 (no preconditioner, same algorithm as the Rust v1 kernel; matvec via
+iprec=0 (no preconditioner, same algorithm as the Rust kernel without preconditioner; matvec via
 MKL FFT) and iprec=1 (CONTACT's production FFT preconditioner).
 
 Usage (repository root):

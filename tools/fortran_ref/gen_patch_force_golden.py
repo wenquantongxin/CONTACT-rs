@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Golden data for prescribing the normal force per contact patch on module-1 geometry (task C13, item 2).
+"""Golden data for prescribing the normal force per contact patch on module-1 geometry (spec paper_case2_contact, item 2).
 
 Module 1 prescribes either the wheelset position (N=0) or the vertical force of one wheel (N=1).
 SIMPACK's Result Element 83, like the IAVSD 2011 paper, instead hands every contact patch to CONTACT's

@@ -1,13 +1,11 @@
-# 规格：FFT 卷积与初始接触估计 eldiv0（性能阶段，任务 C8）
+# 规格：FFT 卷积与初始接触估计 eldiv0
 
-- 版本：v1，2026-12-06，Claude 起草，交给用户的 Codex 线程实现（任务 C8）
 - Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_aijpj.f90:712-1015`（`fft_VecAijPj`），`:1022-1119`（`opt_fft_size`），`:258-451`（`gf3_VecAijPj`：何时走 FFT、耦合平面为零时跳过、最后乘以 1/G）
   - `m_sdis.f90:818-1007`（`eldiv0`），调用处为 `m_sdis.f90:698-721`（I=0 且不用 Hertz 估计时）
 - 依赖：
   - `fft` 模块（自写混合基 FFT）
-  - specs/normal_normcg.md、specs/fft_precond.md、specs/tangential_shift.md v1.1、specs/steady_rolling.md v1.1
-- 阶段：性能阶段
+  - specs/normal_normcg.md、specs/fft_precond.md、specs/tangential_shift.md、specs/steady_rolling.md
 
 ## 1 目标与范围
 
@@ -17,7 +15,7 @@
    - 滑移量 ss 和右端项中的耦合项。
 
    直接求和保留为可选的参照路径。
-2. **SteadyGS 不变**：它的 AijPj 是逐元素求和，Fortran 也不用 FFT。本阶段不改算法，只要求不变慢。
+2. **SteadyGS 不变**：它的 AijPj 是逐元素求和，Fortran 也不用 FFT。本规格不改它的算法，只要求不变慢。
 3. **eldiv0**：移植为公开函数，供调用方得到与库相同的法向初始接触集，关闭 LEDGER L-034。
 4. **性能目标**：见 3.4 节。
 
@@ -69,8 +67,7 @@ pub fn estimate_initial_contact(input: &ContactEstimate) -> Result<Vec<bool>, No
 // NormalError 增加 InvalidEstimate：radius 不为正
 ```
 
-- 已有的公共签名中，只有这两个结构体各增加一个字段。
-- 加字段会使 tests/ 中的结构体字面量暂时无法编译，由我在验收时同步修改。你可以在本地临时修改以运行全部检查，但交付前要还原。
+已有的公共签名中，只有这两个结构体各增加一个字段。
 
 ## 3 语义
 
@@ -108,7 +105,7 @@ u_i = Σ_j cf(ix_i − ix_j, iy_i − iy_j, k, l)·v_j，   i ∈ T
 - 用实数 FFT；
 - 对 TangCG 的 2×2 块只做一次正变换、一次逆变换。
 
-这些都由你决定，只要满足上面的定义和精度要求。
+以上做法都可以采用，只要满足上面的定义和精度要求。
 
 ### 3.2 使用范围
 
@@ -123,7 +120,7 @@ u_i = Σ_j cf(ix_i − ix_j, iy_i − iy_j, k, l)·v_j，   i ∈ T
 - T7 的 AijPj1：每次求解只算一次；
 - SteadyGS 中的全部求和。
 
-`Convolution::Direct` 必须给出与本任务之前逐位相同的结果。可以用固定输入的回归测试证明。
+`Convolution::Direct` 必须给出与引入 FFT 卷积之前逐位相同的结果。可以用固定输入的回归测试证明。
 
 ### 3.3 eldiv0（m_sdis.f90:818-1007）
 
@@ -170,7 +167,7 @@ Force 且 my > 1（:894-991）：
 | 项目 | 要求 |
 |---|---|
 | 96×96 上的 `solve_normal` 和 `solve_shift` | 各自比 `Convolution::Direct` 快至少 10 倍（硬性） |
-| 96×96 和 192×192 上平移的端到端（影响系数、法向、平移三段相加） | 不超过 Fortran 的 3 倍（目标；达不到时报告实测值与瓶颈分析） |
+| 96×96 和 192×192 上平移的端到端（影响系数、法向、平移三段相加） | 不超过 Fortran 的 3 倍（目标） |
 | SteadyGS | 不比现在慢（±10%） |
 
 可以优化 `fft` 模块本身的性能，例如迭代实现、更多专用蝶形、实数变换，但已有的 FFT 验收（tests/fft_acceptance.rs）必须照样通过。
@@ -186,7 +183,7 @@ Force 且 my > 1（:894-991）：
   - 力控制时 Fn 不为正：`NonPositiveForce`；
   - radius 不为正：`InvalidEstimate`（新增）。
 
-## 5 测试与质量要求（Codex 负责）
+## 5 测试与质量要求
 
 **模块内单元测试**，至少覆盖：
 
@@ -202,18 +199,16 @@ Force 且 my > 1（:894-991）：
   - 单精度常数（构造一个阈值恰好落在 0.6 与 0.60000002 之间的 h，验证掩码不同）；
   - 每个错误变体。
 
-**计时**：运行 `tests/perf_timing.rs`。本地临时加上新字段即可，交付前还原。在报告中给出 24、48、96、192 四种网格在 Fft 与 Direct 两种方式下的耗时。Direct 在 192 上很慢，可以跳过。
+**计时**：用 `tests/perf_timing.rs` 测量 24、48、96、192 四种网格在 Fft 与 Direct 两种方式下的耗时。Direct 在 192 上很慢，可以跳过。
 
 **质量要求**：
 
-- 交付时必须通过：`cargo fmt --check`、`cargo clippy --lib --bins --examples -- -D warnings`、`cargo test --lib`、`cargo doc --no-deps`。
+- 以下命令全部通过：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo doc --no-deps`。
 - 不引入外部依赖。
 - 单个文件不超过约 400 行。
 - rustdoc 用中文，注明 Fortran 行号。
 
-**文件分工**：`tests/`、`docs/`、`tools/` 由我负责，你不要修改（本地临时改动必须还原）。
-
-## 6 验收（Claude 负责）
+## 6 验收
 
 | 编号 | 内容 | 判据 |
 |---|---|---|
@@ -221,4 +216,4 @@ Force 且 my > 1（:894-991）：
 | T-P2 | Direct 与 Fft 对照：平移与法向的全部黄金算例 | 状态相同，迭代次数相差 ≤ 1，差值 ≤ 100·eps·尺度 |
 | T-P3 | eldiv0：`tests/data/eldiv0/initial.csv` 的 38 行，由 `tools/fortran_ref/gen_eldiv0_golden.py` 从库日志提取 | 掩码的接触单元数等于库的初始接触数。以该掩码为初值，Rust NormCG 的迭代次数等于库的 itnorm，最终接触单元数、Fn 或 pen 在 100·eps 相对误差内 |
 | T-P4 | 以 eldiv0 为初值的端到端：平移与稳态滚动的 r2 算例，加上截断的 S14（maxgs = 4）和 D10（maxgs = 10） | 恢复严格判据：\|Δpn\| ≤ 100·eps·pmax，\|Δq\| ≤ 100·eps·qmax，状态相同 |
-| T-P5 | 计时 | 3.4 节的硬性要求；目标的达成情况写入验证档案 |
+| T-P5 | 计时 | 3.4 节的硬性要求；目标的达成情况见[验证档案](../dossiers/fft_convolution.md) |

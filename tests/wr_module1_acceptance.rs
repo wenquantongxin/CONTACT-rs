@@ -1,6 +1,6 @@
-//! C12 验收：module 1 的求解、总力与轮对高度迭代（module 1 第 3 步）。
+//! 验收：module 1 的求解、总力与轮对高度迭代。
 //!
-//! 参照数据由 `tools/fortran_ref/gen_wr_solve_golden.py` 生成，状态与第 2 步相同（mbench、sweep、sep）：
+//! 参照数据由 `tools/fortran_ref/gen_wr_solve_golden.py` 生成，状态与几何部分的验收相同（mbench、sweep、sep）：
 //! - `n0/`：N = 0，z 取 N = 1 收敛的值，各接触斑从零开始求解；
 //! - `n1/`：N = 1，Fz = 10 kN，含 x_force = 3 打印的 8 位迭代表（`brent.csv`）与幂律各项（`powerlaw.csv`）。
 //!
@@ -518,8 +518,8 @@ fn compare_position(
                 None => errs.push(format!("{at}: 库的日志缺少计数")),
             }
         }
-        // 标定（规格附录 v1.1）：场量与力 1e-9（相对）。误差来自几何输入：把 h 与 pen 换成库的值后，
-        // max|Δpn|/pmax 从 1.55e-10 降到 1e-13 量级（C12 的 replay.json）。T-S3 允许 h 差到 1e-12 mm，
+        // 标定（规格附录）：场量与力 1e-9（相对）。误差来自几何输入：把 h 与 pen 换成库的值后，
+        // max|Δpn|/pmax 从 1.55e-10 降到 1e-13 量级（回放实验）。T-S3 允许 h 差到 1e-12 mm，
         // 为实测 2.3e-13 的 4.3 倍，按比例对应约 7e-10，故取 1e-9。实测最大：pn/px/py 1.55e-10（L02）
         let scale = max_abs(&r.pn).max(1e-300);
         let dp = max_abs_diff(&p.pn, &r.pn)

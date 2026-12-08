@@ -1,6 +1,5 @@
-# 规格：Hertz 三维核（校准阶段 B 层）
+# 规格：Hertz 三维核
 
-- 版本：v1，2026-12-06，Claude 起草，交由 Codex 实现
 - Fortran 来源（只读参照）：上游 CONTACT 的 `src/m_hertz.f90`，下文行号均指该文件，另注明者除外
 - 相关：[验证方法与设计原则](../README.md)、[LEDGER](../LEDGER.md)
 
@@ -12,9 +11,9 @@
 - `eli`
 - `bisec`
 - `hzcalc3d`：IPOTCN=-1 和 -3 两个分支，各配 N=0 和 N=1 两种控制方式
-- `elliptic_to_curv`：IPOTCN=-2，属第二步，见第 6 节
+- `elliptic_to_curv`：IPOTCN=-2，见第 6 节
 
-本阶段不实现：`hzsol` 的结构体胶水代码、`potcon_hertz`、`hzcalc2d`、`simpflex`、`linrol`、`shen`、KPEC/ANALYN，以及轮轨模块中的调用方。
+以下例程不在本规格范围内：`hzsol` 的结构体胶水代码、`potcon_hertz`、`hzcalc2d`、`simpflex`、`linrol`、`shen`、KPEC/ANALYN，以及轮轨模块中的调用方。
 
 ## 2 单位与约定
 
@@ -35,7 +34,7 @@
 
 ## 3 公共 API（契约）
 
-验收测试按此编写，名称和签名不得改动。
+验收测试按此编写。
 
 ```rust
 // src/lib.rs 顶部加 #![forbid(unsafe_code)]，并声明 pub mod hertz;
@@ -153,9 +152,9 @@ while |xr - xl| > epshz:
 ```
 
 - 判定必须写成乘积形式，才能和 Fortran 的下溢行为一致。
-- epshz 不在 (0, 1) 内时，在进入二分之前报错。
-  - v1.2 勘误：原文写的是"Fortran 在这种情况下循环一次都不执行"，这只对 epshz ≥ 1 成立。初始区间宽度为 1，所以 epshz ≥ 1 时循环不执行，x 未定义。
-  - epshz ≤ 0 时循环会执行，但中点舍入停滞后可能永远不结束（L-019）。此条由 C2 指出。
+- epshz 不在 (0, 1) 内时，在进入二分之前报错。Fortran 在这两种情形下的行为：
+  - 初始区间宽度为 1，所以 epshz ≥ 1 时循环不执行，x 未定义。
+  - epshz ≤ 0 时循环会执行，但中点舍入停滞后可能永远不结束（L-019）。
 
 ### 曲率分支（IPOTCN=-1，:296-342）
 
@@ -213,7 +212,7 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
      - a1=0：继续计算，得到饱和的极扁椭圆（长短轴比约 23170）；库模式下 stdout 上看不到 ERROR 信息。
      - 一正一负：执行 stop。
      - 两者都为负：y>1 时执行 stop；两者相等时得到 NaN。
-     - 以上为【运行】结果，修正了 v1 规格中"两者都为负时得到 NaN"的推断。
+     - 以上为【运行】结果。
 5. 半轴分支，aa、bb 不全为正 → `NonPositiveSemiAxis`
 6. 曲率分支 + Force，F < 0 → `NegativeForce`
    - Fortran 把 F 当作 0 处理。
@@ -227,12 +226,12 @@ zbla 为真: a1 = ami, b1 = ama；否则 a1 = ama, b1 = ami
 
 `BracketLost` 对合法输入不应出现，保留为内部错误。
 
-### 附录 v1.1（2026-12-06）：eli 改为 mc·D/B
+### 附录：eli 改为 mc·D/B
 
 源码 :473 写的是 `eli = (ell_e - ell_b)/ell_b`，但本地二进制把它化简成了 mc·D/B。该二进制由 ifx 以 -O3 编译，默认浮点模型 fast=1 允许做这类值不安全的代数化简。
 
-- 发现：Codex 在 C1 中通过反汇编和运行发现。
-- 核实：Claude 用 ctypes 在 17 个 k 值上核实【运行】。Fortran 的 `eli` 在 17 个点上全部等于 mc·D/B；在两种写法结果不同的 15 个点上，它从不等于源码的写法。
+- 发现：反汇编二进制并实际运行。
+- 核实：用 ctypes 在 17 个 k 值上核实【运行】。Fortran 的 `eli` 在 17 个点上全部等于 mc·D/B；在两种写法结果不同的 15 个点上，它从不等于源码的写法。
 
 因此兼容对象改为二进制的实际行为：
 
@@ -242,7 +241,7 @@ eli = mc*D/B      // K = B + D 和 E = B + mc*D 不变
 
 这种写法还避免了极扁椭圆下 (E−B)/B 的相消。见 LEDGER L-018（以二进制为准）。
 
-## 6 第二步：elliptic_to_curv（IPOTCN=-2，:96-214）
+## 6 elliptic_to_curv（IPOTCN=-2，:96-214）
 
 `hertz3d_from_aspect` 逐行复现 Fortran 的流程：
 
@@ -257,7 +256,7 @@ eli = mc*D/B      // K = B + D 和 E = B + mc*D 不变
 - `converged` 字段报告是否满足容差。Fortran 不报告这一项。
 - aob <= 0 或不是有限值 → 返回 Err。
 
-## 7 测试与质量要求（Codex 负责的部分）
+## 7 测试与质量要求
 
 - 模块内单元测试（`#[cfg(test)]`）需覆盖：
   - 每个分支
@@ -274,4 +273,3 @@ eli = mc*D/B      // K = B + D 和 E = B + mc*D 不变
   - `cargo doc --no-deps`
 - 单个文件不超过约 400 行。
 - rustdoc 用中文，与 `src/lib.rs` 现有风格一致。每个公共项注明对应的 Fortran 例程和行号。
-- `tests/`、`docs/migration/`、`tools/` 由 Claude 负责，Codex 不要修改。

@@ -1,8 +1,5 @@
-# 规格：SIMPACK 型面的读取、处理与样条（module 1 第 2 步，任务 C9）
+# 规格：SIMPACK 型面的读取、处理与样条
 
-- 版本：v1.1，2026-12-07。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C9）；v1.1 为 C9 验收后的附录，见文末。
-- 第 2 步的拆分见第 6 节。
-- 调研报告（只读参考，详细到行号）：`$CONTACT_WORK/orchestration/step2-survey/profiles.md`。另有 `contact_search.md`、`undefdist_creepage.md`，说明后续任务如何使用样条查询。
 - Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - 入口：`contact_addon.f90:2662-2757`（`cntc_setProfileInputFname`），`m_profile.f90:308-411`（`profile_setopt`），`m_varprof.f90:74-164,603-723`；
   - 解析：`m_profile.f90:986-1383`（`read_simpack_profile`），`m_readline.f90:450-642,729-844`；
@@ -16,7 +13,7 @@
 
 ## 1 范围
 
-把 SIMPACK 型面文件（钢轨 `.prr`、车轮 `.prw`）变成 CONTACT 内部的型面：清理后的节点、弧长参数、按折点分段的插值三次样条。另实现后续任务要用的样条查询，并以轨距点作为它们的检验。
+把 SIMPACK 型面文件（钢轨 `.prr`、车轮 `.prw`）变成 CONTACT 内部的型面：清理后的节点、弧长参数、按折点分段的插值三次样条。另实现放置与接触搜索要用的样条查询，并以轨距点作为它们的检验。
 
 **范围内**：
 - SIMPACK 文件的解析和选项，见 2.1 节；
@@ -37,13 +34,13 @@
 - 平滑样条（λ > 0，或 ismooth = 1、2）：返回 `ProfileError::NotSupported`；
 - 其它文件格式（Miniprof、两列 ASCII）、可变型面（slcs/slcw）、`cntc_setProfileInputValues`；
 - 偏差检查：Fortran 只打印告警，不改数值；
-- 俯视图（`spline_add_topview`）：属于 C10；
-- 钢轨、车轮的放置标记：属于 C10；
+- 俯视图（`spline_add_topview`）：由 [wr_contact_search](wr_contact_search.md) 覆盖；
+- 钢轨、车轮的放置标记：由 [wr_patch_geometry](wr_patch_geometry.md) 覆盖；
 - 调试打印。
 
 ## 2 公共 API（契约）
 
-新增两个模块：`spline`，与型面无关的分段三次样条；`profile`，型面的读取与处理。名称可以微调，但下列功能必须公开，供验收测试调用。
+新增两个模块：`spline`，与型面无关的分段三次样条；`profile`，型面的读取与处理。下列功能公开，供验收测试调用；每个公开项的中文 rustdoc 注明对应的 Fortran 位置。
 
 ```rust
 pub mod spline {
@@ -140,8 +137,8 @@ pub mod profile {
 | smoothing_method | 0 | 只支持 0 |
 | scale | 1 | ≤ 5e-4 时改用单位约定的长度系数，本库为 mm，即 1。5e-4 是单精度字面量，比较时取 `5e-4_f32 as f64` |
 | smooth | 0 | 取 max(0, λ)；λ > 0 返回 NotSupported |
-| max_omit | 0.5 | 只保存，C10 使用 |
-| zigzag_threshold | 150°（5π/6） | 用户给值时取 max(π/4, v) |
+| max_omit | 0.5 | 只保存，在接触搜索（[wr_contact_search](wr_contact_search.md)）中使用 |
+| zigzag_threshold | 150°（5π/6） | 调用方给值时取 max(π/4, v) |
 | kink_high | 30°（π/6） | |
 | kink_low | kink_high/5 | |
 | kink_width | 2 mm | 缺省值不乘单位系数 |
@@ -157,7 +154,7 @@ pub mod profile {
    - 文件中有 point.dist.min 键时，取 max(1e-6, v)；没有该键时为 1e-4；
    - 单位是文件单位，在缩放之前比较；
    - 与"上一个保留点"比较距离平方，第一个点总是保留。
-3. **zig-zag**：段倾角只用原始点算一次；两次转角都超过阈值时，把两点换成其平均，并跳过下一段；末端边界的行为照搬源码（见调研 3.3 节第 2 条）。
+3. **zig-zag**：段倾角只用原始点算一次；两次转角都超过阈值时，把两点换成其平均，并跳过下一段；末端边界的行为照搬源码。
 4. **折点**：照搬 `profile_find_kinks` 的邻点窗口规则（到第一个距离 ≥ kink_width 的点为止，该点本身不检查）、"相隔一个点补一个分段点"的规则，以及最多 99 个分段点的上限。
 5. **弧长**：
    - 段长用 sqrt(Δy² + Δz²)，不用 hypot；
@@ -169,7 +166,7 @@ pub mod profile {
    - 段末点的系数按 `m_spline_make.f90:773-781` 设置；
    - 分段点属于前后两段，后一段的系数覆盖该点；
    - 只有 2 个点的段退化为直线；
-   - h ≤ 0 时 Fortran 调 abort_run，这里改为返回错误。这是有意的偏离，需在报告中注明。
+   - h ≤ 0 时 Fortran 调 abort_run，这里改为返回错误。这是有意的偏离，见附录第 4 条。
 7. **求值**：
    - 段号：s == s_n 时取最后一段；内部节点处取右侧一段；
    - 最后一个节点用上一段多项式在 t = h 处求值。
@@ -181,11 +178,10 @@ pub mod profile {
    - 任何一行原文中出现子串 `spline.end` 即停止读取，注释里的也算；
    - 每行最多 256 个字符；
    - header 段的值必须正好一个数；
-   - point 段每行 1–3 个数，第 3 列是权重，不使用；
-   - 错误码见调研 3.2 节。
+   - point 段每行 1–3 个数，第 3 列是权重，不使用。
 10. **错误码映射**：每种失败都要映射到 Fortran 的码。合成数据覆盖了 100、112、182、211、212、241、323。I/O 失败返回 Fortran 的 iostat 一类正数，具体值不要求一致，但须为正。
 
-## 4 验收（Claude 编写，`tests/wr_profile_acceptance.rs`，验收时加入）
+## 4 验收（`tests/wr_profile_acceptance.rs`）
 
 **数据**：`tests/data/wr_profile/`，由 `tools/fortran_ref/gen_profile_golden.py` 生成。
 - `cases.csv`：每个算例的文件、选项、库返回的错误码和节点数；
@@ -204,48 +200,40 @@ pub mod profile {
 | T-PF4 | 轨距点 | 6 个值暂定 ≤ 16 ulp |
 | T-PF5 | 独立检查，不依赖 Fortran | 节点处插值准确；分段内部节点处一、二阶导数连续（到舍入）；分段两端二阶导数为零；无大角修正时 s 的差等于弦长；平移、缩放、截断的合成算例与基准算例的关系成立 |
 
-**容差依据**：除 Newton 外没有迭代，Newton 也照搬，运算顺序与 Fortran 相同，所以预期逐位相同或只差几个 ulp。"16 ulp"是暂定值，按 [README](../README.md#容差) 的 T1，交付后用实测标定。
+**容差依据**：除 Newton 外没有迭代，Newton 也照搬，运算顺序与 Fortran 相同，所以预期逐位相同或只差几个 ulp。"16 ulp"是暂定值，按 [README](../README.md#容差) 的 T1，由实测标定，见附录第 2 条。
 
-## 5 交付要求
+## 5 相邻规格
 
-- 只修改 `src/`；验收测试由 Claude 在验收时加入。
-- 每个公开项写中文 rustdoc，注明对应的 Fortran 位置。
-- 有意的偏离（abort_run 改为返回错误等）逐条写进报告的 `deviations_from_spec`。
+本规格的型面与样条查询由以下两份规格使用：
+- [wr_patch_geometry.md](wr_patch_geometry.md)：轮轨放置、未变形距离 h 与蠕滑率；
+- [wr_contact_search.md](wr_contact_search.md)：轮轨接触搜索，含俯视图。
 
-## 6 第 2 步的拆分（供参考，不属于 C9）
+两者的参照数据都在 N = 1 收敛的 z 上改用 N = 0 重算得到：几何量与 N = 1 的最后一次求值逐位相同，`getContactLocation` 中只有第 15、17 项不同，它们是求解后的压力中心【运行】。
 
-| 任务 | 内容 | 对照 |
-|---|---|---|
-| C9 | 型面与样条（本规格） | `cntc_getProfileValues`，不需要 calculate |
-| C10 | 标记与放置；以 Fortran 给出的接触参考点和网格为输入，计算 h 和蠕滑率 | 在 N = 1 收敛的 z 上改用 N = 0 重算：`cntc_getFieldData(h)`、`getPenetration`、`getCreepages`、`getParameters(1)`、`getContactLocation` |
-| C11 | 接触搜索：轨迹、间隙、嵌入区、合并与转角、参考点、潜在接触区、俯视图 | `getContactLocation`、`getPotContact`、`getNumContactPatches`；x_locate ≥ 2 时的 `dump_gap1d.m` |
-
-已证实：在 N = 1 收敛的 z 上改用 N = 0 重算，几何量与 N = 1 的最后一次求值逐位相同。`getContactLocation` 中只有第 15、17 项不同，它们是求解后的压力中心【运行】。
-
-## 附录 v1.1（C9 验收后，2026-12-07）
+## 附录：验收标定与补充
 
 1. **更正 3 节第 9 条中的 `spline.end` 规则**：
    - `getnonemptyline` 先跳过空行和只有注释的行（m_readline.f90:818-836）；
    - 只有剩下的行的原文中出现子串 `spline.end`，才结束读取（m_profile.f90:1267-1270），这包括这些行的尾注释。
 
-   v1 写成"注释里的也算"，把只有注释的行也算了进去，与 Fortran 不符。新增两个合成算例锁定这条规则：
+   原文写成"注释里的也算"，把只有注释的行也算了进去，与 Fortran 不符。新增两个合成算例锁定这条规则：
    - `rail_comment_end`：数据中间夹一行只有注释的 `! spline.end`，库照常读完，得 125 个节点；
    - `rail_trailing_end`：第 31 个数据行带尾注释 `! spline.end`，库读完该行即停，得 31 个节点。
 
-   C9 交付的实现在前者上停在第 10 个点，由任务 C9b 修正。
+   按原文实现时，前者会停在第 10 个点；实现已按本条更正。
 2. **标定后的容差**【运行】：
-   - 节点、弧长 s、采样位置与采样值、轨距点：逐位相同。C9 实测全部 0 ulp。
+   - 节点、弧长 s、采样位置与采样值、轨距点：逐位相同。实测全部 0 ulp。
    - 倾角：≤ 2 ulp(π)。
      - 依据：Rust 用标准库的 atan2，库用 Intel SVML 的 atan2；同一对导数下，两者的结果实测相差不超过 2 ulp（按角度自身计）。
-     - Codex 用同一组导数分别调用系统 atan2 和 SVML，逐一复现了两边的全部 5908 个角度。
+     - 用同一组导数分别调用系统 atan2 和 SVML，逐一复现了两边的全部 5908 个角度。
      - 实测最大 0.6 ulp(π)。
 3. **T-PF5 的判据**：
-   - 斜率连续性：|Δ| ≤ 16ε·(|f|max/h + |a1|)，h 取节点两侧两段中较短的一段。依据：a1 = Δf/h − …，舍入约为 ε·|f|/h，节点两侧的斜率分别由各自的段算出；UIC60 末端 h = 1.9e-5 mm，实测残差 3.8e-10。v1.1 初稿只用了左段长度，C9b 指出 rail_close_key0 的右段只有 5e-5 mm，生产库的系数同样超限，判据随之更正。
+   - 斜率连续性：|Δ| ≤ 16ε·(|f|max/h + |a1|)，h 取节点两侧两段中较短的一段。依据：a1 = Δf/h − …，舍入约为 ε·|f|/h，节点两侧的斜率分别由各自的段算出；UIC60 末端 h = 1.9e-5 mm，实测残差 3.8e-10。判据最初只用左段长度；rail_close_key0 的右段只有 5e-5 mm，生产库的系数在该判据下同样超限，因此改取两段中较短的一段。
    - 曲率连续性：≤ 1e-12·max|2a2|，实测不超过 1.2e-16。
    - 分段两端二阶导数为零。
    - 整体顺序按库的规则：钢轨 y(1) < y(n)，车轮 y(1) > y(n)；MBench 型面另外严格单调。
    - 合成算例的预期按实际构造更正：插入段与粗化钢轨衔接处另有折点。
-4. **接受的偏离**（C9 报告）：
+4. **接受的偏离**：
    - abort_run 一律改为返回错误；没有库错误码的 Rust 错误用 −1；
    - L-039：Newton 二次分支未给 df_ds 赋值，Rust 取多项式导数；
    - L-040：短型面的平均走向未赋值，Rust 用 22 点窗口；

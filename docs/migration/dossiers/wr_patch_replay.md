@@ -1,14 +1,15 @@
-# 验证档案：轮轨接触斑重算（module 1 第 1 步）
+# 验证档案：轮轨接触斑重算
 
-- **对象**：CONTACT-rs 现有的 `normal::estimate_initial_contact`、`normal::solve_normal`、`tangential::solve_steady_rolling`，用在 Fortran module 1 给出的轮轨接触斑上。本步没有新增库代码。
-- **规格**：[specs/wr_patch_replay.md](../specs/wr_patch_replay.md) v1
+**结论**：在 Manchester A-2.2 的 41 个单区域接触斑上，CONTACT-rs 的求解器与 Fortran 的 module 3 重算单元状态、迭代次数全部相同，max|Δpn|/pmax 与 max|Δq|/(μ·pmax) 均为 5.8e-13。
+
+- **对象**：CONTACT-rs 现有的 `normal::estimate_initial_contact`、`normal::solve_normal`、`tangential::solve_steady_rolling`，用在 Fortran module 1 给出的轮轨接触斑上。本规格不新增库代码。
+- **规格**：[specs/wr_patch_replay.md](../specs/wr_patch_replay.md)
 - **验收**：`tests/wr_patch_acceptance.rs`，T-W1 至 T-W4
 - **数据**：
   - 仓库内 `tests/data/wr_patch/`：L11、R14、R21，以及 R11；
   - 完整数据在 `$CONTACT_WORK/runs/wr_patch_full/`。
 
   两者都由 `tools/fortran_ref/gen_wr_patch_golden.py` 生成，module 1 的调用在 `tools/fortran_ref/cntc_module1.py`。
-- **状态**：2026-12-07 全部通过，本地分支 `module1`。
 
 ## 1 算例
 
@@ -20,7 +21,7 @@ CONTACT 官方算例 Manchester A-2.2，取上游库测试 `src/test_mbench.f90`
 
 每个状态在 module 1 中只有一个计算接触斑，共 42 个接触斑。
 
-本机构建重跑官方输入 `examples/mbench_a22_left.inp`：输出与上游参考 `.ref_out` 逐行比较，只差版本行、线程数说明和计时表【运行】。
+本机构建重跑官方输入 `examples/mbench_a22_left.inp`：输出与上游参考 `.ref_out` 逐行比较，除版本行、线程数说明和计时表外全部相同【运行】。
 
 ## 2 证据
 
@@ -46,7 +47,7 @@ CONTACT 官方算例 Manchester A-2.2，取上游库测试 `src/test_mbench.f90`
 - 接触区 |h − pen + u| ≤ 6.8e-13·pen；外部单元的最小间隙为 7.4e-6·pen，为正；
 - 滑移区面力与 μ·pn 的相对差 ≤ 2.2e-16，粘着区 |q|/(μ·pn) ≤ 0.998。
 
-仓库内的小数据集（6 次运行）结果相同。全部测试 110 项通过，计时测试按默认设置忽略 1 项；clippy 无警告。
+仓库内的小数据集（6 次运行）结果相同，全部既有测试通过。
 
 这些接触斑覆盖了：
 - 踏面接触（左轮）；
@@ -68,9 +69,9 @@ module 1 此时设 IPLAN = 4：
 - 那里的最大压力 260 对 294 N/mm²；
 - Fn 相差 4.8%。
 
-所以本步把它排除在外（T-W4 逐一列出），记为 LEDGER L-037。补上这一功能需要两样东西：
-- CONTACT-rs 法向求解中的加权相互作用；
-- module 1 给出的子接触斑矩形和 facsep。库接口不提供这两项，要等第 2、3 步移植接触搜索后才有。
+所以本规格把它排除在外（T-W4 逐一列出），记为 LEDGER L-037。处理这类接触斑需要两样东西：
+- CONTACT-rs 法向求解中的加权相互作用，由 [wr_module1_solve](wr_module1_solve.md) 覆盖；
+- module 1 给出的子接触斑矩形和 facsep。库接口不提供这两项，由接触搜索（[wr_contact_search](wr_contact_search.md)）给出。
 
 ## 3 容差依据
 

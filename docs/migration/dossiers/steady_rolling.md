@@ -1,12 +1,13 @@
 # 验证档案：稳态滚动 SteadyGS（Carter 二维与三维）
 
-- **Rust**：`contact_rs::tangential::solve_steady_rolling`（`src/tangential/` 中的 `rolling.rs`、`sweep.rs`、`element.rs`）。由 Codex 在用户线程中实现（任务 C7），Claude 对照规格逐段审阅。
+**结论**：以 Fortran 法向解为输入时，单元状态、SteadyGS 扫描次数和每次扫描的粘滑单元数全部与 Fortran 相同，面力差不超过 2.9e-13·qmax；Carter 力比和 Kalker 系数与 Fortran 一致到 6 位。
+
+- **Rust**：`contact_rs::tangential::solve_steady_rolling`（`src/tangential/` 中的 `rolling.rs`、`sweep.rs`、`element.rs`）。
 - **Fortran**：`m_solvpt.f90:2326-2755`（`stdygs`），`:2779-3308`（`plstrc` 的 M=0 路径），外层为 `m_stang.f90:369-517`。适用配置为 T=3、F=0、P=2、I=0、L=0、M=0、G=0、K=0，χ 取 0 或 π，dq = dx。
-- **规格**：[specs/steady_rolling.md](../specs/steady_rolling.md) v1.1
+- **规格**：[specs/steady_rolling.md](../specs/steady_rolling.md)
 - **验收**：`tests/rolling_acceptance.rs`，共 5 项
 - **数据**：`tests/data/rolling/`，由 `tools/fortran_ref/gen_roll_golden.py` 通过 CONTACT 库接口生成
 - **解析参照**：`tools/oracle/roll_oracle.py`（Carter；Kalker 表 E.3）
-- **状态**：2026-12-06 全部通过，本地分支 `layer-c-tang`
 
 ## 1 问题定义
 
@@ -61,7 +62,7 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 
 - 单元状态逐个相同；
 - SteadyGS 扫描次数全部相同，TANG 轮数全部为 1；
-- 每次扫描的 (nadh, nslip) 与日志逐项相同。Codex 统计共 1,227 次扫描。
+- 每次扫描的 (nadh, nslip) 与日志逐项相同，共 1,227 次扫描。
 - 面力差 max|Δq|/qmax：
   - 二维 ≤ 4.9e-14；
   - 三维 ≤ 1.1e-14（最大为 D5，1.02e-14）；
@@ -98,7 +99,7 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 - C23 的符号与 Kalker 的约定一致，即 −Fy/(G c³ φ) > 0。
 - χ = 0 与 χ = π 在同一网格上相差 1.1%。该网格 x ∈ [−1.05, 1.11]，关于原点不对称，两端接触边缘相对单元的位置不同【推断】。
 
-**Carter 偏离的来源【运行，验收后另做】**：
+**Carter 偏离的来源【运行，补充实验】**：
 
 - 在库上把 C2 加密到 dx = 0.005 和 0.0025，偏离依次为 1.6e-3、8.1e-4。连同 dx = 0.01 的 3.3e-3，每次减半，是一阶收敛，与 dq = dx 的一阶差分格式相符。
 - 在这两个网格上，粘着区宽度 a′/a 都是 0.600，与 Carter 解相同。
@@ -111,9 +112,9 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 - χ = 1 返回 InvalidRollingDirection；
 - K ≠ 0 返回 CouplingNotSupported。
 
-### 2.4 Codex 的独立核查【运行，Codex，见 $CONTACT_WORK/orchestration/C7/】
+### 2.4 独立核查【运行】
 
-- **平移求解不受影响**：改名和重构前后，平移求解的 46 次运行（23 组输入 × 两种预条件器）输出逐字节相同。
+- **平移求解保持不变**：改名和重构前后，平移求解的 46 次运行（23 组输入 × 两种预条件器）输出逐字节相同。
 - **法向诊断**：Rust 的 NormCG 与从空集冷启动的 Fortran normcg 相差 ≤ 5e-14·pmax。库的结果与冷启动的 Fortran 在条带上相差 1.0e-10 至 1.3e-10·pmax。
 - **eldiv0 初值诊断**：按 eldiv0 的规则重建初始掩码，作为 InitialState 传入 Rust。法向迭代次数与库相同（23、30、21），C2/r2 的面力差从 1.05e-10 降到 2.9e-14·qmax。
 - **单元测试**：新增 11 项。覆盖四次尝试的两条序列、松弛前的 si、±π 回绕、起点查找、四种传播情形、χ = π 的镜像、自旋偏移、四档松弛参数、各个错误，以及 dif 恰等于 difid 时继续扫描。
@@ -122,17 +123,17 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 
 | 比较 | 判据 | 依据 |
 |---|---|---|
-| 对 Fortran（T-R1） | 单元状态相同；扫描次数差 ≤ 1；\|Δq\| ≤ 100·eps·qmax；滑移量、合力、力矩按同一比例 | 1 ulp 扰动实验：Fortran 自身最多变化 2.3e-13·qmax。限值偏宽，是为了与 C4、C6 的统一规则一致；实测差值在 3e-13 以内 |
-| history（T-R1） | (nadh, nslip) 逐次相同；dif 只在 ≥ 1e-6·\|Pt\| 时比较 | 同 tangential_shift 附录 v1.1 第 2 条 |
-| 端到端（T-R2） | \|Δpn\| ≤ 1000·eps·pmax；\|Δq\| ≤ 100·eps·qmax + 2·μ·max\|Δpn\| | 规格附录 v1.1：法向解的起点不同（L-034），法向差经 q = μ·pn 传入 |
+| 对 Fortran（T-R1） | 单元状态相同；扫描次数差 ≤ 1；\|Δq\| ≤ 100·eps·qmax；滑移量、合力、力矩按同一比例 | 1 ulp 扰动实验：Fortran 自身最多变化 2.3e-13·qmax。限值偏宽，是为了与 NormCG、TangCG 的统一规则一致；实测差值在 3e-13 以内 |
+| history（T-R1） | (nadh, nslip) 逐次相同；dif 只在 ≥ 1e-6·\|Pt\| 时比较 | 同 tangential_shift 规格附录第 2 条 |
+| 端到端（T-R2） | \|Δpn\| ≤ 1000·eps·pmax；\|Δq\| ≤ 100·eps·qmax + 2·μ·max\|Δpn\| | 规格附录：法向解的起点不同（L-034），法向差经 q = μ·pn 传入 |
 | 库仑条件（T-R3） | 滑移区 8ε；方向和粘着残差不超过 Fortran 的 2 倍加 1e-12 | 两者执行同一停止判据 |
 | 解析参照（T-R4） | 偏离 ≤ Fortran 的偏离 + 100·eps；Carter 偏离随加密不增；C11 在 48×48 上更接近表值 | 离散误差属于方法本身 |
 
 ## 4 适用范围与已知限制
 
-- **范围**：只覆盖 T=3、F=0、P=2、I=0、L=0、M=0、G=0、K=0，χ 取 0 或 π，dq = dx。
-- **ConvexGS 未移植**：接触区触及尾缘列时，Fortran 改用 ConvexGS，Rust 返回错误。需要 ConvexGS（或给潜在接触区留出尾缘护带）时再移植。
-- **K≠0 未实现**：右端项要用平移后的影响系数 cv，本版返回错误。
+- **范围**：T=3、F=0、P=2、I=0、L=0、M=0、G=0、K=0，χ 取 0 或 π，dq = dx。
+- **ConvexGS**：接触区触及尾缘列时，Fortran 改用 ConvexGS，Rust 返回 TrailingEdgeContact；潜在接触区留出尾缘护带即可避开（LEDGER L-050）。
+- **K≠0**：右端项要用平移后的影响系数 cv，不在本规格范围内，Rust 返回错误。
 - **χ 的偏离**：χ 不在 0 或 π 附近时 Fortran 静默改为 0，Rust 返回错误（L-035）。
 - **未触发的分支**：TANG 外层复查（T5/T7）与平移问题一样，在全部基线中都没有触发，只由单元测试覆盖。Fortran 在 info ≥ 3 时的计数器边角行为（规格 3.6 节）不复现。
 - **精度（方法本身）**：

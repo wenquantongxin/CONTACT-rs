@@ -1,11 +1,10 @@
-# 规格：自写 FFT 与 NormCG 的 FFT 预条件器（C 层第三步，任务 C5）
+# 规格：自写 FFT 与 NormCG 的 FFT 预条件器
 
-- 版本：v1（2026-12-06），由 Claude 起草；按设计原则自写 FFT
 - Fortran 来源（只读）：
   - 上游 CONTACT 的 `src/m_aijpj.f90:457-708`（`fft_makePrec`）
   - `m_solvpn.f90:205-212`（预条件残差 z = M·res）
-  - `m_aijpj.f90:712-1015`（`fft_VecAijPj`，仅供参考）
-- 依赖：specs/normal_normcg.md（C4）、specs/inflcf_elastic.md（C3）
+  - `m_aijpj.f90:712-1015`（`fft_VecAijPj`，作参照）
+- 依赖：specs/normal_normcg.md、specs/inflcf_elastic.md
 
 ## 1 目标
 
@@ -13,7 +12,7 @@
 
 实测（LEDGER L-027）：不用预条件器时，NormCG 的残差停在约 1e-8；用了预条件器，十几次迭代就能收敛到 1e-16。
 
-矩阵向量乘在本步仍用直接求和。FFT 卷积留到性能阶段再做。
+本规格中矩阵向量乘仍用直接求和，FFT 卷积见 [specs/fft_convolution.md](fft_convolution.md)。
 
 ## 2 FFT 模块 `contact_rs::fft`
 
@@ -73,21 +72,19 @@ pub enum Preconditioner { None, Fft }
 
   外部单元的 z 保持为 0。这对应 VecAijPj(igs, AllInt, z, …, ms)，其中 ms%ga_inv = 1/G。
 
-- 其余步骤与 C4 规格完全相同。Force 时同样对 z 做 proj_avg。
+- 其余步骤与 NormCG 规格完全相同。Force 时同样对 z 做 proj_avg。
 
-C4 的公共 API 只增加 `preconditioner` 这一个字段，其余不变。
+NormCG 的公共 API 只增加 `preconditioner` 这一个字段，其余不变。
 
-## 5 验收方式（Claude 负责）
+## 5 验收方式
 
 - **对照 Fortran iprec=1**（驱动程序 drv_normcg，数据为 tests/data/normal 中的 f1_* 和 f2_*/fields_tight.csv）：
   - 接触集相同；
   - 迭代次数相差不超过 1；
-  - |Δp| ≤ 100·eps·pmax。按 C4 的教训，在 eps 处停止的迭代解对舍入敏感，见 dossiers/normal_normcg.md 第 3 节。
+  - |Δp| ≤ 100·eps·pmax。NormCG 验收中已经实测，在 eps 处停止的迭代解对舍入敏感，见 dossiers/normal_normcg.md 第 3 节。
 - **互补条件残差**（不依赖 Fortran）：eps=1e-12 时，接触区 |h+u−pen| ≤ 1e-11·pen。Fortran 生产路径实测为 4e-14·pen。
 - **FFT 自检**：与直接 DFT 对照、Parseval 恒等式、δ 函数和常数输入，覆盖 n = 1、2、3、5、7、12、30、41、82、97、128、210 这些长度。
 
 ## 6 质量要求
 
-与 C3、C4 相同：fmt、clippy、test、doc 全部通过；不引入依赖；单个文件不超过约 400 行；rustdoc 用中文。
-
-**文件分工**：只修改 `src/`，`tests/`、`docs/`、`tools/` 由 Claude 负责。
+与影响系数、NormCG 规格相同：fmt、clippy、test、doc 全部通过；不引入依赖；单个文件不超过约 400 行；rustdoc 用中文。

@@ -1,4 +1,4 @@
-//! C9 验收：SIMPACK 型面的读取、处理与样条（module 1 第 2 步）。
+//! 验收：SIMPACK 型面的读取、处理与样条（module 1）。
 //!
 //! 数据：`tests/data/wr_profile/`，由 `tools/fortran_ref/gen_profile_golden.py` 通过 CONTACT 库接口生成：
 //! cntc_setProfileInputFname 之后直接用 cntc_getProfileValues 读回，不经过 calculate。
@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 use std::path::PathBuf;
 
 const EPS: f64 = f64::EPSILON;
-/// 标定后的容差（规格附录 v1.1）：s、y、z 与轨距点逐位相同；倾角 ≤ 2 ulp(π)，
+/// 标定后的容差（规格附录）：s、y、z 与轨距点逐位相同；倾角 ≤ 2 ulp(π)，
 /// 来自 atan2 的实现差异（Rust 标准库对 Intel SVML）。
 const ANGLE_ULPS: f64 = 2.0;
 
@@ -363,7 +363,7 @@ fn t_pf5_spline_and_processing_properties() {
                     let h = p.s[k] - p.s[k - 1];
                     let c1 = (3.0 * a[k - 1][3] * h + 2.0 * a[k - 1][2]) * h + a[k - 1][1];
                     let c2 = 6.0 * a[k - 1][3] * h + 2.0 * a[k - 1][2];
-                    // 右侧的 a1 由右段 Δf/h 算出：舍入按相邻两段中较短的一段放大（C9b 报告指出）
+                    // 右侧的 a1 由右段 Δf/h 算出：舍入按相邻两段中较短的一段放大
                     let hmin = h.min(p.s[k + 1] - p.s[k]);
                     let lim1 = 16.0 * EPS * (scale / hmin + a[k][1].abs());
                     worst_c1 = worst_c1.max((c1 - a[k][1]).abs() / lim1);

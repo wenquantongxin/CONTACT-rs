@@ -1,4 +1,4 @@
-//! 性能阶段验收：FFT 卷积与直接求和对照、eldiv0 对照库、以 eldiv0 为初值的端到端严格对照。
+//! FFT 卷积与 eldiv0 的验收：FFT 卷积与直接求和对照、eldiv0 对照库、以 eldiv0 为初值的端到端严格对照。
 //!
 //! 数据：`tests/data/eldiv0/initial.csv`（`tools/fortran_ref/gen_eldiv0_golden.py`），
 //! 以及 `tests/data/tangential/`、`tests/data/rolling/` 中的问题、法向场和切向场。

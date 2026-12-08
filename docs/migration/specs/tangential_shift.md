@@ -1,6 +1,5 @@
-# 规格：切向平移问题 TangCG（切向阶段第一步，Cattaneo）
+# 规格：切向平移问题 TangCG（Cattaneo）
 
-- 版本：v1.1，2026-12-06。v1 由 Claude 起草，交给用户的 Codex 线程实现（任务 C6）；v1.1 为验收后的附录，见文末
 - Fortran 来源（只读，上游 CONTACT 的 `src/`）：
   - `m_solvpt.f90:1342-1943`（`tangcg`），本规格的主体，下文不带文件名的行号都指这个文件
   - `m_stang.f90:28-739`（`stang`：求解器选择 :153-184，TANG 循环 :369-517），`:742-944`（`stang_rhs`）
@@ -11,7 +10,7 @@
   - `m_soutpt.f90:445-498`（总力、力矩、滑移量输出）
 - 依赖：
   - [specs/inflcf_elastic.md](inflcf_elastic.md)：用到 (1,1)、(1,2)、(2,1)、(2,2) 分量，K≠0 时还用 (1,3)、(2,3)
-  - [specs/fft_precond.md](fft_precond.md)：本步把同一算法推广到 (1,1)、(2,2) 平面
+  - [specs/fft_precond.md](fft_precond.md)：本规格把同一算法推广到 (1,1)、(2,2) 平面
   - [specs/normal_normcg.md](normal_normcg.md)：复用 `UniformGrid`、`Preconditioner`
 - 方法来源：CONTACT 的 TangCG（非线性共轭梯度，内外层迭代，FFT 预条件器）。算法细节以源码为准。
 
@@ -56,7 +55,7 @@ W 是刚体平移场，usn 是法向压力引起的切向位移差（K=0 时为�
 
 **预条件器**：生产路径（带 MKL 编译，`use_fftprec = (M ≠ 1)`）用 FFT 预条件器，即 `Preconditioner::Fft`。`Preconditioner::None` 对应不带 MKL 的编译路径，作为选项保留。
 
-**矩阵向量乘**：仍用直接求和，与 C4、C5 一致。
+**矩阵向量乘**：用直接求和，与 NormCG、FFT 预条件器两份规格一致。
 
 **不包括**：
 - 滚动（T=2、3）
@@ -70,7 +69,7 @@ W 是刚体平移场，usn 是法向压力引起的切向位移差（K=0 时为�
 
 ## 2 公共 API（契约）
 
-验收测试按此编写，名称不得改动。
+验收测试按此编写。
 
 ```rust
 // src/lib.rs 增加 pub mod tangential;
@@ -91,7 +90,7 @@ pub mod tangential {
         pub eps: f64,
         pub preconditioner: Preconditioner,
     }
-    // Default：maxcg 999，maxin 100，eps 1e-5，preconditioner Fft（m_hierarch_data.f90 的缺省值）
+    // Default：maxcg 999，maxin 20，eps 1e-5，preconditioner Fft（m_hierarch_data.f90:1781-1786 的缺省值）
 
     #[derive(Clone, Copy, Debug)]
     pub struct ShiftProblem<'a> {
@@ -425,7 +424,7 @@ AijPj1 = partsum·(1/G)
 
 - 不用 FMA，按单元下标递增循环。
 - 单精度常量只有 3.1 节的 facnel、主循环第 11 步的 0.01 和初始化第 1 步的 1e-8，其余都是双精度。
-- 验收在**解的层面**进行。理由与 C4、C5 相同：本机 Fortran 的矩阵向量乘、ddot、daxpy、dnrm2 都走 MKL（FFT 卷积、向量化求和），不可能逐位一致。运算顺序只需合理。但 3.3、3.4 节点名的结合顺序要照写，它们影响约束判定的边界情形。
+- 验收在**解的层面**进行。理由与 NormCG、FFT 预条件器两份规格相同：本机 Fortran 的矩阵向量乘、ddot、daxpy、dnrm2 都走 MKL（FFT 卷积、向量化求和），不可能逐位一致。运算顺序只需合理。但 3.3、3.4 节点名的结合顺序要照写，它们影响约束判定的边界情形。
 
 ## 4 错误契约
 
@@ -445,7 +444,7 @@ AijPj1 = partsum·(1/G)
 
 外部单元的 pn 不参与计算，也不检查其符号，但必须是有限值。
 
-## 5 测试与质量要求（Codex 负责）
+## 5 测试与质量要求
 
 **模块内单元测试**，至少覆盖：
 
@@ -466,9 +465,7 @@ AijPj1 = partsum·(1/G)
 - rustdoc 用中文，注明对应的 Fortran 行号。
 - 单元测试使用小网格（不超过 24×24），debug 构建下也能很快跑完。
 
-**文件分工**：`tests/`、`docs/migration/`、`tools/` 由 Claude 负责，你不要修改。
-
-## 6 验收（Claude 负责，tests/tangential_acceptance.rs）
+## 6 验收（`tests/tangential_acceptance.rs`）
 
 数据在 `tests/data/tangential/`，由 `tools/fortran_ref/gen_tang_golden.py` 通过库接口生成：
 - 14 个平移算例，6 个法向问题；
@@ -479,7 +476,7 @@ AijPj1 = partsum·(1/G)
 - r2 为 3.5e-12·qmax；
 - 所有扰动下单元状态都不变。
 
-所以沿用 C4 的规则：状态相同，差值 ≤ 100·eps·尺度。
+所以沿用 NormCG 的规则：状态相同，差值 ≤ 100·eps·尺度。
 
 | 编号 | 内容 | 判据 |
 |---|---|---|
@@ -489,14 +486,14 @@ AijPj1 = partsum·(1/G)
 | T-T4 | Mindlin 解析关系 \|Fx\|/(μFn) = 1 − (1 − δ/δ*)^{3/2}（S1-S5、S9 用 Fortran pn；S13 端到端） | Rust 偏离解析值不超过 Fortran 的偏离 + 100·eps；24×24 网格上相对偏离 ≤ 1e-3（Fortran 实测 ≤ 7.6e-4）；48×48 的偏离小于 24×24 |
 | T-T5 | Preconditioner::None 与 Fft 自洽（S2、S6、S10） | 状态相同，\|Δq\| ≤ 100·eps·qmax，T-T3 的判据同样满足 |
 
-## 附录 v1.1（2026-12-06，C6 验收后）
+## 附录：验收标定与补充
 
-本附录在 C6 完成后加入，不改变第 3 节的兼容语义。
+本附录不改变第 3 节的兼容语义。
 
-1. **勘误：maxin 的缺省值**。第 2 节写的 "maxin 100（m_hierarch_data.f90 的缺省值）" 有误。Fortran 的 `solv_init`（m_hierarch_data.f90:1782）给的是 maxin = 20。`TangentialSolverParams::default()` 改为 maxin 20，由后续任务 C6b 修改。黄金数据通过库接口显式传入 maxin = 100，不受影响。
+1. **maxin 的缺省值**：第 2 节的 maxin 20 取自 Fortran 的 `solv_init`（m_hierarch_data.f90:1782）。黄金数据通过库接口显式传入 maxin = 100，不受缺省值影响。
 
 2. **T-T1 中 history 的 dif 比较**只在 dif ≥ 1e-6·difid/eps 的迭代上进行，即更新量不小于 1e-6·|Pt|。(nadh, nslip) 仍逐步比较。
-   - 依据【运行】：C6 报告中，Codex 对 S4/r2 实跑 Fortran 扰动。cksi 改变 1 ulp 后，第 30、31 步的 dif 就越出日志三位有效数字的范围；另一组 h 扰动连第 28 步也越出。
+   - 依据【运行】：对 S4/r2 实跑 Fortran 扰动。cksi 改变 1 ulp 后，第 30、31 步的 dif 就越出日志三位有效数字的范围；另一组 h 扰动连第 28 步也越出。
    - 结论：接近收敛时的 dif 对舍入不稳定，不能作为逐步对照量。
 
 3. **T-T5 的库仑判据**只取绝对部分：
@@ -505,7 +502,7 @@ AijPj1 = partsum·(1/G)
    - 外部单元面力为零。
 
    "不劣于 Fortran" 的相对判据要以同一预条件路径的 Fortran 解为参照，库接口基线只有 FFT 路径。
-   - Codex 另用 ifx 编译了不带 WITH_MKLFFT 分支的原 TangCG（C6 报告目录中的 plain_driver）。
+   - 另用 ifx 编译了不带 WITH_MKLFFT 分支的原 TangCG 作对照。
    - 它在 S2、S6 的 r1 上的粘着残差和滑移方向偏差，与 Rust 的 None 路径同量级，同样超出以 FFT 解为参照的界。
 
 4. **T-T2 只覆盖 maxgs = 999 的算例**。

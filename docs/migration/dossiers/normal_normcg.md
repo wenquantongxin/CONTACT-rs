@@ -1,8 +1,10 @@
-# 验证档案：法向接触求解 NormCG（v1，不用预条件器）
+# 验证档案：法向接触求解 NormCG（不用预条件器）
 
-- Rust：`contact_rs::normal::solve_normal`（`src/normal/`）。由 Codex 在用户线程中实现（任务 C4），Claude 审阅。
+**结论**：与 Fortran 同一算法对照的 8 例中，迭代次数和接触集（共 2468 个单元）全部相同，压力差 7 例不超过 2.3e-13·pmax、N1_n24 为 1.29e-9·pmax。另有 13 个常规与边界工况结构完全一致，压力差不超过 3.4e-14。
+
+- Rust：`contact_rs::normal::solve_normal`（`src/normal/`）
 - Fortran：`m_solvpn.f90:25-470`（`normcg`），在 `use_fftprec=.false.`、`is_sens=.false.`、`iplan≠4` 的配置下；另含 `snorm` 中的前后处理。
-- 规格：[specs/normal_normcg.md](../specs/normal_normcg.md) v1
+- 规格：[specs/normal_normcg.md](../specs/normal_normcg.md)
 - 验收：`tests/normal_acceptance.rs`（3 项）
 - 数据：`tests/data/normal/`，由 `tools/fortran_ref/gen_normal_golden.py` 生成
 - Fortran 驱动程序：`tools/fortran_ref/drivers/drv_normcg.f90`，直接调用编译后的 normcg
@@ -31,7 +33,7 @@
 - **压力差**（相对 pmax）：7 例不超过 2.3e-13；N1_n24 为 1.29e-9。
 - **pen 相对差**：不超过 3.4e-12。
 
-Codex 另做的对照：13 个常规与边界工况，包括单单元、单行、平面、numinn 的各个阈值、迭代上限、大偏置。结果是结构完全一致，压力差不超过 3.4e-14。
+补充对照：13 个常规与边界工况，包括单单元、单行、平面、numinn 的各个阈值、迭代上限、大偏置。结果是结构完全一致，压力差不超过 3.4e-14。
 
 ### 2.2 对照 Fortran 生产路径（iprec=1，带 FFT 预条件器）
 
@@ -67,11 +69,11 @@ eps=1e-8 时：
 | 互补条件 | 接触区 \|gap\| ≤ 1e-6·pen | 不用预条件器时残差停在约 1e-8·pen（L-027） |
 | Hertz | pen 误差 < 1e-3 | 粗网格的离散误差 |
 
-**修订记录**：T-N1 原定为 1e-9，推理依据是"CG 前向稳定，约 40 次迭代只放大到 1e-12"。N1_n24 的实测差 1.29e-9 超出了这个限值，扰动实验随后证明那个推理不成立，于是按实测修订。
+**判据标定**：T-N1 起初按"CG 前向稳定，约 40 次迭代只放大到 1e-12"的推理定为 1e-9。N1_n24 实测差 1.29e-9，扰动实验表明在 eps 处停止的解对舍入敏感，判据据此按实测标定为上表的 100·eps·pmax。
 
 ## 4 已知限制（继承自 Fortran）
 
-- **L-027**：不用预条件器时，残差停在约 1e-8，eps 设得再小也压不下去。下一步（C5）补上 FFT 预条件器。
+- **L-027**：不用预条件器时，残差停在约 1e-8，eps 设得再小也压不下去。FFT 预条件器解决了这一问题（[specs/fft_precond.md](../specs/fft_precond.md)）。
 - **L-024**：力几乎全部被移出后的重新缩放漏乘了 dxdy。
 - **L-025**：迭代发散时 Fortran 直接 `stop`；Rust 改为返回 `Err(Diverged)`。达到上限但未发散时，Rust 用 `converged=false` 报告。
 - **L-026、L-028、L-029**：带单位的绝对常数、大偏置下初始选集为空、单精度字面量。
