@@ -264,11 +264,27 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
      - 但 module 1 原先只用压入量控制，三维接触斑也不用这个半径，所以没有影响。
    - **左轮的按斑给力**：在导出网格（库的输出坐标）中冷启动并求解，自旋中心为网格原点，与 RE 83 回放相同，SteadyGS 的横向扫描顺序因此与库一致。N = 0、N = 1 两个入口仍在内部右侧视图中热启动，行为与 wr_module1_solve 相同。
 
-4. **遗留问题：module 1 没有组合材料常数**（L-051）：
-   - 库在 setter 与 `contac` 中都调用 combin_mater（contact_addon.f90:1465，m_scontc.f90:73），module 1 也经 `contac` 求解（m_wr_solvecp.f90:808）；
-   - 本规格的 module 3 入口照做了，module 1（wr_module1_solve）直接用输入的 G、ν；
-   - 两体相同时：
-     - G 的往返在 7e4–9e4 N/mm² 内总是精确；
-     - ν 在 0.2–0.35 内随机抽 20 万组，约 10% 差 1 ulp；
-   - 参照数据的 ν 为 0.28、0.3，往返精确，所以测试查不出来；
-   - 修正方案：把组合放进两条路径共用的 `Settings`。
+4. **材料常数的组合**（L-051）：
+   - 库在 setter 与 `contac` 中都调用 combin_mater（contact_addon.f90:1465，m_scontc.f90:73）。module 1 也经 `contac` 求解（m_wr_solvecp.f90:808），轮对高度迭代的幂律估计同样用组合后的 ga、nu（m_wr_totforce.f90:422、554）。
+   - **二进制的实际算法**【运行】：编译器把 ν/G 改成了乘以同一个倒数，与 L-038 同类。两体相同时为
+
+     ```text
+     r  = 1/G
+     ga = 2/(r + r)
+     nu = ga·(ν·r + ν·r)/2
+     ```
+
+     参照数据 `tests/data/material/combin_mater.csv` 由 `tools/fortran_ref/gen_combin_mater_golden.py` 生成，共 1503 组，经 cntc_getParameters itask 2 读回，全部与上式逐位相同；按源码写法 ν/G 计算则有 251 组不同。其中 16 组在 calculate 之后再读回，与 setter 的结果相同。
+   - **取值的变化**：全部样本中 ga 都等于 G。ν 在 1503 组中有 366 组改变 1 ulp，其中 [0.2, 0.35] 内的 500 组随机样本有 104 组。ν = 0.28、0.3 在 G = 82000 与 82031.25 时都不变，所以已有的参照数据和论文算例不受影响。
+   - **实现**：
+     - 新增公开函数 `module3::combined_material(shear_modulus: f64, poisson: f64) -> (f64, f64)`，按上式的运算次序返回 (ga, nu)；
+     - `Settings::new` 先校验原始输入，再存入组合值，module 3 与 module 1 共用；`solve_patch` 中原有的组合改为经由它；
+     - module 1 幂律估计中的 e_star 取组合值；其余用到 G、ν 的地方同样取组合值。
+   - **验收**（`tests/material_acceptance.rs`）：
+
+     | 编号 | 内容 | 判据 |
+     |---|---|---|
+     | T-C1 | `combined_material` 对 1503 组参照数据 | ga、nu 逐位相同 |
+     | T-C2 | module 1：G = 82000 时，库把 ν* = 0.282 组合成 ν′ = 0.28200000000000003，ν′ 是不动点；分别以 ν*、ν′ 求解 L01、R11 | N = 0 与 N = 1 的全部输出逐位相同 |
+     | T-C3 | module 3：同一对 ν，Hertz 模式与显式网格各一例 | 全部输出逐位相同 |
+     | T-C4 | 回归 | 已有测试全部通过；`examples/paper_case2` 的 results.csv 与修正前逐字相同 |
