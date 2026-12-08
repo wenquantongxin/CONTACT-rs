@@ -18,7 +18,7 @@ Version 0.1 contains the single-patch solvers and the wheel–rail module listed
 | Single contact patch (module 3) | Explicit grid or Hertzian potential contact; prescribed force or penetration; forces, tractions, slip, areas, maximum tractions, wear quantities | Fortran library |
 | Wheel–rail contact (module 1) | SIMPACK profile files and splines; wheelset placement; contact search; planar contact patches including combined sub-patches; creepages; total forces; iteration on the wheelset height for a prescribed vertical force | Fortran library on 166 wheelset states; official Manchester benchmark outputs |
 
-Next candidates for porting include continuation between cases, prescribed tangential forces, rail flexibility, conformal contact, viscoelastic and plastic material models, FASTSIM and FaStrip, and subsurface stresses.
+Next to be ported: the ConvexGS tangential solver, continuation between cases, transient rolling, and prescribed tangential forces.
 
 ## Verification
 

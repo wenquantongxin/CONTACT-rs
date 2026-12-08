@@ -18,7 +18,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | 单接触斑（module 3） | 显式网格或 Hertz 潜在接触区；给定力或压入量；力、面力、滑移、面积、最大剪应力、磨耗量 | Fortran 库 |
 | 轮轨接触（module 1） | SIMPACK 型面文件与样条；轮对放置；接触搜索；平面接触斑，含合并的子斑；蠕滑率；总力；给定竖向力时迭代轮对高度 | 166 个轮对状态上的 Fortran 库结果；Manchester 基准的官方参考输出 |
 
-下一步可移植的功能包括：工况之间的续算、给定切向力、钢轨柔性、共形接触、黏弹性与塑性材料模型、FASTSIM 与 FaStrip、次表面应力等。
+接下来移植的功能：ConvexGS 切向求解器、工况之间的续算、瞬态滚动和给定切向力。
 
 ## 验证
 
