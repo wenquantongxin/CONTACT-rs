@@ -14,6 +14,18 @@ use crate::{
     hertz::HertzError, influence::InfluenceError, normal::NormalError, tangential::TangentialError,
 };
 
+/// 两个相同弹性体的组合剪切模量（N/mm²）与组合泊松比（`m_hierarch_data.f90:1595–1605`）。
+///
+/// 输入为单个弹性体的剪切模量和泊松比。按 CONTACT 二进制的运算次序，
+/// 先求剪切模量的倒数，两项泊松比均乘以这个倒数，再用组合剪切模量加权。
+pub fn combined_material(shear_modulus: f64, poisson: f64) -> (f64, f64) {
+    let reciprocal = 1. / shear_modulus;
+    let ga = 2. / (reciprocal + reciprocal);
+    let weighted_poisson = poisson * reciprocal;
+    let nu = ga * (weighted_poisson + weighted_poisson) / 2.;
+    (ga, nu)
+}
+
 /// 定义潜在接触区及未变形距离（m_hierarch_data.f90:1853–2011、m_sdis.f90:321–477）。
 #[derive(Clone, Copy, Debug)]
 pub enum PotentialContact<'a> {
@@ -229,6 +241,35 @@ impl From<TangentialError> for PatchError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combined_material_matches_the_library_rounding() {
+        let combined_nu = 0.282_000_000_000_000_03_f64;
+        for (g, nu, expected_nu) in [
+            (82_000., 0.282, combined_nu),
+            (82_000., combined_nu, combined_nu),
+            (82_031.25, 0.28, 0.28),
+        ] {
+            let (ga, result_nu) = combined_material(g, nu);
+            assert_eq!(ga.to_bits(), g.to_bits());
+            assert_eq!(result_nu.to_bits(), expected_nu.to_bits());
+        }
+    }
+
+    #[test]
+    fn settings_validate_raw_material_then_store_combined_values() {
+        let solver = crate::tangential::SteadyRollingSolverParams::default();
+        let settings = Settings::new(93., 0.28, 0.3, 0.3, 1, solver).unwrap();
+        assert_eq!(settings.shear_modulus.to_bits(), 93_f64.to_bits() - 1);
+        assert_eq!(settings.poisson.to_bits(), 0.28_f64.to_bits() - 1);
+
+        // 此处组合会将 −1 舍入到合法范围内，但原始输入恰在开区间端点。
+        assert!(matches!(
+            Settings::new(93., -1., 0.3, 0.3, 1, solver),
+            Err(PatchError::InvalidInput)
+        ));
+    }
+
     fn problem(potential: PotentialContact<'_>) -> PatchProblem<'_> {
         PatchProblem {
             potential,

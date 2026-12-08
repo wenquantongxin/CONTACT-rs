@@ -288,3 +288,5 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
      | T-C2 | module 1：G = 82000 时，库把 ν* = 0.282 组合成 ν′ = 0.28200000000000003，ν′ 是不动点；分别以 ν*、ν′ 求解 L01、R11 | N = 0 与 N = 1 的全部输出逐位相同 |
      | T-C3 | module 3：同一对 ν，Hertz 模式与显式网格各一例 | 全部输出逐位相同 |
      | T-C4 | 回归 | 已有测试全部通过；`examples/paper_case2` 的 results.csv 与修正前逐字相同 |
+
+     实测【运行】：T-C1 的 1503 组逐位相同；T-C2 的 L01、R11 在 N = 0 与 N = 1 下逐位相同；T-C3 两例逐位相同；T-C4 论文算例的 29 份输出 CSV 修正前后逐字相同。

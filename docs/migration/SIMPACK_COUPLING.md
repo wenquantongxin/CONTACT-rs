@@ -418,7 +418,7 @@ SIMPACK 2021x 的官方产品 RE 83 则只在测量步中调用 CONTACT，做逐
 
 **做法**
 - 只算右轮，论文也只画右轮。轮对位姿、速度和竖向轮载取 SIMPACK 的值，型面用 RE_083 自带的 SIMPACK 版。
-- 材料：G = 82031.25 N/mm²，即 E = 2.1e5 N/mm²、ν = 0.28；μ = 0.3。这组值经 combin_mater 往返不变，不受 L-051 影响。
+- 材料：G = 82031.25 N/mm²，即 E = 2.1e5 N/mm²、ν = 0.28；μ = 0.3。这组值经 combin_mater 组合后不变（L-051）。
 - 驱动程序与画图脚本见示例 [examples/paper_case2](../../examples/paper_case2/)。运行后生成的 fig3–fig6 依次对应论文图 3–6，figure_data.csv 是图 3、图 5 的数值表。
 
 五种计算：

@@ -75,8 +75,7 @@ impl Prepared {
             return Err(PatchError::InvalidInput);
         }
         let scale = scale.max(1e-6);
-        let e_star = settings.shear_modulus / (1. - settings.poisson);
-        let (hz, aob) = geometry.solve(load, e_star)?;
+        let (hz, aob) = geometry.solve(load, settings.e_star())?;
         let values = HertzValues {
             a1: hz.a1,
             b1: hz.b1,

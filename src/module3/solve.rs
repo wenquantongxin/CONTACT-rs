@@ -58,12 +58,17 @@ impl Settings {
         {
             return Err(PatchError::InvalidInput);
         }
+        let (shear_modulus, poisson) = combined_material(g, nu);
         Ok(Self {
-            shear_modulus: g,
-            poisson: nu,
+            shear_modulus,
+            poisson,
             friction: fstat.max(1e-6),
             solver,
         })
+    }
+
+    pub(crate) fn e_star(&self) -> f64 {
+        self.shear_modulus / (1. - self.poisson)
     }
 }
 pub(crate) struct Motion {
@@ -111,7 +116,7 @@ pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
         maxin: p.maxin,
         eps: p.eps,
     };
-    let mut settings = Settings::new(
+    let settings = Settings::new(
         p.shear_modulus,
         p.poisson,
         p.fstat,
@@ -119,10 +124,6 @@ pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
         p.maxout,
         solver,
     )?;
-    // combin_mater：输入为两个相同的材料；保留组合常数的浮点运算次序。
-    settings.shear_modulus = 2. / (1. / p.shear_modulus + 1. / p.shear_modulus);
-    settings.poisson =
-        settings.shear_modulus * (p.poisson / p.shear_modulus + p.poisson / p.shear_modulus) / 2.;
     let valid_load = match p.control {
         NormalControl::Force(v) => v.is_finite() && v > 0.,
         NormalControl::Penetration(v) => v.is_finite(),

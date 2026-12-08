@@ -10,18 +10,19 @@
 
   module 1 的接触斑求解与 module 3 共用同一路径（`module3::solve_grid`）。
 - **规格**：[specs/paper_case2_contact.md](../specs/paper_case2_contact.md)
-- **验收**：`tests/paper_case2_acceptance.rs`，含 T-Z（T-Z1、T-Z2）、T-F1、T-F2、T-O1–T-O4；T-R 为全部既有测试，另重跑 module 1 求解（wr_module1_solve）的完整回归
+- **验收**：`tests/paper_case2_acceptance.rs`，含 T-Z（T-Z1、T-Z2）、T-F1、T-F2、T-O1–T-O4；T-R 为全部既有测试，另重跑 module 1 求解（wr_module1_solve）的完整回归。材料常数的组合见 `tests/material_acceptance.rs`（T-C1–T-C4，规格附录第 4 条）
 - **数据**：
   - 仓库内：
     - `tests/data/hertz_patch/`：12 个算例，只含接触单元；
     - `tests/data/patch_force/{mbench,sep}/`；
     - `tests/data/wr_solve/`：已加 wx、wy、ptmax；
-    - `tests/data/wr_official/`。
+    - `tests/data/wr_official/`；
+    - `tests/data/material/combin_mater.csv`：库组合的 1503 组材料常数。
   - 完整数据，在 `$CONTACT_WORK/runs/` 下：
     - `hertz_patch_full/`：50 个算例，含全部单元与 h；
     - `patch_force_full/{mbench,sweep,sep}/`：332 次；
     - `wr_solve_full/`。
-  - 生成：`tools/fortran_ref/` 的 `gen_hertz_patch_golden.py`、`gen_patch_force_golden.py`、`gen_wr_solve_golden.py`。库的调用封装在 `cntc_module3.py`、`cntc_module1.py`。
+  - 生成：`tools/fortran_ref/` 的 `gen_hertz_patch_golden.py`、`gen_patch_force_golden.py`、`gen_wr_solve_golden.py`、`gen_combin_mater_golden.py`。库的调用封装在 `cntc_module3.py`、`cntc_module1.py`。
 
 ## 1 参照数据本身【运行】
 
@@ -60,7 +61,7 @@
   - **Hertz 网格与 h**：potcon_hertz 的运算次序（不改写成对称形式）；h 按 fl(fl(a1·fl(x·x)) + fl(b1·fl(y·y)))；
   - **Hertz 初值**：pnmax 的括号次序，单精度的 1e-20 判据；
   - **IPOTCN = −2**：aob 保留输入值（m_hertz.f90:76-82）；
-  - **combin_mater**：组合常数的运算次序（m_hierarch_data.f90:1601-1602）；
+  - **combin_mater**：组合常数按二进制的运算次序，即乘以倒数 1/G（m_hierarch_data.f90:1601-1602；L-051）；
   - **输出**：
     - fxrel 往返、Mz 置零、压力中心的 1e-10 分母，同 wr_module1_solve；
     - frpow = dxdy·Σ(p·s)/(1e3·dt)，dt = dq/veloc（m_soutpt.f90:529）；
@@ -70,7 +71,10 @@
   - **左轮**：
     - N = 0、N = 1 维持 wr_module1_solve 的内部右侧视图与输出镜像；
     - 按斑给力在输出坐标中冷启动求解，局部力与力矩按符号换回 wr_module1_solve 所用的坐标系。
-- **材料常数的组合**（L-051）：代码审阅发现 module 1 尚未组合两体的材料常数，ν 约有 10% 的取值会因此与库差 1 ulp；现有参照数据上不出现差异。修正方案是把组合放进两条路径共用的 `Settings`（规格附录第 4 条）。
+- **材料常数的组合**（L-051）：库实测表明，二进制把 ν/G 改成了乘以倒数 1/G。module 3 与 module 1 共用 `module3::combined_material`，按这一运算次序组合 G、ν（规格附录第 4 条）：
+  - 1503 组参照数据的 ga、nu 与库逐位相同（T-C1）；
+  - 以 ν = 0.282 及其组合值 0.28200000000000003 求解时，module 1（L01、R11，N = 0 与 N = 1）与 module 3（Hertz 模式、显式网格）的全部输出逐位相同（T-C2、T-C3）；
+  - 论文算例的 29 份输出 CSV 修正前后逐字相同（T-C4）。
 
 ## 3 误差来源
 
@@ -94,6 +98,6 @@ CONTACT-rs 现在能给出论文算例 2 中 CONTACT 一侧的三种计算：
 
 在 SIMPACK 导出的 22 个状态上做这三种计算（SIMPACK_COUPLING.md 8.6 节）时，用到两条约定：
 - **蠕滑率的符号约定**：RE 79 导出的蠕滑率与 SIMPACK 传给 CONTACT 的蠕滑率各用哪种约定（L-052）；
-- **module 1 的材料常数组合**（L-051）：ν 若在 combin_mater 往返中变化，会与库差 1 ulp；论文所用的 ν = 0.28 往返不变。
+- **材料常数的组合**（L-051）：两条路径按二进制的运算次序组合 G、ν；论文所用的 G = 82031.25、ν = 0.28 组合后不变。
 
 Hertz 模式的 scale 须取得足够大，使尾缘留出护带（L-050）。复现结果见 SIMPACK_COUPLING.md 8.7 节。

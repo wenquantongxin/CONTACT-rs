@@ -33,13 +33,14 @@ fn power_law(
     let mut terms = Vec::with_capacity(eval.models.len());
     let mut trig = Vec::with_capacity(eval.models.len());
     let limit = std::f64::consts::FRAC_PI_2 - 0.001;
+    let e_star = p.params.settings()?.e_star();
     for model in &eval.models {
         let (c, fs) = if let Some(solved) = model.solved {
             solved
         } else {
             let [a1, b1] = model.curvature;
             let hz = hertz3d(&Hertz3dInput {
-                e_star: p.params.shear_modulus / (1. - p.params.poisson),
+                e_star,
                 epshz: p.params.eps,
                 geometry: Geometry::Curvatures { a1, b1 },
                 load: NormalLoad::Force(1e4),
