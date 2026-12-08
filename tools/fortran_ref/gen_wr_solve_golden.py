@@ -17,9 +17,9 @@ Each directory holds, in the library's output conventions (left wheel mirrored b
                of cntc_getGlobalForces(icp=-1);
   patches.csv  per patch: grid (cntc_getPotContact), penetration, creepages, cntc_getParameters
                itask 1, cntc_getContactForces (fn, fx, fy, mz), areas (cntc_getContactPatchAreas),
-               maximum pressure, the 24 values of cntc_getGlobalForces(icp) and the 43 values of
-               cntc_getContactLocation;
-  fields.csv   per element: h, mu, pn, px, py, sx, sy (cntc_getFieldData) and eldiv
+               maximum pressure and traction (cntc_getMaximumPressure, cntc_getMaximumTraction), the
+               24 values of cntc_getGlobalForces(icp) and the 43 values of cntc_getContactLocation;
+  fields.csv   per element: h, mu, pn, px, py, sx, sy, wx, wy (cntc_getFieldData) and eldiv
                (cntc_getElementDivision), x fastest;
   history.csv  per solve, parsed from the log (flow 4): the iteration number k, then z_ws, Fz and dFz/dz of
                iterate k, and per patch the NormCG initial and final contact/exterior counts and CG
@@ -232,11 +232,11 @@ def main() -> None:
                                      fmt(p["cphi"]), fmt(p["veloc"]), fmt(p["chi"]), fmt(p["dq"]), fmt(p["xcp_pot"]),
                                      fmt(p["ycp_pot"]), fmt(p["zcp_pot"]), fmt(p["deltcp_pot"]), fmt(p["fn"]),
                                      fmt(p["fx"]), fmt(p["fy"]), fmt(p["mz"]), fmt(p["carea"]), fmt(p["harea"]),
-                                     fmt(p["sarea"]), fmt(p["pmax"])]
+                                     fmt(p["sarea"]), fmt(p["pmax"]), fmt(p["ptmax"])]
                                     + [fmt(v) for v in p["global_forces"]] + [fmt(v) for v in p["location"]])
                 for k in range(p["mx"] * p["my"]):
                     t["fields"].append([key, str(p["icp"]), str(k % p["mx"]), str(k // p["mx"])]
-                                       + [fmt(p[f][k]) for f in ("h", "mu", "pn", "px", "py", "sx", "sy")]
+                                       + [fmt(p[f][k]) for f in ("h", "mu", "pn", "px", "py", "sx", "sy", "wx", "wy")]
                                        + [str(p["eldiv"][k])])
             for k, z, fz, dfz, solves in hist:
                 if not solves:
@@ -256,8 +256,9 @@ def main() -> None:
                   f"state,side,step,y_ws,yaw_ws,roll_ws,vpitch,vs,dx,ds,a_sep,d_sep,d_comb,z_ws,ierror,npatch,nsolve,{gf}",
         "patches": "# gf1..gf24: cntc_getGlobalForces(icp); loc1..loc43: cntc_getContactLocation\n"
                    "state,icp,mx,my,xc1,yc1,dx,dy,pen,cksi,ceta,cphi,veloc,chi,dq,xcp_pot,ycp_pot,zcp_pot,deltcp_pot,"
-                   f"fn,fx,fy,mz,carea,harea,sarea,pmax,{gf},{loc}",
-        "fields": "state,icp,ix,iy,h,mu,pn,px,py,sx,sy,eldiv",
+                   f"fn,fx,fy,mz,carea,harea,sarea,pmax,ptmax,{gf},{loc}",
+        "fields": "# wx, wy: rigid slip divided by dq (cntc_getFieldData, library conventions)\n"
+                  "state,icp,ix,iy,h,mu,pn,px,py,sx,sy,wx,wy,eldiv",
         "history": "# k: iterate that follows the solve (-1: N=0, no iterate); z_ws, fz, dfz_dz as printed in the\n"
                    "# Brent table (8 significant digits); c0,e0 / a0,s0: initial NormCG / SteadyGS element counts;\n"
                    "# c,e,itcg / a,s,itgs: final counts and iterations\n"

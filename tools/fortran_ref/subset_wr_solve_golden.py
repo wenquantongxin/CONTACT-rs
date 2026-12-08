@@ -3,8 +3,8 @@
 
 Keeps the listed states in states.csv, patches.csv, history.csv (for n1 also brent.csv and
 powerlaw.csv), and in fields.csv only the elements in contact (eldiv != 0) with the columns pn, px, py,
-sx, sy, eldiv: every other element of the potential contact area is exterior, with zero tractions and
-slip. The provenance header of each file is
+sx, sy, (wx, wy,) eldiv: every other element of the potential contact area is exterior, with zero
+tractions and slip. The provenance header of each file is
 kept and extended by one line naming this script and the subset.
 
 Usage (repository root):
@@ -38,6 +38,7 @@ def main() -> None:
             rows = [r for r in rows if r[0] in keep]
             if name == "fields":
                 pick = ["state", "icp", "ix", "iy", "pn", "px", "py", "sx", "sy", "eldiv"]
+                pick[-1:-1] = [c for c in ("wx", "wy") if c in cols]
                 idx = [cols.index(c) for c in pick]
                 rows = [[r[i] for i in idx] for r in rows if r[cols.index("eldiv")] != "0"]
                 cols = pick

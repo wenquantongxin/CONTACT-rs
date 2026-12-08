@@ -10,6 +10,9 @@ directory (run_isolated).
 A case is a dict:
   mx, my, xc1, yc1, dx, dy   explicit grid (ipotcn=3: centre of element (1,1) + spacings)
   h                          undeformed distance per element, list of mx*my values, x fastest
+  hertz                      instead of the explicit grid and h: (ipotcn, params) for cntc_setHertzContact,
+                             ipotcn -1 [mx, my, a1, b1, scale], -2 [mx, my, a1, aob, scale],
+                             -3 [mx, my, aa, bb, scale]
   g, nu                      shear modulus and Poisson ratio of both bodies (K = 0), or
   g1, g2, nu1, nu2           per-body values (dissimilar materials, K != 0)
   fstat, fkin                Coulomb friction (L=0)
@@ -23,7 +26,10 @@ A case is a dict:
                              The flow level only selects log output; the result must not depend on it.
 
 The result dict holds the forces, the penetration, the fields h, mu, pn, px, py, sx, sy, wx, wy
-(x fastest), the element division eldiv (0 exterior, 1 adhesion, 2 slip, 3 plastic), the combined
+(x fastest), the element division eldiv (0 exterior, 1 adhesion, 2 slip, 3 plastic), the maximum
+pressure pmax and traction ptmax, the contact, adhesion and slip areas, the grid as the library
+returns it (cntc_getPotContact: mx, my, xc1, yc1, dx, dy), with "hertz" also the 10 values of
+cntc_getHertzContact (a1, b1, aa, bb, rho, cp, scale, bneg, bpos, aob), the combined
 material constants ga, nu, ak as the library computed them, t_calc (wall-clock seconds of the
 calculate call alone, single-threaded MKL), and with flow > 0 the log text.
 parse_log() extracts iteration counts and the per-iteration history from that text.
@@ -59,12 +65,19 @@ def _run_in_process(case: dict) -> dict:
              "ic_pvtime", "ic_force"]
     vals = [CNTC["un_cntc"], 0, 0, 0, case.get("flow", 0), case["norm"], case["tang"], 2, case.get("force", 0)]
     cntc.setflags(iwhe, icp, np.array([CNTC[n] for n in names], dtype=c_int), np.array(vals, dtype=c_int))
-    mx, my = case["mx"], case["my"]
-    cntc.setpotcontact(iwhe, icp, 3, [mx, my, case["xc1"], case["yc1"], case["dx"], case["dy"]])
-    # Pass a flat array: python_intfc.cntc_setundeformeddistc takes nparam = len(prmudf), which is
-    # only the row count for a (my, mx) array, so the library rejects the call and keeps its
-    # default undeformed distance (upstream defect, LEDGER L-030).
-    cntc.setundeformeddistc(iwhe, icp, 9, np.array(case["h"], dtype=float))
+    if "hertz" in case:
+        # Hertzian geometry (cntc_setHertzContact): ipotcn -1 curvatures [mx, my, a1, b1, scale],
+        # -2 ellipticity [mx, my, a1, aob, scale], -3 semi-axes [mx, my, aa, bb, scale]
+        ipotcn, hparams = case["hertz"]
+        cntc.sethertzcontact(iwhe, icp, ipotcn, [float(v) for v in hparams])
+        mx, my = int(hparams[0]), int(hparams[1])
+    else:
+        mx, my = case["mx"], case["my"]
+        cntc.setpotcontact(iwhe, icp, 3, [mx, my, case["xc1"], case["yc1"], case["dx"], case["dy"]])
+        # Pass a flat array: python_intfc.cntc_setundeformeddistc takes nparam = len(prmudf), which is
+        # only the row count for a (my, mx) array, so the library rejects the call and keeps its
+        # default undeformed distance (upstream defect, LEDGER L-030).
+        cntc.setundeformeddistc(iwhe, icp, 9, np.array(case["h"], dtype=float))
     if "g1" in case:
         mat = [case["nu1"], case["nu2"], case["g1"], case["g2"]]
     else:
@@ -78,7 +91,7 @@ def _run_in_process(case: dict) -> dict:
             # rolling direction chi [rad] and step dq [mm]; SteadyGS forces dq = dx (check_roll_stepsize)
             from ctypes import c_double
             cntc.cntc_dll.cntc_setrollingstepsize(c_int(iwhe), c_int(icp), c_double(case["chi"]),
-                                                  c_double(case.get("dq", case["dx"])))
+                                                  c_double(case.get("dq", case.get("dx", 1.0))))
     if case["norm"] == 1:
         cntc.setnormalforce(iwhe, icp, case["fn"])
     else:
@@ -92,6 +105,12 @@ def _run_in_process(case: dict) -> dict:
     t0 = time.perf_counter()
     ierr = cntc.calculate(iwhe, icp)
     out = {"ierror": int(ierr), "t_calc": time.perf_counter() - t0}
+    gmx, gmy, xc1, yc1, gdx, gdy = cntc.getpotcontact(iwhe, icp)
+    out["grid"] = [int(gmx), int(gmy), float(xc1), float(yc1), float(gdx), float(gdy)]
+    if mx * my != int(gmx) * int(gmy):
+        raise RuntimeError(f"grid size changed: {mx}x{my} -> {gmx}x{gmy}")
+    if "hertz" in case:
+        out["hertz_out"] = [float(v) for v in cntc.gethertzcontact(iwhe, icp)]
     fn, fx, fy, mz = cntc.getcontactforces(iwhe, icp)
     out.update(fn=float(fn), fx=float(fx), fy=float(fy), mz=float(mz))
     out["pen"] = float(cntc.getpenetration(iwhe, icp))
@@ -104,6 +123,15 @@ def _run_in_process(case: dict) -> dict:
                                         val.ctypes.data_as(POINTER(c_double)))
         out[key] = [float(v) for v in val]
     out["eldiv"] = [int(v) for v in np.asarray(cntc.getelementdivision(iwhe, icp)).reshape(-1)]
+    # maximum pressure and traction (cntc_getMaximumPressure, cntc_getMaximumTraction: max over all
+    # elements of |pt|) and the contact, adhesion and slip areas
+    from ctypes import byref
+    pmax, ptmax = c_double(0.0), c_double(0.0)
+    cntc.cntc_dll.cntc_getmaximumpressure(c_int(iwhe), c_int(icp), byref(pmax))
+    cntc.cntc_dll.cntc_getmaximumtraction(c_int(iwhe), c_int(icp), byref(ptmax))
+    carea, harea, sarea, _parea = cntc.getcontactpatchareas(iwhe, icp)
+    out.update(pmax=float(pmax.value), ptmax=float(ptmax.value), carea=float(carea), harea=float(harea),
+               sarea=float(sarea))
     # combined material constants as computed by the library (combin_mater); itask=2 layout:
     # gg1, gg2, ga, poiss1, poiss2, nu, ak (contact_addon.f90, cntc_getParameters)
     prm = np.zeros(30, dtype=c_double)

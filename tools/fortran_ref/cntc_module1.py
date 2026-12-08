@@ -27,7 +27,9 @@ global forces, and per patch (list "patches"): the grid (mx, my, xc1, yc1, dx, d
 kinematics (cksi, ceta, cphi, veloc, chi, dq), the contact reference in potential-contact
 coordinates (xcp_pot, ycp_pot; module 1 places the spin centre there for D=2,
 m_wr_solvecp.f90:610-611), the penetration, the contact forces (fn, fx, fy, mz), the combined
-material constants (ga, nu, ak), the fields h, mu, pn, px, py, sx, sy (x fastest) and eldiv.
+material constants (ga, nu, ak), the fields h, mu, pn, px, py, sx, sy, wx, wy (x fastest; wx, wy
+are the rigid slip divided by dq), eldiv, the areas, the maximum pressure and the maximum
+traction ptmax (cntc_getMaximumTraction).
 """
 from __future__ import annotations
 
@@ -125,6 +127,7 @@ def _calculate_and_extract(cntc, CNTC, iwhe: int, icp: int) -> dict:
     """cntc_calculate for the current case, then read back the wheelset results and every patch."""
     import numpy as np
     from ctypes import POINTER, c_double, c_int
+    from ctypes import byref as ctypes_byref
 
     ierr = cntc.calculate(iwhe, icp)
     out = {"ierror": int(ierr)}
@@ -153,7 +156,7 @@ def _calculate_and_extract(cntc, CNTC, iwhe: int, icp: int) -> dict:
         p["pen"] = float(cntc.getpenetration(iwhe, jcp))
         fn, fx, fy, mz = cntc.getcontactforces(iwhe, jcp)
         p.update(fn=float(fn), fx=float(fx), fy=float(fy), mz=float(mz))
-        for key in ("h", "mu", "pn", "px", "py", "sx", "sy"):
+        for key in ("h", "mu", "pn", "px", "py", "sx", "sy", "wx", "wy"):
             val = np.zeros(mx * my, dtype=c_double)
             cntc.cntc_dll.cntc_getfielddata(c_int(iwhe), c_int(jcp), c_int(CNTC["fld_" + key]), c_int(mx * my),
                                             val.ctypes.data_as(POINTER(c_double)))
@@ -163,6 +166,9 @@ def _calculate_and_extract(cntc, CNTC, iwhe: int, icp: int) -> dict:
         carea, harea, sarea, _parea = cntc.getcontactpatchareas(iwhe, jcp)
         p.update(carea=float(carea), harea=float(harea), sarea=float(sarea),
                  pmax=float(cntc.getmaximumpressure(iwhe, jcp)))
+        ptmax = c_double(0.0)
+        cntc.cntc_dll.cntc_getmaximumtraction(c_int(iwhe), c_int(jcp), ctypes_byref(ptmax))
+        p["ptmax"] = float(ptmax.value)
         patches.append(p)
     out["patches"] = patches
     return out
