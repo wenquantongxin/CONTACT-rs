@@ -148,7 +148,7 @@ cargo doc --no-deps
 
 ## 许可与署名
 
-CONTACT-rs 以 [Apache License 2.0](LICENSE) 发布。
+CONTACT-rs 以 [Apache License 2.0](LICENSE) 发布。下列署名也汇总在 [NOTICE](NOTICE) 文件中。
 
 - **CONTACT**：CONTACT-rs 移植自 CONTACT（Copyright 1979–2026 Vtech CMCC），后者同样以 Apache License 2.0 发布。代码注释注明了各部分所依据的 Fortran 例程和行号。数值行为与 Fortran 库一致，但代码经过重新组织，用 Rust 重写。
 - **测试数据**：包含随 CONTACT 示例发布的 MBench 钢轨与车轮型面和参考输出，以及用 CONTACT 库生成的结果。

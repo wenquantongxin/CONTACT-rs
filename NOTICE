@@ -1,0 +1,18 @@
+CONTACT-rs
+Copyright 2026 The CONTACT-rs Authors
+
+This product is a Rust port of CONTACT, a program for three-dimensional
+frictional rolling and sliding contact by Vtech CMCC
+(https://github.com/eve70a/CONTACT), Copyright 1979-2026 Vtech CMCC,
+licensed under the Apache License, Version 2.0. The numerical behaviour
+follows the compiled CONTACT library; the code is restructured and
+rewritten in Rust. Source comments name the Fortran routines and line
+numbers each part is derived from. CONTACT-rs is not affiliated with or
+endorsed by Vtech CMCC.
+
+The test data in tests/data include the MBench rail and wheel profiles
+and the reference outputs distributed with CONTACT's examples, and
+results generated with the CONTACT library.
+
+The tables in examples/paper_case2/data were produced with SIMPACK 2021x
+for its example model RE_083. SIMPACK is a trademark of Dassault Systemes.

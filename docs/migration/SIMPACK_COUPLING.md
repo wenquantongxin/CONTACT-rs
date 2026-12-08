@@ -212,8 +212,8 @@ Hertz 模式：
 - 它需要 VORtech 提供的 CONTACT 库，放在 `<安装目录>/partners/vortech/contact/<平台>/contact_addon.dll`（平台为 win64 或 linux64；文档对两个平台写的是同一个文件名），不需要完整安装 CONTACT。
 - 模块本身按 SIMPACK Token 许可；CONTACT 库及其许可证要向 VORtech 索取。为 SIMPACK 9.9 以前版本提供的库不能使用。
 - 我们的基线库 `bin/contact_addon_linux64.so` 与之同名同类（CONTACT 的 add-on 库）。但 RE 83 能否加载开源构建，文档没有涉及，也未实测。
-- 原文："This Result Element calls the CONTACT software during the Measurements for recalculating the contact patches found by the Simpack rail-wheel contact during the previous Time Integration. It uses the non-Hertzian quasistatic analysis provided by CONTACT."
-- 原文："The CONTACT algorithm is slow compared to the specialized multibody approaches used in Simpack. This is the reason why CONTACT is not (yet) available for the actual simulation but only for the Measurements."
+- 文档说明：RE 83 在测量步中调用 CONTACT，对前一段时间积分中 SIMPACK 轮轨接触找到的接触斑重新计算，用的是 CONTACT 的非 Hertz 准静态分析。
+- 文档说明了原因：与 SIMPACK 专门的多体接触方法相比，CONTACT 的算法较慢，所以（目前）只用于测量步，不参与实际的动力学计算。
 - 每个轮轨副要单独定义一个 RE 83。
 
 这直接证实了第 3.1 节对 `ire`（"result element ID"）的推断。
@@ -231,13 +231,13 @@ Hertz 模式：
 
 **潜在接触区**：CONTACT 自动取一个比 SIMPACK 接触斑大得多的潜在接触区，放大倍数即"Area safety factor"。
 
-**局部距离的算法**（"Notes on Usage"）：在网格点上沿钢轨与车轮表面的公共法向求距离。找不到公共法向的点，会给出"impossible distance evaluation"的提示信息。也就是说，**未变形距离 h 由 SIMPACK 计算**，CONTACT 接收的是网格点上的距离，即逐单元的 h。
+**局部距离的算法**（"Notes on Usage"）：在网格点上沿钢轨与车轮表面的公共法向求距离。找不到公共法向的点，会给出提示，说明该点的距离无法计算。也就是说，**未变形距离 h 由 SIMPACK 计算**，CONTACT 接收的是网格点上的距离，即逐单元的 h。
 
 **多接触斑**：潜在接触区可能盖住多个 SIMPACK 接触斑，有两种处理：
 - **分离**：每个接触斑单独计算，删去不属于本斑的穿透；
 - **合并**：把相近的接触斑放在同一个潜在接触区中一起计算。文档推荐合并，代价是 CONTACT 的接触斑数可能与 SIMPACK 不同。
 
-**法向**：可以传 SIMPACK 的等效压入量，由 CONTACT 求法向力；也可以传 SIMPACK 的法向力，由 CONTACT 反求压入量（N = 1）。文档推荐后者："a little slower but more realistic"。
+**法向**：可以传 SIMPACK 的等效压入量，由 CONTACT 求法向力；也可以传 SIMPACK 的法向力，由 CONTACT 反求压入量（N = 1）。文档推荐后者，认为它稍慢，但更接近实际。
 
 ### 7.3 RE 83 的参数【SIMPACK 文档】，及示例模型中的取值【示例模型】
 
@@ -273,7 +273,7 @@ Hertz 模式：
 
 ### 7.5 示例模型就是论文的算例 2【示例模型】【SIMPACK 文档】
 
-- 文档："The example model is derived from the Manchester Contact Benchmark, case 2–2"。驱动轮对横移和摇头，左右轮都在 SIMPACK 与 CONTACT 之间对比。
+- 文档说明，示例模型取自 Manchester 接触基准的 case 2-2。驱动轮对横移和摇头，左右轮都在 SIMPACK 与 CONTACT 之间对比。
 - 模型数据：
   - 轮对载荷 `$_WheelsetForce = 160000 N`，即论文所说的 16 t；
   - E = 2.1·10¹¹ Pa、ν = 0.28、μ = 0.3；
@@ -290,7 +290,7 @@ Hertz 模式：
   - 轮轨副中 `rwpair.cont.kind = 3`、`rwpair.fn.kind = 2`。帮助库只列出选项名称（接触搜索：等效弹性或离散弹性；法向力：Hertz 或线性），没有给出数值编码，这两个值的含义未能确认。
   - RE 83 的说明是按等效弹性接触写的，据此推断示例用等效弹性接触【推断】。法向力用 Hertz 法还是线性法，未定。
   - 另设线性接触刚度 `fn.c = 5·10⁸ N/m`（只在线性法中使用）和参考阻尼 `fn.dref = 1·10⁵`。
-- 文档中的对比图说明："The differences in Tx above y = 7 mm are due to the missing spin influence on the longitudinal forces in FASTSIM"。这与论文图 5 的说法一致。
+- 文档中对比图的说明指出：y 超过 7 mm 后 Tx 的差别，来自 FASTSIM 没有计入自旋对纵向力的影响。这与论文图 5 的说法一致。
 
 ### 7.6 SIMPACK 等效弹性接触与 FASTSIM 的要点（ORVD 对标时需要）【SIMPACK 文档】
 

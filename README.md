@@ -148,7 +148,7 @@ The crate has no dependencies outside the standard library. The acceptance tests
 
 ## License and attribution
 
-CONTACT-rs is licensed under the [Apache License 2.0](LICENSE).
+CONTACT-rs is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file collects the attributions below.
 
 - **CONTACT**: CONTACT-rs is a port of CONTACT, Copyright 1979–2026 Vtech CMCC, which is also licensed under the Apache License 2.0. Code comments refer to the Fortran routines and line numbers each part is derived from. The numerical behaviour follows the Fortran library, but the code is restructured and rewritten in Rust.
 - **Test data**: includes the MBench rail and wheel profiles and the reference outputs distributed with CONTACT's examples, and results generated with the CONTACT library.
