@@ -2,7 +2,7 @@
 use super::solve::{Mesh, Motion, Settings};
 use super::Wear;
 use crate::{
-    influence::{InfluenceError, InfluenceMatrix, Window, Workspace},
+    influence::{InfluenceError, InfluenceMatrix, Spectrum, Window, Workspace},
     normal::NormalSolution,
     tangential::{RollingRhs, TangentialSolution},
 };
@@ -106,12 +106,19 @@ pub(super) fn surface(mesh: &Mesh, motion: &Motion, t: &TangentialSolution) -> S
     }
 }
 
+// 储能使用同一套影响矩阵，但填充尺寸随接触集变动。
+pub(super) struct Energy {
+    work: Workspace,
+    planes: [Vec<Spectrum>; 3],
+}
+
 /// soutpt 用完整弹性矩阵重算储能，即使法向求解使用了子斑权重。
 pub(super) fn energy(
     m: &InfluenceMatrix,
     g: f64,
     n: &NormalSolution,
     t: &TangentialSolution,
+    cache: &mut Option<Energy>,
 ) -> Result<f64, InfluenceError> {
     let sites: Vec<_> = n
         .in_contact
@@ -123,7 +130,18 @@ pub(super) fn energy(
     let Some(window) = Window::enclosing(dims.0, dims.1, sites.iter().copied()) else {
         return Ok(0.);
     };
-    let mut work = Workspace::new(window.shape(), 3)?;
+    let shape = window.shape();
+    if cache.as_ref().is_none_or(|e| e.work.shape != shape) {
+        let mut work = Workspace::new(shape, 3)?;
+        let mut plane = |k, l| work.spectrum(m, k, l, dims);
+        let planes = [
+            vec![plane(1, 1)?, plane(1, 2)?],
+            vec![plane(2, 1)?, plane(2, 2)?],
+            vec![plane(3, 3)?],
+        ];
+        *cache = Some(Energy { work, planes });
+    }
+    let Energy { work, planes } = cache.as_mut().unwrap();
     let offsets: Vec<_> = sites
         .iter()
         .map(|&i| window.offset(i, work.shape.0))
@@ -138,12 +156,12 @@ pub(super) fn energy(
     let mut dot = 0.;
     for (k, field) in p.iter().enumerate() {
         // 两体材料相同，只有切向 2×2 块和法向对角块非零。
-        let range = if k == 2 { 2..3 } else { 0..2 };
-        let spectra = range
-            .map(|l| Ok((work.spectrum(m, k + 1, l + 1, dims)?, l)))
-            .collect::<Result<Vec<_>, InfluenceError>>()?;
-        let terms: Vec<_> = spectra.iter().map(|(s, l)| (s, *l)).collect();
-        work.evaluate(&terms, offsets.iter().copied());
+        let row = &planes[k];
+        if k == 2 {
+            work.evaluate(&[(&row[0], 2)], offsets.iter().copied());
+        } else {
+            work.evaluate(&[(&row[0], 0), (&row[1], 1)], offsets.iter().copied());
+        }
         for (&i, &offset) in sites.iter().zip(&offsets) {
             let mut u = 0.;
             work.store(offset, 1. / g, &mut u, false);

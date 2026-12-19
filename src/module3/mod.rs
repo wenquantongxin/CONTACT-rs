@@ -4,11 +4,13 @@ mod counts;
 mod geometry;
 mod output;
 mod solve;
+mod workspace;
 pub use crate::normal::{NormalControl, UniformGrid};
 pub use crate::tangential::Creepage;
 pub use counts::SolverCounts;
-pub use solve::solve_patch;
-pub(crate) use solve::{solve_grid, Mesh, Motion, Seed, Settings};
+pub(crate) use solve::{solve_grid, Mesh, Motion, Seed, Settings, SolvedGrid};
+pub use solve::{solve_patch, solve_patch_with_workspace};
+pub use workspace::{ContactWorkspace, SharedNormalCache, WorkspaceStats};
 
 use crate::{
     hertz::HertzError, influence::InfluenceError, normal::NormalError, tangential::TangentialError,

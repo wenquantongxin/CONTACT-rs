@@ -128,7 +128,8 @@ pub fn solve_vertical_force(
         });
     }
     let mut z = 0.;
-    let mut eval = evaluate(p, z, SearchMode::ForceStart, &[], None)?;
+    let mut work = crate::module3::ContactWorkspace::new(1, 0);
+    let mut eval = evaluate(p, z, SearchMode::ForceStart, &[], None, &mut work)?;
     let mut iterates = vec![];
     let mut jump = false;
     let mut status = ZStatus::NoContact;
@@ -174,7 +175,14 @@ pub fn solve_vertical_force(
                 return Err(WheelRailError::HeightLimit);
             }
             z = x;
-            eval = evaluate(p, z, SearchMode::Force, &eval.position.patches, None)?;
+            eval = evaluate(
+                p,
+                z,
+                SearchMode::Force,
+                &eval.position.patches,
+                None,
+                &mut work,
+            )?;
             let force = eval.position.global_forces[2];
             let res = force - fz;
             table.add(z, res)?;

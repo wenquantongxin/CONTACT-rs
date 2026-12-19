@@ -19,6 +19,6 @@ pub struct SolverCounts {
     pub adhesion: usize,
     /// 最终滑动单元数。
     pub slip: usize,
-    /// SteadyGS 累计扫描数。
+    /// 被采用的切向内层迭代数。SteadyGS 计扫描次数，GDsteady 计梯度迭代；回退前的尝试见工作区统计。
     pub gs_iterations: usize,
 }

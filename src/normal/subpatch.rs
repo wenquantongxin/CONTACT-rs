@@ -1,4 +1,7 @@
-use super::{operators::NormalConvolution, NormalError, NormalProblem};
+use super::{
+    operators::{ConvolutionWorkspace, NormalConvolution},
+    NormalError, NormalProblem,
+};
 
 /// 合并子接触斑的法向相互作用（m_solvpn.f90:935–997）。
 #[derive(Clone, Copy, Debug)]
@@ -9,20 +12,28 @@ pub struct SubPatchInteraction<'a> {
     pub facsep: &'a [Vec<f64>],
 }
 
+#[derive(Default)]
+pub(super) struct MatVecWorkspace {
+    elastic: ConvolutionWorkspace,
+    source: Vec<f64>,
+    displacement: Vec<f64>,
+}
+
 pub(super) struct MatVec<'a> {
     pub elastic: NormalConvolution<'a>,
     weighted: Option<Weighted<'a>>,
 }
 struct Weighted<'a> {
     sub: SubPatchInteraction<'a>,
-    source: Vec<f64>,
-    displacement: Vec<f64>,
+    source: &'a mut [f64],
+    displacement: &'a mut [f64],
 }
 
 impl<'a> MatVec<'a> {
     pub fn new(
         problem: &NormalProblem<'a>,
         sub: Option<SubPatchInteraction<'a>>,
+        work: &'a mut MatVecWorkspace,
     ) -> Result<Self, NormalError> {
         let n = problem.h.len();
         let weighted = if let Some(sub) = sub {
@@ -39,16 +50,18 @@ impl<'a> MatVec<'a> {
             {
                 return Err(NormalError::InvalidSubpatch);
             }
+            work.source.resize(n, 0.);
+            work.displacement.resize(n, 0.);
             Some(Weighted {
                 sub,
-                source: vec![0.; n],
-                displacement: vec![0.; n],
+                source: &mut work.source,
+                displacement: &mut work.displacement,
             })
         } else {
             None
         };
         Ok(Self {
-            elastic: NormalConvolution::new(problem)?,
+            elastic: NormalConvolution::new(problem, &mut work.elastic)?,
             weighted,
         })
     }
@@ -69,7 +82,7 @@ impl<'a> MatVec<'a> {
                 *v = if label == ip + 1 { pressure } else { 0. };
             }
             self.elastic
-                .apply(targets.clone(), &w.source, &mut w.displacement)?;
+                .apply(targets.clone(), w.source, w.displacement)?;
             for i in targets.clone() {
                 let label = w.sub.label[i];
                 out[i] += if label == 0 || label == ip + 1 {

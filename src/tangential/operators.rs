@@ -119,7 +119,7 @@ pub(super) struct Kernel<'a> {
     pub npot: usize,
     pub my: usize,
     mx: usize,
-    rows: Vec<Range<usize>>,
+    pub(super) rows: Vec<Range<usize>>,
     pub modulus: f64,
     pub self_terms: Pair,
     pub fft: Option<ShiftFft>,

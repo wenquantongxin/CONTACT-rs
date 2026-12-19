@@ -1,7 +1,7 @@
 use super::super::search::{search, SearchMode};
 use super::{forces::Loads, initial, *};
 use crate::{
-    module3::{solve_grid, Mesh, Motion},
+    module3::{solve_grid, ContactWorkspace, Mesh, Motion},
     normal::{NormalControl, SubPatchInteraction, UniformGrid},
     tangential::Creepage,
 };
@@ -31,7 +31,16 @@ pub(super) struct Evaluation {
 pub fn solve_at_position(
     problem: &WheelRailProblem<'_>,
 ) -> Result<PositionSolution, WheelRailError> {
-    at_position(problem, None)
+    at_position(problem, None, &mut ContactWorkspace::new(1, 0))
+}
+
+/// 给定位姿，复用单斑算子及完全匹配的法向解。切向算法由工作区指定。
+/// 求解保持冷启动语义，不继承上次试算的切向初值。
+pub fn solve_at_position_with_workspace(
+    problem: &WheelRailProblem<'_>,
+    work: &mut ContactWorkspace,
+) -> Result<PositionSolution, WheelRailError> {
+    at_position(problem, None, work)
 }
 
 /// 搜索给定位置的真实斑，按库编号对每一斑指定法向力（N）。
@@ -44,28 +53,81 @@ pub fn solve_at_position_with_patch_forces(
     if forces.iter().any(|f| !f.is_finite() || *f <= 0.) {
         return Err(WheelRailError::InvalidInput);
     }
-    at_position(problem, Some(forces))
+    at_position(problem, Some(forces), &mut ContactWorkspace::new(1, 0))
 }
 
 fn at_position(
     problem: &WheelRailProblem<'_>,
     forces: Option<&[f64]>,
+    work: &mut ContactWorkspace,
 ) -> Result<PositionSolution, WheelRailError> {
     let problem = &problem.checked()?;
-    let mut out = evaluate(problem, problem.state.z, SearchMode::Position, &[], forces)?.position;
+    let mut out = evaluate(
+        problem,
+        problem.state.z,
+        SearchMode::Position,
+        &[],
+        forces,
+        work,
+    )?
+    .position;
     out.remove_empty();
     Ok(out)
 }
 
-pub(super) fn evaluate(
+/// 单个承载斑的动力学输出，坐标与 [`PatchSolution`] 相同。
+#[derive(Debug, Clone)]
+pub struct PatchLoads {
+    /// 法向力、两项切向力（N）和自旋力矩（N·mm）。
+    pub contact_forces: [f64; 4],
+    /// 初末划分与求解计数。
+    pub counts: SolverCounts,
+    /// 潜在网格边界上的接触单元数，非零时应复查网格范围。
+    pub edge_contacts: usize,
+}
+
+/// 给定位姿的轻量输出。收敛与回退计数见 [`ContactWorkspace::stats`]。
+#[derive(Debug, Clone)]
+pub struct PositionLoads {
+    /// 全部承载斑，顺序与 [`PositionSolution`] 相同。
+    pub patches: Vec<PatchLoads>,
+    /// 与 [`PositionSolution::global_forces`] 相同的四组力和力矩。
+    pub global_forces: [f64; 24],
+}
+
+/// 只求动力学所需的力、力矩和计数，省略储能卷积、磨耗与场量输出。
+/// 搜索、法向和稳态切向求解与 [`solve_at_position_with_workspace`] 完全相同。
+pub fn solve_at_position_loads(
+    problem: &WheelRailProblem<'_>,
+    work: &mut ContactWorkspace,
+) -> Result<PositionLoads, WheelRailError> {
+    let p = &problem.checked()?;
+    let (m, result, _) = locate(p, &p.state, SearchMode::Position)?;
+    let mut loads = Loads::default();
+    let mut patches = Vec::with_capacity(result.patches.len());
+    for patch in result.patches {
+        let solved = solve_patch(p, &p.state, &m, patch, None, None, work)?;
+        loads.add(&solved.loads);
+        if solved.grid.counts.contact > 0 || solved.contact_forces[0] > 0. {
+            patches.push(PatchLoads {
+                contact_forces: solved.contact_forces,
+                counts: solved.grid.counts,
+                edge_contacts: solved.grid.edge_contacts(),
+            });
+        }
+    }
+    Ok(PositionLoads {
+        patches,
+        global_forces: loads.output(&m, p.side),
+    })
+}
+
+fn locate(
     p: &WheelRailProblem<'_>,
-    z: f64,
+    state: &WheelsetState,
     mode: SearchMode,
-    previous: &[PatchSolution],
-    forces: Option<&[f64]>,
-) -> Result<Evaluation, WheelRailError> {
-    let state = WheelsetState { z, ..p.state };
-    let m = place(p.side, p.rail, p.wheel, &p.track, &p.wheelset, &state)?;
+) -> Result<(Placement, SearchResult, Vec<f64>), WheelRailError> {
+    let m = place(p.side, p.rail, p.wheel, &p.track, &p.wheelset, state)?;
     let (result, angles) = search(
         &m,
         p.side,
@@ -75,6 +137,19 @@ pub(super) fn evaluate(
         &p.search,
         mode,
     )?;
+    Ok((m, result, angles))
+}
+
+pub(super) fn evaluate(
+    p: &WheelRailProblem<'_>,
+    z: f64,
+    mode: SearchMode,
+    previous: &[PatchSolution],
+    forces: Option<&[f64]>,
+    work: &mut ContactWorkspace,
+) -> Result<Evaluation, WheelRailError> {
+    let state = WheelsetState { z, ..p.state };
+    let (m, result, angles) = locate(p, &state, mode)?;
     if forces.is_some_and(|f| f.len() != result.patches.len()) {
         return Err(WheelRailError::InvalidInput);
     }
@@ -92,14 +167,16 @@ pub(super) fn evaluate(
         };
         if mode != SearchMode::ForceStart {
             let old = initial::match_previous(&patch, previous);
-            let (sol, load, fs_rel) = solve_patch(p, &state, &m, patch, old, forces.map(|f| f[i]))?;
+            let solved = solve_patch(p, &state, &m, patch, old, forces.map(|f| f[i]), work)?;
+            loads.add(&solved.loads);
+            let fs_rel = solved.local_sign * solved.grid.sums.fs_rel;
+            let sol = solved.into_solution(&m, p.side)?;
             if sol.contact_forces[0] > 0. {
                 model.solved = Some((
                     sol.contact_forces[0] / sol.approach.max(1e-9).powf(1.5),
                     fs_rel,
                 ));
             }
-            loads.add(&load);
             patches.push(sol);
         }
         models.push(model);
@@ -135,14 +212,25 @@ fn mirror_rows<T>(field: &mut [T], mx: usize) {
     }
 }
 
-fn solve_patch(
+struct SolvedPatch<'w> {
+    patch: ContactPatch,
+    geom: PatchGeometry,
+    grid: crate::module3::SolvedGrid<'w>,
+    local_sign: f64,
+    mirror: bool,
+    loads: Loads,
+    contact_forces: [f64; 4],
+}
+
+fn solve_patch<'w>(
     p: &WheelRailProblem<'_>,
     state: &WheelsetState,
     m: &Placement,
     patch: ContactPatch,
     old: Option<&PatchSolution>,
     force: Option<f64>,
-) -> Result<(PatchSolution, Loads, f64), WheelRailError> {
+    work: &'w mut ContactWorkspace,
+) -> Result<SolvedPatch<'w>, WheelRailError> {
     let f = patch.frame;
     let mut geom = patch.geometry(m, p.rail, &p.wheelset, state, p.params.dqrel)?;
     geom.dq = f.dx;
@@ -207,8 +295,9 @@ fn solve_patch(
             [spin.x, spin.y]
         },
     };
-    let (mut result, sums) = solve_grid(mesh, control, motion, &settings, seed, sub)?;
-    let [fnorm, fx, fy, mz] = result.contact_forces;
+    let grid = solve_grid(mesh, control, motion, &settings, seed, sub, work)?;
+    let sums = &grid.sums;
+    let [fnorm, fx, fy, mz] = sums.force;
     let [mx, my, _] = sums.torque;
     let loads = Loads::new(
         m,
@@ -216,58 +305,86 @@ fn solve_patch(
         Vec3::new(fx, local_sign * fy, fnorm),
         Vec3::new(local_sign * mx, my, local_sign * mz),
     );
-    let center =
-        reference.point_to_global(Vec3::new(sums.center[0], local_sign * sums.center[1], 0.));
-    let mut location = patch.contact_location(m);
-    location[14..17].copy_from_slice(&[center.x, sign * center.y, center.z]);
-    location[17..20].fill(0.);
-    if mirror {
-        for field in [
-            &mut result.h,
-            &mut result.pn,
-            &mut result.px,
-            &mut result.py,
-            &mut result.sx,
-            &mut result.sy,
-            &mut result.wx,
-            &mut result.wy,
-        ] {
-            mirror_rows(field, f.mx);
-        }
-        mirror_rows(&mut result.eldiv, f.mx);
-        for v in result
-            .py
-            .iter_mut()
-            .chain(&mut result.sy)
-            .chain(&mut result.wy)
-        {
-            *v = -*v;
-        }
-        result.wear.mirror_rows(f.yc1, f.dy);
-    }
-    geom.h = result.h;
-    let sol = PatchSolution {
+    Ok(SolvedPatch {
         patch,
-        geometry: geom,
-        approach: result.pen,
-        pn: result.pn,
-        px: result.px,
-        py: result.py,
-        sx: result.sx,
-        sy: result.sy,
-        wx: result.wx,
-        wy: result.wy,
-        eldiv: result.eldiv,
+        geom,
+        grid,
+        local_sign,
+        mirror,
+        loads,
         contact_forces: [fnorm, fx, output_sign * fy, output_sign * mz],
-        global_forces: loads.output(m, p.side),
-        location,
-        areas: result.areas,
-        pmax: result.pmax,
-        ptmax: result.ptmax,
-        elastic_energy: result.elastic_energy,
-        frictional_power: result.frictional_power,
-        wear: result.wear,
-        counts: result.counts,
-    };
-    Ok((sol, loads, local_sign * sums.fs_rel))
+    })
+}
+
+impl SolvedPatch<'_> {
+    fn into_solution(self, m: &Placement, side: Side) -> Result<PatchSolution, WheelRailError> {
+        let Self {
+            patch,
+            mut geom,
+            grid,
+            local_sign,
+            mirror,
+            loads,
+            contact_forces,
+        } = self;
+        let sign = side.sign();
+        let f = patch.frame;
+        let reference = patch.reference();
+        let sums = &grid.sums;
+        let center =
+            reference.point_to_global(Vec3::new(sums.center[0], local_sign * sums.center[1], 0.));
+        let mut location = patch.contact_location(m);
+        location[14..17].copy_from_slice(&[center.x, sign * center.y, center.z]);
+        location[17..20].fill(0.);
+        let mut result = grid.into_patch()?;
+        if mirror {
+            for field in [
+                &mut result.h,
+                &mut result.pn,
+                &mut result.px,
+                &mut result.py,
+                &mut result.sx,
+                &mut result.sy,
+                &mut result.wx,
+                &mut result.wy,
+            ] {
+                mirror_rows(field, f.mx);
+            }
+            mirror_rows(&mut result.eldiv, f.mx);
+            for v in result
+                .py
+                .iter_mut()
+                .chain(&mut result.sy)
+                .chain(&mut result.wy)
+            {
+                *v = -*v;
+            }
+            result.wear.mirror_rows(f.yc1, f.dy);
+        }
+        geom.h = result.h;
+        let sol = PatchSolution {
+            patch,
+            geometry: geom,
+            approach: result.pen,
+            pn: result.pn,
+            px: result.px,
+            py: result.py,
+            sx: result.sx,
+            sy: result.sy,
+            wx: result.wx,
+            wy: result.wy,
+            eldiv: result.eldiv,
+            contact_forces,
+            global_forces: loads.output(m, side),
+            location,
+            areas: result.areas,
+            pmax: result.pmax,
+            ptmax: result.ptmax,
+            elastic_energy: result.elastic_energy,
+            frictional_power: result.frictional_power,
+            wear: result.wear,
+            counts: result.counts,
+        };
+        Ok(sol)
+    }
 }

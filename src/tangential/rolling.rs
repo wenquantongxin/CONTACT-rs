@@ -1,6 +1,7 @@
 use super::operators::{validate, ContactData, Kernel};
 use super::solve::{check_outer, Fields};
 use super::sweep::{Direction, Sweep};
+use super::{gd::Gradient, Convolution, GdFft, GdStats, RollingAlgorithm};
 use super::{ElementState, Pair, TangentialError, TangentialSolution};
 use crate::influence::InfluenceMatrix;
 use crate::normal::UniformGrid;
@@ -39,10 +40,10 @@ impl RollingRhs {
     }
 }
 
-/// 稳态滚动 SteadyGS 和外层 TANG 的迭代参数（`m_solvpt.f90:2450,2638–2640`）。
+/// 稳态滚动 SteadyGS、GDsteady 和外层 TANG 的迭代参数（`m_solvpt.f90:2450,2638–2640`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SteadyRollingSolverParams {
-    /// 单次 SteadyGS 调用的扫描上限。
+    /// 单次 SteadyGS 扫描或 GDsteady 迭代的次数上限。两者各自计数。
     pub maxgs: usize,
     /// 外层 TANG 轮数上限。
     pub maxin: usize,
@@ -88,7 +89,7 @@ pub struct SteadyRollingProblem<'a> {
     pub solver: SteadyRollingSolverParams,
 }
 
-/// SteadyGS 接续上次计算的初值（m_sdis.f90:724–751、m_solvpt.f90:2402–2417）。
+/// 稳态滚动接续上次计算的初值（m_sdis.f90:724–751、m_solvpt.f90:2402–2417）。
 #[derive(Clone, Copy, Debug)]
 pub struct SteadyRollingInitial<'a> {
     /// 单元状态，须与法向解给出的接触集一致。
@@ -116,10 +117,42 @@ pub fn solve_steady_rolling_from(
     Ok(steady_rolling_with_work(p, Some(initial))?.0)
 }
 
-pub(crate) fn steady_rolling_with_work(
+/// 选择稳态求解算法，可提供初值。GDsteady 要求尾缘和前缘均有护带。
+/// 尾缘接触按既有接口报错，前缘接触或反向滚动直接使用 SteadyGS。
+/// 停滞时从当前面力和划分继续 SteadyGS，数值失败则从本轮入口初值重试。
+/// [`GdStats`] 在调用间累加，`history` 和 `inner_iterations` 只计入每轮最终采用的求解器。
+pub fn solve_steady_rolling_with_algorithm(
+    p: &SteadyRollingProblem<'_>,
+    initial: Option<&SteadyRollingInitial<'_>>,
+    algorithm: RollingAlgorithm,
+    stats: &mut GdStats,
+) -> Result<TangentialSolution, TangentialError> {
+    Ok(steady_rolling_algorithm(p, initial, algorithm, stats, &mut None)?.0)
+}
+
+fn steady_rolling_with_work(
     p: &SteadyRollingProblem<'_>,
     initial: Option<&SteadyRollingInitial<'_>>,
 ) -> Result<(TangentialSolution, f64), TangentialError> {
+    steady_rolling_algorithm(
+        p,
+        initial,
+        RollingAlgorithm::SteadyGs,
+        &mut GdStats::default(),
+        &mut None,
+    )
+}
+
+pub(crate) fn steady_rolling_algorithm(
+    p: &SteadyRollingProblem<'_>,
+    initial: Option<&SteadyRollingInitial<'_>>,
+    algorithm: RollingAlgorithm,
+    stats: &mut GdStats,
+    fft: &mut Option<GdFft>,
+) -> Result<(TangentialSolution, f64), TangentialError> {
+    if let RollingAlgorithm::GdSteady(gd) = algorithm {
+        gd.validate()?;
+    }
     let data = ContactData::from(p);
     let c = p.creepage;
     let params = p.solver;
@@ -176,10 +209,46 @@ pub(crate) fn steady_rolling_with_work(
             fields.traction[j] = [v.px[i], v.py[i]];
         }
     }
-    let sweep = Sweep::new(p, &kernel, dir);
+    let mut gradient = match algorithm {
+        RollingAlgorithm::SteadyGs => None,
+        RollingAlgorithm::GdSteady(gd) => {
+            if dir != Direction::Forward
+                || p.in_contact
+                    .chunks_exact(p.grid.mx)
+                    .any(|row| row[p.grid.mx - 1])
+            {
+                stats.unsupported += 1;
+                stats.fallbacks += 1;
+                None
+            } else {
+                let work = if gd.convolution == Convolution::Fft {
+                    GdFft::prepare(fft, p, &kernel)?;
+                    fft.as_mut()
+                } else {
+                    None
+                };
+                Some(Gradient {
+                    problem: p,
+                    kernel: &kernel,
+                    params: gd,
+                    stats,
+                    fft: work,
+                })
+            }
+        }
+    };
+    let mut sweep = None;
     let mut diverged = false;
     for call in 1..=params.maxin {
-        let stop = sweep.run(&kernel, &mut fields, params, call, &mut sol.history);
+        let gd_stop = gradient
+            .as_mut()
+            .and_then(|g| g.run(&mut fields, call, &mut sol.history));
+        let used_gd = gd_stop.is_some();
+        let stop = gd_stop.unwrap_or_else(|| {
+            sweep
+                .get_or_insert_with(|| Sweep::new(p, &kernel, dir))
+                .run(&kernel, &mut fields, params, call, &mut sol.history)
+        });
         diverged |= stop.info == 3;
         let ready = check_outer(
             &kernel,
@@ -191,7 +260,8 @@ pub(crate) fn steady_rolling_with_work(
         );
         sol.err = stop.dif;
         sol.tang_iterations = call;
-        sol.converged = ready && stop.dif < stop.difid && !diverged;
+        sol.converged =
+            ready && (stop.dif < stop.difid || (used_gd && stop.dif == stop.difid)) && !diverged;
         if ready {
             break;
         }

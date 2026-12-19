@@ -115,7 +115,8 @@ fn both_convolutions_include_sources_outside_the_target_set_on_a_larger_matrix()
     let targets = [1, 9, 11];
     for method in [Convolution::Direct, Convolution::Fft] {
         p.solver.convolution = method;
-        let mut k = NormalConvolution::new(&p).unwrap();
+        let mut work = super::operators::ConvolutionWorkspace::default();
+        let mut k = NormalConvolution::new(&p, &mut work).unwrap();
         let mut out = [72.0; 12];
         k.apply(targets.into_iter(), &v, &mut out).unwrap();
         for i in 0..12 {
@@ -351,7 +352,8 @@ fn subpatch_matvec_weights_follow_source_rows_and_ignore_exterior_sources() {
     let pressure = [1., 999., 2., 3., 4., 999., 999., 5., 6., 7., 999., 8.];
     for conv in [Convolution::Direct, Convolution::Fft] {
         p.solver.convolution = conv;
-        let mut kernel = super::subpatch::MatVec::new(&p, Some(sub)).unwrap();
+        let mut work = super::subpatch::MatVecWorkspace::default();
+        let mut kernel = super::subpatch::MatVec::new(&p, Some(sub), &mut work).unwrap();
         let mut out = [-1.; 12];
         kernel.apply(0..12, &pressure, &mut out).unwrap();
         for (i, &target) in labels.iter().enumerate() {
@@ -380,4 +382,133 @@ fn subpatch_matvec_weights_follow_source_rows_and_ignore_exterior_sources() {
         solve_normal_subpatches(&p, &invalid),
         Err(NormalError::InvalidSubpatch)
     );
+}
+
+#[test]
+fn reused_workspace_restarts_the_active_set_and_cg_direction() {
+    let m = matrix(GRID, 0., 0.);
+    let h: Vec<_> = (0..12).map(|i| (i as f64 - 5.).abs() * 0.05).collect();
+    let mut p = problem(GRID, &m, &h, NormalControl::Penetration(0.1));
+    let mut work = NormalWorkspace::default();
+    let weights = [vec![1., 0.25], vec![0.75, 1.]];
+    let sub = SubPatchInteraction {
+        label: &[1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2],
+        facsep: &weights,
+    };
+    let initial = InitialState {
+        in_contact: &[true; 12],
+        pressure: &[0.3; 12],
+    };
+    for i in [0, 1, 2, 3, 4, 5, 0] {
+        p.solver.maxcg = if i == 1 { 1 } else { 150 };
+        p.solver.preconditioner = if i == 4 {
+            Preconditioner::None
+        } else {
+            Preconditioner::Fft
+        };
+        p.solver.convolution = if i == 3 {
+            Convolution::Direct
+        } else {
+            Convolution::Fft
+        };
+        p.initial = (i % 2 == 1).then_some(initial);
+        p.control = match i {
+            2 => NormalControl::Penetration(-1.),
+            3 => NormalControl::Force(4.),
+            _ => NormalControl::Penetration(0.1),
+        };
+        let sub = (i >= 4).then_some(sub);
+        let mut slip = [true; 12];
+        let mut fresh_slip = slip;
+        let got = solve_with_workspace(&p, sub, Some(&mut slip), &mut work).unwrap();
+        let want = solve_with_workspace(
+            &p,
+            sub,
+            Some(&mut fresh_slip),
+            &mut NormalWorkspace::default(),
+        )
+        .unwrap();
+        assert_eq!(slip, fresh_slip);
+        assert_eq!(got.in_contact, want.in_contact);
+        assert_eq!(got.iterations, want.iterations);
+        assert_eq!(got.converged, want.converged);
+        let bits = |s: &NormalSolution| {
+            s.pressure
+                .iter()
+                .copied()
+                .chain([s.pen, s.fn_total, s.err])
+                .map(f64::to_bits)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bits(&got), bits(&want));
+    }
+}
+
+#[test]
+fn shifted_fft_windows_share_spectra_but_not_sources() {
+    use super::spectral::NormalFft;
+    use crate::influence::{fft_preconditioner, Window};
+    let grid = UniformGrid {
+        mx: 19,
+        my: 17,
+        ..GRID
+    };
+    let (mx, my) = (grid.mx, grid.my);
+    let m = matrix(grid, 0.17, -0.14);
+    let inverse = fft_preconditioner(&m, 4.).unwrap();
+    let mut fft = NormalFft::new(mx, my, 0.25);
+    // 首两窗的起点和矩形尺寸均不同，补零后均为 16 × 16。
+    // 之后穿插全网格、另一种局部尺寸；复查原窗口与全零源。
+    for (x, y, width, height) in [
+        (2, 2, 5, 7),
+        (9, 6, 6, 8),
+        (0, 0, mx, my),
+        (3, 1, 8, 9),
+        (2, 2, 5, 7),
+    ] {
+        let targets: Vec<_> = (y..y + height)
+            .flat_map(|iy| (x..x + width).map(move |ix| iy * mx + ix))
+            .collect();
+        let win = Window::enclosing(mx, my, targets.iter().copied()).unwrap();
+        if width <= 6 {
+            assert_eq!((win.width, win.height), (width + 2, height));
+            assert_eq!(win.shape(), (16, 16));
+        }
+        for (op, is_inverse) in [(&m, false), (&inverse, true)] {
+            let mut input = vec![0.; mx * my];
+            for &i in &targets {
+                input[i] = ((i * 17 % 41) as f64 - 20.) / 8.;
+            }
+            for zero in [false, true] {
+                if zero {
+                    input.fill(0.);
+                }
+                let mut got = vec![-1.; mx * my];
+                let mut want = got.clone();
+                fft.apply(op, is_inverse, targets.iter().copied(), &input, &mut got)
+                    .unwrap();
+                NormalFft::new(mx, my, 0.25)
+                    .apply(op, is_inverse, targets.iter().copied(), &input, &mut want)
+                    .unwrap();
+                assert!(got
+                    .iter()
+                    .zip(want)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                // 用独立的物理偏移求和排除两条 FFT 路径共有的环绕错误。
+                for &i in &targets {
+                    let (mut sum, mut scale) = (0., 0.);
+                    for &j in &targets {
+                        let dx = (i % mx) as isize - (j % mx) as isize;
+                        let dy = (i / mx) as isize - (j / mx) as isize;
+                        let term = op.get(dx, dy, 3, 3) * input[j] * 0.25;
+                        sum += term;
+                        scale += term.abs();
+                    }
+                    assert!(
+                        (got[i] - sum).abs() <= (targets.len() as f64 + 4.) * f64::EPSILON * scale
+                    );
+                }
+            }
+        }
+    }
 }

@@ -16,8 +16,9 @@ pub use search::{
     SearchResult,
 };
 pub use solve::{
-    solve_at_position, solve_at_position_with_patch_forces, solve_vertical_force, BrentBranch,
-    Module1Params, PatchSolution, PositionSolution, PowerLawTerm, SolverCounts,
+    solve_at_position, solve_at_position_loads, solve_at_position_with_patch_forces,
+    solve_at_position_with_workspace, solve_vertical_force, BrentBranch, Module1Params, PatchLoads,
+    PatchSolution, PositionLoads, PositionSolution, PowerLawTerm, SolverCounts,
     VerticalForceSolution, WheelRailError, WheelRailProblem, ZIterate, ZStatus, ZStep,
 };
 #[cfg(test)]

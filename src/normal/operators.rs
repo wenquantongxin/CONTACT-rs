@@ -55,43 +55,59 @@ pub(super) fn validate(problem: &NormalProblem<'_>) -> Result<(), NormalError> {
     Ok(())
 }
 
+/// 固定影响系数上的直接求和下标和两类 FFT 频谱。
+#[derive(Default)]
+pub(super) struct ConvolutionWorkspace {
+    offsets: Vec<usize>,
+    fft: Option<NormalFft>,
+}
+
 /// 法向平移卷积，对应 `m_aijpj.f90:194–209,235–237,426–448`。
 pub(super) struct NormalConvolution<'a> {
     matrix: &'a InfluenceMatrix,
-    fft: Option<NormalFft>,
+    fft: Option<&'a mut NormalFft>,
     center: usize,
-    offsets: Vec<usize>,
+    offsets: &'a [usize],
     inverse_modulus: f64,
 }
 
 impl<'a> NormalConvolution<'a> {
-    pub(super) fn new(problem: &NormalProblem<'a>) -> Result<Self, NormalError> {
+    pub(super) fn new(
+        problem: &NormalProblem<'a>,
+        work: &'a mut ConvolutionWorkspace,
+    ) -> Result<Self, NormalError> {
         let matrix = problem.influence;
         let grid = problem.grid;
         let stride = 2 * matrix.mx();
         let coefficients = matrix.normal_block();
         let center = matrix.mx() + stride * matrix.my();
-        // 只检验当前计算网格能访问的法向偏移。切向耦合的原点奇异与本问题无关。
-        let left = matrix.mx() - (grid.mx - 1);
-        for y in matrix.my() - (grid.my - 1)..matrix.my() + grid.my {
-            let start = y * stride + left;
-            if coefficients[start..start + 2 * grid.mx - 1]
-                .iter()
-                .any(|v| !v.is_finite())
-            {
-                return Err(NormalError::NonFiniteInput);
+        if work.offsets.is_empty() {
+            // 只检验当前计算网格能访问的法向偏移。切向耦合的原点奇异与本问题无关。
+            let left = matrix.mx() - (grid.mx - 1);
+            for y in matrix.my() - (grid.my - 1)..matrix.my() + grid.my {
+                let start = y * stride + left;
+                if coefficients[start..start + 2 * grid.mx - 1]
+                    .iter()
+                    .any(|v| !v.is_finite())
+                {
+                    return Err(NormalError::NonFiniteInput);
+                }
             }
+            work.offsets = (0..problem.h.len())
+                .map(|i| (i / grid.mx) * stride + i % grid.mx)
+                .collect();
         }
-        let offsets = (0..problem.h.len())
-            .map(|i| (i / grid.mx) * stride + i % grid.mx)
-            .collect();
+        let inverse_modulus = 1.0 / problem.shear_modulus;
+        let fft = (problem.solver.convolution == Convolution::Fft).then(|| {
+            work.fft
+                .get_or_insert_with(|| NormalFft::new(grid.mx, grid.my, inverse_modulus))
+        });
         Ok(Self {
             matrix,
-            fft: (problem.solver.convolution == Convolution::Fft)
-                .then(|| NormalFft::new(grid.mx, grid.my, 1.0 / problem.shear_modulus)),
+            fft,
             center,
-            offsets,
-            inverse_modulus: 1.0 / problem.shear_modulus,
+            offsets: &work.offsets,
+            inverse_modulus,
         })
     }
 

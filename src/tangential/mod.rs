@@ -1,5 +1,5 @@
-//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS）切向接触问题。采用常数库仑摩擦，
-//! 对应 `m_stang.f90:369–517` 的 TANG 循环及 `m_solvpt.f90:1342–1943,2326–2755`。
+//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS 或 GDsteady）切向接触问题。采用常数库仑摩擦，
+//! 对应 `m_stang.f90:369–517` 的 TANG 循环、`m_solvpt.f90:1342–1943,2326–2755` 和 `gdsteady.f90`。
 
 use crate::influence::{Convolution, InfluenceMatrix};
 use crate::normal::{Preconditioner, UniformGrid};
@@ -7,15 +7,19 @@ use std::fmt;
 
 mod cg;
 mod element;
+mod gd;
+mod gd_fft;
+pub use gd::{GdParams, GdProjection, GdStats, RollingAlgorithm};
+pub(crate) use gd_fft::GdFft;
 mod operators;
 mod rolling;
 mod spectral;
 mod sweep;
 pub use rolling::{
-    solve_steady_rolling, solve_steady_rolling_from, Creepage, SteadyRollingInitial,
-    SteadyRollingProblem, SteadyRollingSolverParams,
+    solve_steady_rolling, solve_steady_rolling_from, solve_steady_rolling_with_algorithm, Creepage,
+    SteadyRollingInitial, SteadyRollingProblem, SteadyRollingSolverParams,
 };
-pub(crate) use rolling::{steady_rolling_with_work, RollingRhs};
+pub(crate) use rolling::{steady_rolling_algorithm, RollingRhs};
 mod solve;
 pub use solve::solve_shift;
 
@@ -98,7 +102,7 @@ pub enum ElementState {
     Slip,
 }
 
-/// 一次 TangCG 迭代或 SteadyGS 扫描结束后的统计量（`m_solvpt.f90:1813–1823,2638–2669`）。
+/// 一次 TangCG、GDsteady 迭代或 SteadyGS 扫描结束后的统计量（`m_solvpt.f90:1813–1823,2638–2669`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TangentialIteration {
     /// 从 1 起的 TANG 轮次。

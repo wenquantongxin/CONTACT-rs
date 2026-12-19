@@ -11,8 +11,8 @@ mod subpatch;
 pub use estimate::{estimate_initial_contact, ContactEstimate};
 pub use subpatch::SubPatchInteraction;
 mod solve;
-pub(crate) use solve::solve_with_slip;
 pub use solve::{solve_normal, solve_normal_subpatches};
+pub(crate) use solve::{solve_with_workspace, NormalWorkspace};
 
 /// 潜在接触区的均匀网格（`m_snorm.f90:59–60`）。单元下标为 `ix + mx * iy`。
 #[derive(Clone, Copy, Debug, PartialEq)]

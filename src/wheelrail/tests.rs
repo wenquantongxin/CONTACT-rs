@@ -302,3 +302,94 @@ fn zero_vertical_force_and_a_lateral_miss_return_without_a_brent_table() {
         assert_eq!(out.solution.global_forces, [0.; 24]);
     }
 }
+
+#[test]
+fn position_loads_match_full_output_for_left_and_merged_right_patch() {
+    use crate::module3::ContactWorkspace;
+    use crate::profile::{read_simpack_file, ProfileOptions};
+    let load = |file: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/wr_profile/profiles")
+            .join(file);
+        read_simpack_file(&path, &ProfileOptions::default()).unwrap()
+    };
+    let rail = load("MBench_UIC60_v3.prr");
+    let wheel = load("MBench_S1002_v3.prw");
+    // Manchester A-2.2，L01 与含 IPLAN=4 子斑的 R11。
+    let mut w = ContactWorkspace::default();
+    for (side, y, yaw, roll, vpitch, z) in [
+        (Side::Left, 0., 0., 0., -4.3481181, 0.198092170804673),
+        (
+            Side::Right,
+            5.,
+            0.012,
+            -0.0003554,
+            -4.3353637,
+            0.001519286262634645,
+        ),
+    ] {
+        let p = WheelRailProblem {
+            side,
+            rail: &rail,
+            wheel: &wheel,
+            track: TrackParams {
+                gauge_height: 14.,
+                track_gauge: 1435.,
+                ..track()
+            },
+            wheelset: WheelsetParams {
+                flange_back_dist: 1360.,
+                flange_back_pos: -70.,
+                nominal_radius: 460.,
+            },
+            state: WheelsetState {
+                y,
+                yaw,
+                roll,
+                vpitch,
+                z,
+                vs: 2000.,
+                ..Default::default()
+            },
+            search: SearchParams {
+                dx: 0.2,
+                ds: 0.2,
+                a_sep: std::f64::consts::FRAC_PI_2,
+                d_sep: 8.,
+                d_comb: 4.,
+                d_turn: None,
+                g_miss: -1.,
+                npot_max: 20000,
+            },
+            params: Module1Params {
+                shear_modulus: 82_000.,
+                poisson: 0.28,
+                fstat: 0.3,
+                fkin: 0.3,
+                maxgs: 999,
+                maxin: 100,
+                maxnr: 30,
+                maxout: 1,
+                eps: 1e-5,
+                dqrel: 1.,
+            },
+        };
+        w.reset_stats();
+        let full = solve_at_position_with_workspace(&p, &mut w).unwrap();
+        let compact = solve_at_position_loads(&p, &mut w).unwrap();
+        assert_eq!(
+            full.global_forces.map(f64::to_bits),
+            compact.global_forces.map(f64::to_bits)
+        );
+        assert_eq!(full.patches.len(), 1);
+        assert_eq!(compact.patches.len(), 1);
+        assert_eq!(full.patches[0].counts, compact.patches[0].counts);
+        assert_eq!(
+            full.patches[0].contact_forces.map(f64::to_bits),
+            compact.patches[0].contact_forces.map(f64::to_bits)
+        );
+        let merged = full.patches[0].patch.planform.is_some();
+        assert_eq!(merged, side == Side::Right);
+        assert_eq!(w.stats().normal_hits, usize::from(!merged));
+    }
+}

@@ -1,11 +1,10 @@
 use super::{geometry::Prepared, output, *};
-use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
 use crate::normal::{
-    estimate_initial_contact, solve_with_slip, ContactEstimate, InitialState, NormalError,
-    NormalProblem, SolverParams, SubPatchInteraction,
+    estimate_initial_contact, ContactEstimate, InitialState, NormalError, NormalProblem,
+    SolverParams, SubPatchInteraction,
 };
 use crate::tangential::{
-    steady_rolling_with_work, ElementState, SteadyRollingInitial, SteadyRollingProblem,
+    steady_rolling_algorithm, ElementState, SteadyRollingInitial, SteadyRollingProblem,
     SteadyRollingSolverParams,
 };
 
@@ -111,6 +110,14 @@ impl Seed {
 /// 给定法向力和 Hertz 压入量须为有限正数。显式网格可指定使两体分离的压入量。
 /// 尾缘列有接触时返回 [`TangentialError::TrailingEdgeContact`]（m_stang.f90:131–217）。
 pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
+    solve_patch_with_workspace(p, &mut ContactWorkspace::new(1, 0))
+}
+
+/// 与 [`solve_patch`] 相同的组装与输出，使用调用方保留的工作区及其切向算法。
+pub fn solve_patch_with_workspace(
+    p: &PatchProblem<'_>,
+    work: &mut ContactWorkspace,
+) -> Result<PatchResult, PatchError> {
     let solver = SteadyRollingSolverParams {
         maxgs: p.maxgs,
         maxin: p.maxin,
@@ -148,40 +155,39 @@ pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
         veloc: p.veloc.abs().max(1e-9),
         spin: [0.; 2],
     };
-    let (mut out, _) = solve_grid(prep.mesh, prep.control, motion, &settings, prep.seed, None)?;
+    let mut out = solve_grid(
+        prep.mesh,
+        prep.control,
+        motion,
+        &settings,
+        prep.seed,
+        None,
+        work,
+    )?
+    .into_patch()?;
     out.hertz = prep.hertz;
     Ok(out)
 }
 
 /// 两个模块共用的 panprc、soutpt 路径，区分初值以及 IPLAN 子斑相互作用。
-pub(crate) fn solve_grid(
+pub(crate) fn solve_grid<'w>(
     mesh: Mesh,
     control: NormalControl,
     motion: Motion,
     s: &Settings,
     mut seed: Seed,
     sub: Option<SubPatchInteraction<'_>>,
-) -> Result<(PatchResult, output::Integrals), PatchError> {
+    work: &'w mut ContactWorkspace,
+) -> Result<SolvedGrid<'w>, PatchError> {
     let grid = mesh.grid;
-    let elastic = elastic_piecewise_constant(
-        ElasticParams {
-            ak: 0.,
-            nu: s.poisson,
-        },
-        GridSpec {
-            mx: grid.mx,
-            my: grid.my,
-            dx: grid.dx,
-            dy: grid.dy,
-            xshift: 0.,
-            yshift: 0.,
-        },
-    )?;
+    let algorithm = work.algorithm;
+    let (entry, stats) = work.acquire(grid, s)?;
+    let elastic = &entry.elastic;
     let contact0 = seed.mask.iter().filter(|&&v| v).count();
     let norm = NormalProblem {
         grid,
         h: &mesh.h,
-        influence: &elastic,
+        influence: elastic,
         shear_modulus: s.shear_modulus,
         control,
         solver: SolverParams {
@@ -194,7 +200,7 @@ pub(crate) fn solve_grid(
             pressure: &seed.pn,
         }),
     };
-    let n = solve_with_slip(&norm, sub, Some(&mut seed.slip))?;
+    let n = entry.normal.solve(&norm, sub, &mut seed.slip, stats)?;
     let mut slip0 = 0;
     let mut contact = 0;
     let initial_state = n
@@ -221,7 +227,7 @@ pub(crate) fn solve_grid(
         grid,
         x0: mesh.xc1 - motion.spin[0],
         y0: mesh.yc1 - motion.spin[1],
-        influence: &elastic,
+        influence: elastic,
         shear_modulus: s.shear_modulus,
         normal_pressure: &n.pressure,
         in_contact: &n.in_contact,
@@ -230,28 +236,20 @@ pub(crate) fn solve_grid(
         chi: motion.chi,
         solver: s.solver,
     };
-    let (t, slip_work) = steady_rolling_with_work(
+    let (t, slip_work) = steady_rolling_algorithm(
         &roll,
         Some(&SteadyRollingInitial {
             state: &initial_state,
             px: &seed.px,
             py: &seed.py,
         }),
+        algorithm,
+        &mut stats.gd,
+        &mut entry.gd,
     )?;
-    let eldiv: Vec<_> = t
-        .state
-        .iter()
-        .map(|s| match s {
-            ElementState::Exterior => 0,
-            ElementState::Adhesion => 1,
-            ElementState::Slip => 2,
-        })
-        .collect();
-    let slip = eldiv.iter().filter(|&&s| s == 2).count();
-    let area = grid.dx * grid.dy;
+    stats.tangential_unconverged += usize::from(!t.converged);
+    let slip = t.state.iter().filter(|&&s| s == ElementState::Slip).count();
     let npot = mesh.h.len();
-    // cntc_getContactPatchAreas 先将单元数转为默认 REAL（contact_addon.f90:5517–5519）。
-    let patch_area = |n: usize| f64::from(n as f32) * area;
     let counts = SolverCounts {
         contact0,
         exterior0: npot - contact0,
@@ -265,11 +263,84 @@ pub(crate) fn solve_grid(
         gs_iterations: t.inner_iterations,
     };
     let sums = output::integrate(&mesh, s, &n, &t);
-    let fields = output::surface(&mesh, &motion, &t);
-    let elastic_energy = output::energy(&elastic, s.shear_modulus, &n, &t)?;
-    let pmax = n.pressure.iter().fold(0f64, |a, v| a.max(v.abs()));
-    Ok((
-        PatchResult {
+    Ok(SolvedGrid {
+        mesh,
+        motion,
+        normal: n,
+        tangential: t,
+        counts,
+        sums,
+        slip_work,
+        elastic,
+        shear_modulus: s.shear_modulus,
+        energy: &mut entry.energy,
+    })
+}
+
+// 先完成所有决定力和力矩的计算。请求完整场时才做储能的三分量卷积和磨耗积分。
+pub(crate) struct SolvedGrid<'w> {
+    mesh: Mesh,
+    motion: Motion,
+    normal: crate::normal::NormalSolution,
+    tangential: crate::tangential::TangentialSolution,
+    pub counts: SolverCounts,
+    pub sums: output::Integrals,
+    slip_work: f64,
+    elastic: &'w crate::influence::InfluenceMatrix,
+    shear_modulus: f64,
+    energy: &'w mut Option<output::Energy>,
+}
+
+impl SolvedGrid<'_> {
+    pub fn edge_contacts(&self) -> usize {
+        let g = self.mesh.grid;
+        self.normal
+            .in_contact
+            .iter()
+            .enumerate()
+            .filter(|&(i, &inside)| {
+                inside
+                    && (i % g.mx == 0
+                        || i % g.mx + 1 == g.mx
+                        || i / g.mx == 0
+                        || i / g.mx + 1 == g.my)
+            })
+            .count()
+    }
+
+    pub fn into_patch(self) -> Result<PatchResult, PatchError> {
+        let Self {
+            mesh,
+            motion,
+            normal: n,
+            tangential: t,
+            counts,
+            sums,
+            slip_work,
+            elastic,
+            shear_modulus,
+            energy,
+        } = self;
+        let grid = mesh.grid;
+        let contact = counts.contact;
+        let slip = counts.slip;
+        let eldiv: Vec<_> = t
+            .state
+            .iter()
+            .map(|s| match s {
+                ElementState::Exterior => 0,
+                ElementState::Adhesion => 1,
+                ElementState::Slip => 2,
+            })
+            .collect();
+        let area = grid.dx * grid.dy;
+
+        // cntc_getContactPatchAreas 先将单元数转为默认 REAL（contact_addon.f90:5517–5519）。
+        let patch_area = |n: usize| f64::from(n as f32) * area;
+        let fields = output::surface(&mesh, &motion, &t);
+        let elastic_energy = output::energy(elastic, shear_modulus, &n, &t, energy)?;
+        let pmax = n.pressure.iter().fold(0f64, |a, v| a.max(v.abs()));
+        Ok(PatchResult {
             grid,
             xc1: mesh.xc1,
             yc1: mesh.yc1,
@@ -296,7 +367,6 @@ pub(crate) fn solve_grid(
             frictional_power: area * slip_work / (1e3 * (grid.dx / motion.veloc.max(1e-10))),
             wear: fields.wear,
             counts,
-        },
-        sums,
-    ))
+        })
+    }
 }

@@ -256,3 +256,127 @@ fn an_explicit_cold_start_reproduces_the_sweep_and_a_warm_start_reuses_slip() {
         Err(TangentialError::InvalidInitialState)
     );
 }
+
+#[test]
+fn gd_zero_creep_and_unsupported_directions() {
+    let m = matrix(4, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[0., 1., 1., 1.], &[false, true, true, false]);
+    let mut stats = GdStats::default();
+    let gd = RollingAlgorithm::GdSteady(GdParams::performance());
+    let zero = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+    assert!(zero.converged);
+    assert_eq!((zero.fx, zero.fy, zero.mz), (0., 0., 0.));
+    assert_eq!((stats.calls, stats.products, stats.iterations), (1, 1, 0));
+    let bad = RollingAlgorithm::GdSteady(GdParams {
+        projection: GdProjection::Down(0),
+        ..Default::default()
+    });
+    assert_eq!(
+        solve_steady_rolling_with_algorithm(&p, None, bad, &mut stats),
+        Err(TangentialError::InvalidSolverParams)
+    );
+    p.creepage.cksi = 0.001;
+    p.chi = PI;
+    assert_eq!(
+        solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats),
+        solve_steady_rolling(&p)
+    );
+    p.chi = 0.;
+    p.in_contact = &[false, true, true, true];
+    assert_eq!(
+        solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats),
+        solve_steady_rolling(&p)
+    );
+    assert_eq!((stats.calls, stats.fallbacks, stats.unsupported), (1, 2, 2));
+}
+
+#[test]
+fn gd_mixed_slip_across_gaps_and_empty_rows() {
+    let (mx, my) = (11, 4);
+    let m = matrix(mx, my, 0., 0., 0.);
+    let pn: Vec<_> = (0..mx * my)
+        .map(|i| {
+            let x = i % mx;
+            if i / mx == 1 || x == 5 {
+                0.
+            } else {
+                (x.min(mx - 1 - x)) as f64
+            }
+        })
+        .collect();
+    let mask: Vec<_> = pn.iter().map(|&v| v > 0.).collect();
+    let mut p = rolling(&m, &pn, &mask);
+    p.creepage = Creepage {
+        cksi: 0.008,
+        ceta: -0.005,
+        cphi: 0.003,
+    };
+    p.solver.eps = 1e-9;
+    let gs = solve_steady_rolling(&p).unwrap();
+    assert!(
+        gs.converged
+            && gs.state.contains(&ElementState::Slip)
+            && gs.state.contains(&ElementState::Adhesion)
+    );
+    for projection in [
+        GdProjection::Trailing,
+        GdProjection::Down(2),
+        GdProjection::Keep(0.9),
+    ] {
+        for convolution in [Convolution::Direct, Convolution::Fft] {
+            let gd = RollingAlgorithm::GdSteady(GdParams {
+                projection,
+                convolution,
+                ..GdParams::performance()
+            });
+            let mut stats = GdStats::default();
+            let sol = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+            assert_eq!(stats.fallbacks, 0, "{gd:?} {stats:?}");
+            assert!(sol.converged, "{gd:?} {stats:?}");
+            assert_eq!(stats.iterations, sol.inner_iterations);
+            assert_eq!(stats.products, stats.calls + 2 * stats.iterations);
+            assert!(stats.line_trials >= 3 * stats.iterations);
+            assert_eq!(sol.state, gs.state);
+            for i in 0..mask.len() {
+                assert!((sol.px[i] - gs.px[i]).abs() < 1e-7);
+                assert!((sol.py[i] - gs.py[i]).abs() < 1e-7);
+            }
+        }
+    }
+}
+
+#[test]
+fn gd_changing_partition_at_limit_continues_with_steady_gs() {
+    let m = matrix(5, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[0., 1., 2., 1., 0.], &[false, true, true, true, false]);
+    p.creepage.cksi = 1.;
+    p.solver.maxgs = 1;
+    let mut stats = GdStats::default();
+    let gd = RollingAlgorithm::GdSteady(GdParams::performance());
+    let sol = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+    assert_eq!((stats.stagnations, stats.fallbacks), (1, 1));
+    assert_eq!((stats.iterations, sol.inner_iterations), (1, 1));
+    assert!(sol.converged);
+}
+
+#[test]
+fn gd_zero_projected_residual_requires_valid_slip_seed() {
+    let m = matrix(3, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[0., 1., 0.], &[false, true, false]);
+    p.creepage.cksi = -0.1;
+    let initial = SteadyRollingInitial {
+        state: &[
+            ElementState::Exterior,
+            ElementState::Slip,
+            ElementState::Exterior,
+        ],
+        px: &[0.; 3],
+        py: &[0.; 3],
+    };
+    let mut stats = GdStats::default();
+    let gd = RollingAlgorithm::GdSteady(GdParams::performance());
+    let sol = solve_steady_rolling_with_algorithm(&p, Some(&initial), gd, &mut stats).unwrap();
+    assert_eq!(stats.fallbacks, 1);
+    assert_eq!(sol, solve_steady_rolling_from(&p, &initial).unwrap());
+    assert_eq!(sol.px[1], p.friction);
+}
