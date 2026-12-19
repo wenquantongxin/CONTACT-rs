@@ -1,5 +1,5 @@
 use super::element::{solve_element, Coefficients};
-use super::operators::{length, rms, Kernel};
+use super::operators::{length, rms, Kernel, RollingRows};
 use super::rolling::{relaxation, RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
 use super::solve::Fields;
 use super::{ElementState, Pair, TangentialError, TangentialIteration};
@@ -192,6 +192,7 @@ impl Sweep {
         history: &mut Vec<TangentialIteration>,
     ) -> Stop {
         let mut work = SweepFields::new(kernel, fields, self.mx, self.dir);
+        let mut rows = RollingRows::new(kernel, self.dir == Direction::Reverse);
         let (mut dif, mut difid, mut first) = (2.0, 1.0, 0.0);
         let mut iteration = 0;
         while dif >= difid && iteration < params.maxgs {
@@ -202,7 +203,10 @@ impl Sweep {
                 let site = &kernel.sites[visit.site];
                 let i = site.index;
                 let j = self.dir.origin(i, visit.tail, &work.state);
-                let u = kernel.difference_displacement(site, &work.dp);
+                let u = match &mut rows {
+                    Some(rows) => rows.displacement(site, &work.dp),
+                    None => kernel.difference_displacement(site, &work.dp),
+                };
                 let old = work.p[i];
                 let update = solve_element(
                     work.state[i],

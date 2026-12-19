@@ -380,3 +380,51 @@ fn gd_zero_projected_residual_requires_valid_slip_seed() {
     assert_eq!(sol, solve_steady_rolling_from(&p, &initial).unwrap());
     assert_eq!(sol.px[1], p.friction);
 }
+
+#[test]
+fn blocked_displacements_match_ordered_sums_as_the_row_changes() {
+    use crate::tangential::operators::RollingRows;
+    // 同一行跨越多个目标块，行间有空行。系数矩阵比使用的网格大，行距不同。
+    for mx in [16, 17, 39] {
+        let my = 7;
+        let m = matrix(mx + 3, my + 1, 0., 0., 0.);
+        let mask: Vec<_> = (0..mx * my)
+            .map(|i| i / mx != 2 && i % mx != 5 && i % mx != 6)
+            .collect();
+        let pn = vec![1.; mx * my];
+        let mut p = rolling(&m, &pn, &mask);
+        p.grid.mx = mx;
+        p.grid.my = my;
+        let k = Kernel::new(&ContactData::from(&p)).unwrap();
+        for reverse in [false, true] {
+            let mut rows = RollingRows::new(&k, reverse).unwrap();
+            let mut order: Vec<_> = k.sites.iter().collect();
+            if reverse {
+                for line in order.chunk_by_mut(|a, b| a.index / mx == b.index / mx) {
+                    line.reverse();
+                }
+            }
+            let mut dp: Vec<_> = (0..mx * my)
+                .map(|i| [(i as f64 * 0.4).cos(), (i as f64 * 0.7).sin()])
+                .collect();
+            for _ in 0..3 {
+                for site in &order {
+                    assert_eq!(
+                        rows.displacement(site, &dp).map(f64::to_bits),
+                        k.difference_displacement(site, &dp).map(f64::to_bits)
+                    );
+                    // 模拟改变当前行中的自身和前驱，迫使下一目标读到最新值。
+                    dp[site.index][0] += 0.17;
+                    let prev = if reverse {
+                        site.index + 1
+                    } else {
+                        site.index.saturating_sub(1)
+                    };
+                    if prev / mx == site.index / mx {
+                        dp[prev][1] -= 0.19;
+                    }
+                }
+            }
+        }
+    }
+}

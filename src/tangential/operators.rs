@@ -340,3 +340,6 @@ pub(super) fn dot(a: &[Pair], b: &[Pair]) -> f64 {
 pub(super) fn rms(a: &[Pair], npot: usize) -> f64 {
     (dot(a, a) / (2 * npot) as f64).sqrt()
 }
+
+mod steady;
+pub(super) use steady::RollingRows;
