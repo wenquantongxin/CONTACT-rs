@@ -5,8 +5,12 @@
 //! 钢轨在其中等截面，轮对系取在车轮型面标记上。搜索和逐斑求解与给定位姿的入口相同。左右镜像、
 //! 作用侧、蠕滑率的符号和单位在这里换好。
 use super::super::search::{search, SearchMode};
-use super::{position::solve_patch, *};
+use super::{
+    position::{solve_patch, SolvedPatch},
+    *,
+};
 use crate::module3::ContactWorkspace;
+use crate::tangential::ElementState;
 
 /// 一种轮轨配对的名义半径、材料、摩擦、网格与求解设置（SI）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +126,44 @@ pub struct MarkerPatch {
     pub step: [f64; 2],
 }
 
+/// 一个承载斑在其网格上的场，在该斑的接触系 [`MarkerPatch::frame`] 里表达（SI）。单元下标为
+/// `ix + mx * iy`，中心在 `first + (ix * step[0], iy * step[1])`，步长见 [`MarkerPatch::step`]。
+/// 钢轨对车轮的单元力是 `(traction_x, traction_y, -pressure)` 乘单元面积。
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerField {
+    /// 纵向的单元数。
+    pub mx: usize,
+    /// 横向的单元数。
+    pub my: usize,
+    /// 首个单元中心在接触系里的纵向、横向坐标（m）。
+    pub first: [f64; 2],
+    /// 法向压力（Pa）。
+    pub pressure: Vec<f64>,
+    /// 车轮受到的纵向切向面力（Pa）。
+    pub traction_x: Vec<f64>,
+    /// 车轮受到的横向切向面力（Pa）。
+    pub traction_y: Vec<f64>,
+    /// 单元在接触区外、粘着或滑动。
+    pub state: Vec<ElementState>,
+}
+
+/// 一个承载斑的作用，连同这次求解的观测量。
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerObservation {
+    /// 该斑对车轮的作用。
+    pub patch: MarkerPatch,
+    /// 法向压力的峰值（Pa）。
+    pub peak_pressure: f64,
+    /// 承压区的个数：压力为正的单元按边或角相邻连成的块数。
+    pub pressure_regions: usize,
+    /// 接触单元数。
+    pub contact_elements: usize,
+    /// 其中滑动的单元数。
+    pub slip_elements: usize,
+    /// 要求时给出的场。
+    pub field: Option<MarkerField>,
+}
+
 /// 在给定的标记和运动下搜索并求解一侧车轮，返回各承载斑，不接触时为空。相同的输入在切向算法
 /// 相同的任何工作区里给出逐位相同的结果。法向或切向迭代未达到容差时返回
 /// [`WheelRailError::NotConverged`]。
@@ -130,6 +172,92 @@ pub fn solve_at_markers(
     wheel: &WheelMarkers,
     work: &mut ContactWorkspace,
 ) -> Result<Vec<MarkerPatch>, WheelRailError> {
+    solve_patches(model, wheel, work, |patch, _| patch)
+}
+
+/// 同 [`solve_at_markers`]，并给出每个承载斑的观测量；`fields` 为真时连同它的场。各斑的作用与
+/// [`solve_at_markers`] 逐位相同。
+pub fn observe_at_markers(
+    model: &MarkerModel,
+    wheel: &WheelMarkers,
+    work: &mut ContactWorkspace,
+    fields: bool,
+) -> Result<Vec<MarkerObservation>, WheelRailError> {
+    solve_patches(model, wheel, work, |patch, solved| {
+        let found = solved.grid.fields();
+        MarkerObservation {
+            patch,
+            peak_pressure: 1e6 * found.pressure.iter().copied().fold(0., f64::max),
+            pressure_regions: pressure_regions(found.pressure, found.grid.mx),
+            contact_elements: solved.grid.counts.contact,
+            slip_elements: solved.grid.counts.slip,
+            field: fields.then(|| {
+                // 求解在内部右侧视图里进行。左轮换回调用方的接触系：横向坐标 y 反号，网格行序倒置。
+                let (mx, my) = (found.grid.mx, found.grid.my);
+                let left = wheel.side == Side::Left;
+                let rows = move |j: usize| {
+                    let j = if left { my - 1 - j } else { j };
+                    j * mx..(j + 1) * mx
+                };
+                let scaled = |values: &[f64], scale: f64| {
+                    (0..my)
+                        .flat_map(|j| values[rows(j)].iter().map(move |v| scale * v))
+                        .collect()
+                };
+                let frame = solved.patch.frame;
+                MarkerField {
+                    mx,
+                    my,
+                    first: [0.001 * frame.xc1, 0.001 * frame.yc1],
+                    pressure: scaled(found.pressure, 1e6),
+                    // 求解给出车轮对钢轨的面力。
+                    traction_x: scaled(found.px, -1e6),
+                    traction_y: scaled(found.py, -1e6 * wheel.side.sign()),
+                    state: (0..my)
+                        .flat_map(|j| found.state[rows(j)].iter().copied())
+                        .collect(),
+                }
+            }),
+        }
+    })
+}
+
+/// 压力为正的单元按边或角相邻连成的块数。
+fn pressure_regions(pressure: &[f64], mx: usize) -> usize {
+    let my = pressure.len() / mx;
+    let mut seen = vec![false; pressure.len()];
+    let mut stack = Vec::new();
+    let mut regions = 0;
+    for start in 0..pressure.len() {
+        if seen[start] || pressure[start] <= 0. {
+            continue;
+        }
+        regions += 1;
+        seen[start] = true;
+        stack.push(start);
+        while let Some(k) = stack.pop() {
+            let (x, y) = (k % mx, k / mx);
+            for ny in y.saturating_sub(1)..(y + 2).min(my) {
+                for nx in x.saturating_sub(1)..(x + 2).min(mx) {
+                    let n = nx + mx * ny;
+                    if !seen[n] && pressure[n] > 0. {
+                        seen[n] = true;
+                        stack.push(n);
+                    }
+                }
+            }
+        }
+    }
+    regions
+}
+
+/// 搜索并逐斑求解，把每个承载斑的作用连同它的求解结果交给 `record`。
+fn solve_patches<T>(
+    model: &MarkerModel,
+    wheel: &WheelMarkers,
+    work: &mut ContactWorkspace,
+    mut record: impl FnMut(MarkerPatch, &SolvedPatch<'_>) -> T,
+) -> Result<Vec<T>, WheelRailError> {
     let w = wheel;
     let finite = |v: &Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
     if ![w.rail, w.wheel]
@@ -231,7 +359,7 @@ pub fn solve_at_markers(
         let [force, torque] = solved.wrench.map(|v| reference.rotation * v);
         let geometry = &solved.geom;
         let grid = solved.patch.frame;
-        patches.push(MarkerPatch {
+        let patch = MarkerPatch {
             frame: Marker::new(
                 local.point_to_global(polar(reference.origin)) * 0.001,
                 basis
@@ -245,7 +373,40 @@ pub fn solve_at_markers(
             creepage: [-geometry.cksi, -geometry.ceta, -1000. * geometry.cphi],
             speed: 0.001 * geometry.veloc,
             step: [0.001 * grid.dx, 0.001 * grid.dy],
-        });
+        };
+        patches.push(record(patch, &solved));
     }
     Ok(patches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pressure_regions;
+
+    #[test]
+    fn pressure_regions_join_along_edges_and_corners_only() {
+        let count = |rows: &[&str]| {
+            let mx = rows[0].len();
+            let pressure: Vec<f64> = rows
+                .iter()
+                .flat_map(|row| row.bytes())
+                .map(|c| match c {
+                    b'#' => 1.,
+                    b'-' => -1.,
+                    _ => 0.,
+                })
+                .collect();
+            pressure_regions(&pressure, mx)
+        };
+        assert_eq!(count(&["....", "...."]), 0);
+        assert_eq!(count(&["##..", "##.."]), 1);
+        // 只在角上相接也算一块。
+        assert_eq!(count(&["#...", ".#..", "..##"]), 1);
+        // 隔着一行或一列零压力就是两块；零压力和负压力的单元不连接。
+        assert_eq!(count(&["##.#", "##.#"]), 2);
+        assert_eq!(count(&["###", "...", "###"]), 2);
+        assert_eq!(count(&["#-#", "#-#"]), 2);
+        assert_eq!(count(&["#.#", ".#.", "#.#"]), 1);
+        assert_eq!(count(&["#.#", "...", "#.#"]), 4);
+    }
 }

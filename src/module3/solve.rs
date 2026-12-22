@@ -291,10 +291,32 @@ pub(crate) struct SolvedGrid<'w> {
     energy: &'w mut Option<output::Energy>,
 }
 
+/// 求解所用网格上的场，只读。单元下标为 `ix + mx * iy`。
+pub(crate) struct GridFields<'a> {
+    pub grid: UniformGrid,
+    /// 法向压力。
+    pub pressure: &'a [f64],
+    /// 切向面力，面积积分即切向合力。
+    pub px: &'a [f64],
+    pub py: &'a [f64],
+    pub state: &'a [ElementState],
+}
+
 impl SolvedGrid<'_> {
     /// 本次法向与切向迭代是否都在上限内达到容差。
     pub fn converged(&self) -> bool {
         self.normal.converged && self.tangential.converged
+    }
+
+    /// 决定力和力矩的场。不做储能卷积和磨耗积分。
+    pub fn fields(&self) -> GridFields<'_> {
+        GridFields {
+            grid: self.mesh.grid,
+            pressure: &self.normal.pressure,
+            px: &self.tangential.px,
+            py: &self.tangential.py,
+            state: &self.tangential.state,
+        }
     }
 
     pub fn edge_contacts(&self) -> usize {

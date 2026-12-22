@@ -76,6 +76,41 @@ typedef struct contact_rs_patch {
     double step[2];
 } contact_rs_patch;
 
+/* What a solve tells of one loaded patch beyond its load. */
+typedef struct contact_rs_observation {
+    /* Largest normal pressure, Pa. */
+    double peak_pressure;
+    /* Regions of positive pressure: its elements joined along edges and corners. */
+    size_t pressure_regions;
+    /* Elements in contact, and those among them that slip. */
+    size_t contact_elements;
+    size_t slip_elements;
+} contact_rs_observation;
+
+/* The fields of one loaded patch on its grid, in the contact frame of the patch. Element (ix, iy)
+ * has index ix + counts[0] * iy and its centre at first + (ix * step[0], iy * step[1]), with the
+ * steps of the patch. The force of the rail on the wheel over an element is
+ * (traction_x, traction_y, -pressure) times the area of the element. The arrays are valid only
+ * while the sink is called. */
+typedef struct contact_rs_field {
+    /* The wheel of the call, and which of its loaded patches. */
+    size_t wheel;
+    size_t patch;
+    /* Elements along x and along y. */
+    size_t counts[2];
+    /* Centre of element (0, 0), m. */
+    double first[2];
+    /* Normal pressure, Pa. */
+    const double* pressure;
+    /* Tangential tractions on the wheel, Pa. */
+    const double* traction_x;
+    const double* traction_y;
+    /* 0 outside the contact, 1 in adhesion, 2 in slip. */
+    const unsigned char* state;
+} contact_rs_field;
+
+typedef void (*contact_rs_field_sink)(void* user, const contact_rs_field* field);
+
 /* The profiles are right-side views, y to the outside of the track and z down, as point_count
  * pairs (y, z) in metres, in either order. Returns NULL on failure.
  *
@@ -101,6 +136,20 @@ int32_t contact_rs_solve(const contact_rs_model* model, contact_rs_workspace* wo
                          const contact_rs_wheel* wheels, size_t wheel_count,
                          contact_rs_patch* patches, size_t patch_capacity, size_t* patch_counts,
                          char* error, size_t error_capacity);
+
+/* As contact_rs_solve, and writes beside the load of each loaded patch its observation, at the
+ * same index of `observations`.
+ *
+ * For each wheel whose byte in `fields_wanted` is not zero, `sink` is called with `user` once for
+ * each of its loaded patches, in their order, before the call returns. `fields_wanted` and `sink`
+ * may be NULL for no fields. The sink must not unwind through this call. When the call fails,
+ * fields it has given are not to be used either. */
+int32_t contact_rs_solve_observed(const contact_rs_model* model, contact_rs_workspace* workspace,
+                                  const contact_rs_wheel* wheels, size_t wheel_count,
+                                  contact_rs_patch* patches, contact_rs_observation* observations,
+                                  size_t patch_capacity, size_t* patch_counts,
+                                  const unsigned char* fields_wanted, contact_rs_field_sink sink,
+                                  void* user, char* error, size_t error_capacity);
 
 #ifdef __cplusplus
 }

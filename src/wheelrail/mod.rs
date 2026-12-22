@@ -16,12 +16,12 @@ pub use search::{
     SearchResult,
 };
 pub use solve::{
-    solve_at_markers, solve_at_position, solve_at_position_loads,
+    observe_at_markers, solve_at_markers, solve_at_position, solve_at_position_loads,
     solve_at_position_with_patch_forces, solve_at_position_with_workspace, solve_vertical_force,
-    BrentBranch, MarkerModel, MarkerPatch, MarkerSettings, Module1Params, PatchLoads,
-    PatchSolution, PositionLoads, PositionSolution, PowerLawTerm, SolverCounts,
-    VerticalForceSolution, WheelMarkers, WheelRailError, WheelRailProblem, ZIterate, ZStatus,
-    ZStep,
+    BrentBranch, MarkerField, MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings,
+    Module1Params, PatchLoads, PatchSolution, PositionLoads, PositionSolution, PowerLawTerm,
+    SolverCounts, VerticalForceSolution, WheelMarkers, WheelRailError, WheelRailProblem, ZIterate,
+    ZStatus, ZStep,
 };
 #[cfg(test)]
 mod tests;

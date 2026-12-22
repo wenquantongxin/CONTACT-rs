@@ -75,14 +75,12 @@ struct Call {
     error: String,
 }
 
-/// 输出缓冲区交出去时未赋值，成功后只读写入的部分。
-fn solve(wheels: &[Wheel], capacity: usize) -> Call {
+/// 用验收的型面和设置建一个模型和一个工作区，交给 `call`，随后释放。
+fn with_model<T>(call: impl FnOnce(*const Model, *mut Workspace) -> T) -> T {
     let (rail, wheel, _) = profiles();
-    let mut patches = Vec::<Patch>::with_capacity(wheels.len() * capacity);
-    let mut counts = Vec::<usize>::with_capacity(wheels.len());
     let mut error = [0; 200];
     // SAFETY: 各指针指向上面的局部对象，长度相符。
-    let status = unsafe {
+    unsafe {
         let model = contact_rs_model_create(
             &settings(),
             rail.as_ptr().cast(),
@@ -94,7 +92,21 @@ fn solve(wheels: &[Wheel], capacity: usize) -> Call {
         );
         assert!(!model.is_null());
         let workspace = contact_rs_workspace_create();
-        let status = contact_rs_solve(
+        let result = call(model, workspace);
+        contact_rs_workspace_destroy(workspace);
+        contact_rs_model_destroy(model);
+        result
+    }
+}
+
+/// 输出缓冲区交出去时未赋值，成功后只读写入的部分。
+fn solve(wheels: &[Wheel], capacity: usize) -> Call {
+    let mut patches = Vec::<Patch>::with_capacity(wheels.len() * capacity);
+    let mut counts = Vec::<usize>::with_capacity(wheels.len());
+    let mut error = [0; 200];
+    // SAFETY: 各指针指向上面的局部对象，长度相符。
+    let status = with_model(|model, workspace| unsafe {
+        contact_rs_solve(
             model,
             workspace,
             wheels.as_ptr(),
@@ -104,11 +116,8 @@ fn solve(wheels: &[Wheel], capacity: usize) -> Call {
             counts.as_mut_ptr(),
             error.as_mut_ptr(),
             error.len(),
-        );
-        contact_rs_workspace_destroy(workspace);
-        contact_rs_model_destroy(model);
-        status
-    };
+        )
+    });
     let mut written = Vec::new();
     if status == 0 {
         // SAFETY: 成功的调用写了每个车轮的斑数，以及各自那么多个斑。
@@ -132,13 +141,9 @@ fn solve(wheels: &[Wheel], capacity: usize) -> Call {
     }
 }
 
-#[test]
-fn the_c_interface_returns_the_bits_of_the_direct_call() {
-    let (rail, wheel, rail_origin) = profiles();
-    let wheels = wheels(rail_origin);
-    let got = solve(&wheels, 4);
-    assert_eq!(got.status, 0);
-
+/// 主库里与 [`with_model`] 相同的模型。
+fn direct_model() -> MarkerModel {
+    let (rail, wheel, _) = profiles();
     let profile = |points: &[[f64; 2]], kind| {
         from_points(
             points.iter().map(|p| (p[0], p[1])).collect(),
@@ -148,7 +153,7 @@ fn the_c_interface_returns_the_bits_of_the_direct_call() {
         .unwrap()
     };
     let s = settings();
-    let model = MarkerModel::new(
+    MarkerModel::new(
         &MarkerSettings {
             nominal_radius: s.nominal_radius,
             youngs_modulus: s.youngs_modulus,
@@ -164,7 +169,27 @@ fn the_c_interface_returns_the_bits_of_the_direct_call() {
         profile(&rail, ProfileKind::Rail),
         profile(&wheel, ProfileKind::Wheel),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// 一个斑全部数值的位模式。
+fn bits(p: &Patch) -> Vec<u64> {
+    [&p.point[..], &p.force, &p.moment, &p.rotation, &p.creepage]
+        .concat()
+        .into_iter()
+        .chain([p.speed])
+        .chain(p.step)
+        .map(f64::to_bits)
+        .collect()
+}
+
+#[test]
+fn the_c_interface_returns_the_bits_of_the_direct_call() {
+    let wheels = wheels(profiles().2);
+    let got = solve(&wheels, 4);
+    assert_eq!(got.status, 0);
+
+    let model = direct_model();
     for (i, w) in wheels.iter().enumerate() {
         let direct = solve_at_markers(
             &model,
@@ -181,25 +206,134 @@ fn the_c_interface_returns_the_bits_of_the_direct_call() {
         assert_eq!((got.patches[i].len(), direct.len()), (2, 2));
         for (p, d) in got.patches[i].iter().zip(&direct) {
             let [x, y, z] = d.frame.rotation.columns;
-            let want = [d.frame.origin, d.force, d.moment, x, y, z]
+            let want: Vec<u64> = [d.frame.origin, d.force, d.moment, x, y, z]
                 .into_iter()
                 .flat_map(components)
                 .chain(d.creepage)
                 .chain([d.speed])
                 .chain(d.step)
-                .map(f64::to_bits);
-            let got = [&p.point[..], &p.force, &p.moment, &p.rotation, &p.creepage]
-                .concat()
-                .into_iter()
-                .chain([p.speed])
-                .chain(p.step)
-                .map(f64::to_bits);
-            assert!(got.eq(want), "wheel {i}");
+                .map(f64::to_bits)
+                .collect();
+            assert_eq!(bits(p), want, "wheel {i}");
         }
     }
     // 左轮是右轮的镜像：力的横向分量反号，其余两个分量相同。
     let (right, left) = (got.patches[0][0].force, got.patches[1][0].force);
     assert_eq!(left, [right[0], -right[1], right[2]]);
+}
+
+/// 接收函数收到的一个斑的场，数组已拷出。
+#[derive(Debug, PartialEq)]
+struct Received {
+    wheel: usize,
+    patch: usize,
+    field: contact_rs::wheelrail::MarkerField,
+}
+
+unsafe extern "C" fn receive(user: *mut c_void, field: *const Field) {
+    // SAFETY: 调用方把 `Vec<Received>` 交作 user；field 及其数组在本次调用期间有效。
+    unsafe {
+        let f = &*field;
+        let n = f.counts[0] * f.counts[1];
+        let values = |data: *const f64| std::slice::from_raw_parts(data, n).to_vec();
+        (*user.cast::<Vec<Received>>()).push(Received {
+            wheel: f.wheel,
+            patch: f.patch,
+            field: contact_rs::wheelrail::MarkerField {
+                mx: f.counts[0],
+                my: f.counts[1],
+                first: f.first,
+                pressure: values(f.pressure),
+                traction_x: values(f.traction_x),
+                traction_y: values(f.traction_y),
+                state: std::slice::from_raw_parts(f.state, n)
+                    .iter()
+                    .map(|s| match s {
+                        0 => ElementState::Exterior,
+                        1 => ElementState::Adhesion,
+                        _ => ElementState::Slip,
+                    })
+                    .collect(),
+            },
+        });
+    }
+}
+
+#[test]
+fn the_observed_solve_adds_observations_and_the_fields_asked_for() {
+    let wheels = wheels(profiles().2);
+    let plain = solve(&wheels, 4);
+    const CAPACITY: usize = 4;
+    // 只要第二个车轮的场。
+    for wanted in [Some([0u8, 1]), None] {
+        let mut patches = Vec::<Patch>::with_capacity(wheels.len() * CAPACITY);
+        let mut observations = Vec::<Observation>::with_capacity(wheels.len() * CAPACITY);
+        let mut counts = Vec::<usize>::with_capacity(wheels.len());
+        let mut received = Vec::<Received>::new();
+        let mut error = [0; 200];
+        // SAFETY: 各指针指向上面的局部对象，长度相符；接收函数把 user 当作 `Vec<Received>`。
+        let status = with_model(|model, workspace| unsafe {
+            contact_rs_solve_observed(
+                model,
+                workspace,
+                wheels.as_ptr(),
+                wheels.len(),
+                patches.as_mut_ptr(),
+                observations.as_mut_ptr(),
+                CAPACITY,
+                counts.as_mut_ptr(),
+                wanted.as_ref().map_or(std::ptr::null(), |w| w.as_ptr()),
+                Some(receive),
+                (&mut received as *mut Vec<Received>).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        });
+        assert_eq!(status, 0);
+        // SAFETY: 成功的调用写了每个车轮的斑数。
+        unsafe { counts.set_len(wheels.len()) };
+
+        let model = direct_model();
+        let mut expected_fields = Vec::new();
+        for (i, w) in wheels.iter().enumerate() {
+            let with_fields = wanted.is_some_and(|w| w[i] != 0);
+            let direct = observe_at_markers(
+                &model,
+                &markers(w).unwrap(),
+                &mut ContactWorkspace::default(),
+                with_fields,
+            )
+            .unwrap();
+            assert_eq!((counts[i], direct.len()), (2, 2));
+            for (k, d) in direct.into_iter().enumerate() {
+                // SAFETY: 成功的调用写了每个车轮那么多个斑和观测。
+                let (p, o) = unsafe {
+                    (
+                        patches.as_ptr().add(i * CAPACITY + k).read(),
+                        observations.as_ptr().add(i * CAPACITY + k).read(),
+                    )
+                };
+                assert_eq!(bits(&p), bits(&plain.patches[i][k]), "wheel {i}");
+                assert_eq!(
+                    o,
+                    Observation {
+                        peak_pressure: d.peak_pressure,
+                        pressure_regions: d.pressure_regions,
+                        contact_elements: d.contact_elements,
+                        slip_elements: d.slip_elements,
+                    }
+                );
+                assert!(o.peak_pressure > 0. && o.contact_elements >= o.slip_elements);
+                expected_fields.extend(d.field.map(|field| Received {
+                    wheel: i,
+                    patch: k,
+                    field,
+                }));
+            }
+        }
+        assert_eq!(received, expected_fields);
+        assert_eq!(received.len(), if wanted.is_some() { 2 } else { 0 });
+    }
 }
 
 #[test]
