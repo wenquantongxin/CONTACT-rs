@@ -1,0 +1,15 @@
+[package]
+name = "contact-rs-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "C interface of CONTACT-rs for multibody programs"
+license = "Apache-2.0"
+repository = "https://github.com/wenquantongxin/CONTACT-rs"
+publish = false
+
+[lib]
+name = "contact_rs_c"
+crate-type = ["cdylib"]
+
+[dependencies]
+contact-rs = { path = ".." }

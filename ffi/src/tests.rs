@@ -1,0 +1,237 @@
+//! C 接口与主库的直接调用逐位相同，失败时带回原因。
+use super::*;
+use contact_rs::profile::{gauge_point, read_simpack_file};
+use std::ffi::CStr;
+use std::path::PathBuf;
+
+fn settings() -> Settings {
+    Settings {
+        nominal_radius: 0.46,
+        youngs_modulus: 210e9,
+        poisson_ratio: 0.28,
+        friction_coefficient: 0.3,
+        longitudinal_step: 0.0002,
+        lateral_step: 0.0002,
+        tolerance: 1e-5,
+        inner_iteration_limit: 999,
+        outer_iteration_limit: 100,
+        element_limit: 20000,
+    }
+}
+
+/// 主库验收用的型面点列（m），以及钢轨型面标记原点：轨距 1435 mm，量规高度 14 mm，无轨底坡。
+fn profiles() -> (Vec<[f64; 2]>, Vec<[f64; 2]>, [f64; 3]) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/data/wr_profile/profiles");
+    let o = ProfileOptions::default();
+    let rail = read_simpack_file(&dir.join("MBench_UIC60_v3.prr"), &o).unwrap();
+    let wheel = read_simpack_file(&dir.join("MBench_S1002_v3.prw"), &o).unwrap();
+    let gauge = gauge_point(&rail, 14., 0.).unwrap();
+    let points = |p: &Profile| -> Vec<[f64; 2]> {
+        p.y.iter()
+            .zip(&p.z)
+            .map(|(y, z)| [0.001 * y, 0.001 * z])
+            .collect()
+    };
+    (
+        points(&rail),
+        points(&wheel),
+        [0., 0.001 * (717.5 - gauge.y_gauge0), -0.001 * gauge.z_min],
+    )
+}
+
+/// 右轮贴靠轮缘、轮缘与踏面各有一斑的位置，以及它在左侧的镜像。
+fn wheels(rail_origin: [f64; 3]) -> [Wheel; 2] {
+    let (sin, cos) = 0.0156_f64.sin_cos();
+    // 车轮型面基准距轮对中心 0.75 m，轮对中心横移 6.5 mm，绕车轴转动。
+    let (arm, spin) = (0.75, -4.3481181);
+    let right = Wheel {
+        side: 1,
+        rail_origin,
+        rail_rotation: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+        wheel_origin: [-sin * arm, 0.0065 + cos * arm, -0.460743154430944],
+        wheel_rotation: [cos, sin, 0., -sin, cos, 0., 0., 0., 1.],
+        wheel_velocity: [2., 0.012, -0.005],
+        wheel_angular_velocity: [-sin * spin, cos * spin, 0.004],
+    };
+    let polar = |v: [f64; 3]| [v[0], -v[1], v[2]];
+    let axial = |v: [f64; 3]| [-v[0], v[1], -v[2]];
+    let turned = |r: [f64; 9]| [r[0], -r[1], r[2], -r[3], r[4], -r[5], r[6], -r[7], r[8]];
+    let left = Wheel {
+        side: 0,
+        rail_origin: polar(right.rail_origin),
+        rail_rotation: turned(right.rail_rotation),
+        wheel_origin: polar(right.wheel_origin),
+        wheel_rotation: turned(right.wheel_rotation),
+        wheel_velocity: polar(right.wheel_velocity),
+        wheel_angular_velocity: axial(right.wheel_angular_velocity),
+    };
+    [right, left]
+}
+
+struct Call {
+    status: i32,
+    /// 每个车轮写出的斑。
+    patches: Vec<Vec<Patch>>,
+    error: String,
+}
+
+/// 输出缓冲区交出去时未赋值，成功后只读写入的部分。
+fn solve(wheels: &[Wheel], capacity: usize) -> Call {
+    let (rail, wheel, _) = profiles();
+    let mut patches = Vec::<Patch>::with_capacity(wheels.len() * capacity);
+    let mut counts = Vec::<usize>::with_capacity(wheels.len());
+    let mut error = [0; 200];
+    // SAFETY: 各指针指向上面的局部对象，长度相符。
+    let status = unsafe {
+        let model = contact_rs_model_create(
+            &settings(),
+            rail.as_ptr().cast(),
+            rail.len(),
+            wheel.as_ptr().cast(),
+            wheel.len(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        assert!(!model.is_null());
+        let workspace = contact_rs_workspace_create();
+        let status = contact_rs_solve(
+            model,
+            workspace,
+            wheels.as_ptr(),
+            wheels.len(),
+            patches.as_mut_ptr(),
+            capacity,
+            counts.as_mut_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        contact_rs_workspace_destroy(workspace);
+        contact_rs_model_destroy(model);
+        status
+    };
+    let mut written = Vec::new();
+    if status == 0 {
+        // SAFETY: 成功的调用写了每个车轮的斑数，以及各自那么多个斑。
+        unsafe {
+            counts.set_len(wheels.len());
+            for (i, &count) in counts.iter().enumerate() {
+                let first = patches.as_ptr().add(i * capacity);
+                written.push(std::slice::from_raw_parts(first, count).to_vec());
+            }
+        }
+    }
+    // SAFETY: 缓冲区初值为零，写入的原因以零结尾。
+    let error = unsafe { CStr::from_ptr(error.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    Call {
+        status,
+        patches: written,
+        error,
+    }
+}
+
+#[test]
+fn the_c_interface_returns_the_bits_of_the_direct_call() {
+    let (rail, wheel, rail_origin) = profiles();
+    let wheels = wheels(rail_origin);
+    let got = solve(&wheels, 4);
+    assert_eq!(got.status, 0);
+
+    let profile = |points: &[[f64; 2]], kind| {
+        from_points(
+            points.iter().map(|p| (p[0], p[1])).collect(),
+            kind,
+            &ProfileOptions::default(),
+        )
+        .unwrap()
+    };
+    let s = settings();
+    let model = MarkerModel::new(
+        &MarkerSettings {
+            nominal_radius: s.nominal_radius,
+            youngs_modulus: s.youngs_modulus,
+            poisson: s.poisson_ratio,
+            friction: s.friction_coefficient,
+            dx: s.longitudinal_step,
+            ds: s.lateral_step,
+            eps: s.tolerance,
+            maxgs: s.inner_iteration_limit,
+            maxin: s.outer_iteration_limit,
+            npot_max: s.element_limit,
+        },
+        profile(&rail, ProfileKind::Rail),
+        profile(&wheel, ProfileKind::Wheel),
+    )
+    .unwrap();
+    for (i, w) in wheels.iter().enumerate() {
+        let direct = solve_at_markers(
+            &model,
+            &WheelMarkers {
+                side: if w.side == 0 { Side::Left } else { Side::Right },
+                rail: marker(w.rail_origin, w.rail_rotation),
+                wheel: marker(w.wheel_origin, w.wheel_rotation),
+                velocity: vector(w.wheel_velocity),
+                angular_velocity: vector(w.wheel_angular_velocity),
+            },
+            &mut ContactWorkspace::default(),
+        )
+        .unwrap();
+        assert_eq!((got.patches[i].len(), direct.len()), (2, 2));
+        for (p, d) in got.patches[i].iter().zip(&direct) {
+            let [x, y, z] = d.frame.rotation.columns;
+            let want = [d.frame.origin, d.force, d.moment, x, y, z]
+                .into_iter()
+                .flat_map(components)
+                .chain(d.creepage)
+                .chain([d.speed])
+                .chain(d.step)
+                .map(f64::to_bits);
+            let got = [&p.point[..], &p.force, &p.moment, &p.rotation, &p.creepage]
+                .concat()
+                .into_iter()
+                .chain([p.speed])
+                .chain(p.step)
+                .map(f64::to_bits);
+            assert!(got.eq(want), "wheel {i}");
+        }
+    }
+    // 左轮是右轮的镜像：力的横向分量反号，其余两个分量相同。
+    let (right, left) = (got.patches[0][0].force, got.patches[1][0].force);
+    assert_eq!(left, [right[0], -right[1], right[2]]);
+}
+
+#[test]
+fn a_failure_comes_back_with_its_reason() {
+    let [right, left] = wheels(profiles().2);
+    let short = solve(&[left, right], 1);
+    assert_eq!(short.status, 1);
+    assert_eq!(short.error, "wheel 0: 2 loaded patches, room for 1");
+
+    let sideless = Wheel { side: 2, ..right };
+    let refused = solve(&[sideless], 4);
+    assert_eq!(refused.status, 1);
+    assert_eq!(
+        refused.error,
+        "wheel 0: side 2 is neither left (0) nor right (1)"
+    );
+
+    let mut error = [0; 12];
+    // SAFETY: 点列为空，其余指针指向局部对象。
+    let model = unsafe {
+        contact_rs_model_create(
+            &settings(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    assert!(model.is_null());
+    // SAFETY: 写入的原因以零结尾。
+    let reason = unsafe { CStr::from_ptr(error.as_ptr()) }.to_str().unwrap();
+    assert_eq!(reason, "Rail profil");
+}
