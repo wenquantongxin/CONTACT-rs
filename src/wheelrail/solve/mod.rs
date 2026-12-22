@@ -7,8 +7,10 @@ use crate::{
 mod brent;
 mod forces;
 mod initial;
+mod markers;
 mod position;
 mod vertical;
+pub use markers::{solve_at_markers, MarkerModel, MarkerPatch, MarkerSettings, WheelMarkers};
 pub use position::{
     solve_at_position, solve_at_position_loads, solve_at_position_with_patch_forces,
     solve_at_position_with_workspace, PatchLoads, PositionLoads,
@@ -267,6 +269,8 @@ pub enum WheelRailError {
     HeightLimit,
     /// Brent 已用尽 100 个表项。
     TableFull,
+    /// 法向或切向迭代在上限内未达到容差。只由按标记求解的入口报告。
+    NotConverged,
 }
 impl std::fmt::Display for WheelRailError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

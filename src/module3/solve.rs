@@ -292,6 +292,11 @@ pub(crate) struct SolvedGrid<'w> {
 }
 
 impl SolvedGrid<'_> {
+    /// 本次法向与切向迭代是否都在上限内达到容差。
+    pub fn converged(&self) -> bool {
+        self.normal.converged && self.tangential.converged
+    }
+
     pub fn edge_contacts(&self) -> usize {
         let g = self.mesh.grid;
         self.normal

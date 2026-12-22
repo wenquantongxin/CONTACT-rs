@@ -183,9 +183,7 @@ pub fn read_simpack_file(path: &Path, opts: &ProfileOptions) -> Result<Profile, 
     } else {
         return Err(ProfileError::NotSupported);
     };
-    if opts.kind.is_some_and(|k| k != kind) {
-        return Err(ProfileError::Input(301));
-    }
+    require_kind(opts, kind)?;
     let bytes = std::fs::read(path).map_err(ProfileError::Io)?;
     parse_records(&bytes, kind, opts)
 }
@@ -196,10 +194,38 @@ pub fn parse_simpack(
     kind: ProfileKind,
     opts: &ProfileOptions,
 ) -> Result<Profile, ProfileError> {
+    require_kind(opts, kind)?;
+    parse_records(text.as_bytes(), kind, opts)
+}
+
+/// 处理右侧视图的 (y, z) 点列（m），点序任意。等同于长度单位因子为 1、最小点距取库下限
+/// 1e-6 的 SIMPACK 文件（m_profile.f90:986-1383、752-982）。
+pub fn from_points(
+    points: Vec<(f64, f64)>,
+    kind: ProfileKind,
+    opts: &ProfileOptions,
+) -> Result<Profile, ProfileError> {
+    require_kind(opts, kind)?;
+    require_interpolation(opts)?;
+    let settings = simpack::Settings {
+        min_distance: 1e-6,
+        ..Default::default()
+    };
+    process(points, kind, opts, &settings)
+}
+
+fn require_kind(opts: &ProfileOptions, kind: ProfileKind) -> Result<(), ProfileError> {
     if opts.kind.is_some_and(|k| k != kind) {
         return Err(ProfileError::Input(301));
     }
-    parse_records(text.as_bytes(), kind, opts)
+    Ok(())
+}
+
+fn require_interpolation(opts: &ProfileOptions) -> Result<(), ProfileError> {
+    if opts.smoothing_method != 0 || opts.smooth > 0.0 {
+        return Err(ProfileError::NotSupported);
+    }
+    Ok(())
 }
 
 fn parse_records(
@@ -207,11 +233,18 @@ fn parse_records(
     kind: ProfileKind,
     opts: &ProfileOptions,
 ) -> Result<Profile, ProfileError> {
-    if opts.smoothing_method != 0 || opts.smooth > 0.0 {
-        return Err(ProfileError::NotSupported);
-    }
+    require_interpolation(opts)?;
     let (points, settings) = simpack::parse(text, kind)?;
-    let points = grid::prepare(points, kind, opts, &settings)?;
+    process(points, kind, opts, &settings)
+}
+
+fn process(
+    points: Vec<Point>,
+    kind: ProfileKind,
+    opts: &ProfileOptions,
+    settings: &simpack::Settings,
+) -> Result<Profile, ProfileError> {
+    let points = grid::prepare(points, kind, opts, settings)?;
     let sections = grid::sections(&points, opts);
     let s = arc::arc_length(&points, &sections)?;
     let length = s[s.len() - 1] - s[0];

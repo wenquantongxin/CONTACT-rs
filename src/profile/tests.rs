@@ -179,3 +179,29 @@ fn short_large_turn_uses_the_available_heading_window() {
     assert!(p.s.windows(2).all(|w| w[0] < w[1]));
     assert!(p.s[p.s.len() - 1] - p.s[0] < chords);
 }
+
+#[test]
+fn points_in_metres_give_the_profile_of_the_equivalent_file() {
+    // 钢轨点列从外向内给出，与文件路径一样自动倒序。
+    let points = [
+        (0.006, 0.004),
+        (0.003, 0.001),
+        (0., 0.),
+        (-0.003, 0.001),
+        (-0.006, 0.004),
+    ];
+    let records: Vec<_> = points.iter().map(|(y, z)| format!("{y} {z}")).collect();
+    let file = format!(
+        "header.begin\ntype = 0\nheader.end\nspline.begin\nunits.len.f=1\npoint.dist.min=1e-6\n\
+         point.begin\n{}\npoint.end\nspline.end",
+        records.join("\n")
+    );
+    let opts = ProfileOptions::default();
+    let read = parse_simpack(&file, ProfileKind::Rail, &opts).unwrap();
+    let direct = from_points(points.to_vec(), ProfileKind::Rail, &opts).unwrap();
+    assert_eq!(direct.y, [-6., -3., 0., 3., 6.]);
+    assert_eq!(
+        (&direct.y, &direct.z, &direct.s, &direct.sections),
+        (&read.y, &read.z, &read.s, &read.sections)
+    );
+}

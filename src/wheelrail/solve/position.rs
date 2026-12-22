@@ -212,17 +212,19 @@ fn mirror_rows<T>(field: &mut [T], mx: usize) {
     }
 }
 
-struct SolvedPatch<'w> {
-    patch: ContactPatch,
-    geom: PatchGeometry,
-    grid: crate::module3::SolvedGrid<'w>,
+pub(super) struct SolvedPatch<'w> {
+    pub patch: ContactPatch,
+    pub geom: PatchGeometry,
+    pub grid: crate::module3::SolvedGrid<'w>,
     local_sign: f64,
     mirror: bool,
+    /// 车轮对钢轨的力（N）与对参考点的力矩（N·mm），在参考标记各轴上的分量，内部右侧视图。
+    pub wrench: [Vec3; 2],
     loads: Loads,
-    contact_forces: [f64; 4],
+    pub contact_forces: [f64; 4],
 }
 
-fn solve_patch<'w>(
+pub(super) fn solve_patch<'w>(
     p: &WheelRailProblem<'_>,
     state: &WheelsetState,
     m: &Placement,
@@ -299,18 +301,18 @@ fn solve_patch<'w>(
     let sums = &grid.sums;
     let [fnorm, fx, fy, mz] = sums.force;
     let [mx, my, _] = sums.torque;
-    let loads = Loads::new(
-        m,
-        reference,
+    let wrench = [
         Vec3::new(fx, local_sign * fy, fnorm),
         Vec3::new(local_sign * mx, my, local_sign * mz),
-    );
+    ];
+    let loads = Loads::new(m, reference, wrench[0], wrench[1]);
     Ok(SolvedPatch {
         patch,
         geom,
         grid,
         local_sign,
         mirror,
+        wrench,
         loads,
         contact_forces: [fnorm, fx, output_sign * fy, output_sign * mz],
     })
@@ -324,6 +326,7 @@ impl SolvedPatch<'_> {
             grid,
             local_sign,
             mirror,
+            wrench: _,
             loads,
             contact_forces,
         } = self;

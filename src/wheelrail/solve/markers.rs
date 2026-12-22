@@ -1,0 +1,251 @@
+//! 由轮轨型面标记和车轮的刚体运动求解一侧车轮，供多体程序逐轮调用。
+//!
+//! 输入输出用 SI 单位，在调用方的轨道系里表达：x 向前，y 向右，z 向下。标记的旋转矩阵把局部分量
+//! 变到轨道系，速度是相对惯性空间的运动在轨道系里的分量。求解在以钢轨切向为 x 的局部轨道系里进行，
+//! 钢轨在其中等截面，轮对系取在车轮型面标记上。搜索和逐斑求解与给定位姿的入口相同。左右镜像、
+//! 作用侧、蠕滑率的符号和单位在这里换好。
+use super::super::search::{search, SearchMode};
+use super::{position::solve_patch, *};
+use crate::module3::ContactWorkspace;
+
+/// 一种轮轨配对的名义半径、材料、摩擦、网格与求解设置（SI）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkerSettings {
+    /// 车轮名义滚动半径（m）：车轮型面原点到车轴的距离。
+    pub nominal_radius: f64,
+    /// 两体的弹性模量（Pa）。
+    pub youngs_modulus: f64,
+    /// 两体的泊松比。
+    pub poisson: f64,
+    /// 常数摩擦系数。
+    pub friction: f64,
+    /// 潜在网格的纵向步长（m）。
+    pub dx: f64,
+    /// 潜在网格的横向步长（m）。
+    pub ds: f64,
+    /// 求解相对容差。
+    pub eps: f64,
+    /// 每次 NormCG 或 SteadyGS 的迭代上限。
+    pub maxgs: usize,
+    /// 外层切向迭代上限。
+    pub maxin: usize,
+    /// 单斑潜在网格的单元上限。不小于 100 时起作用：网格达到上限，就把多于 10 格的方向的步长
+    /// 加倍，直到少于上限。
+    pub npot_max: usize,
+}
+
+/// 一种轮轨配对：型面与换成库内单位的设置。构造后不变，可供多个工作区同时使用。
+#[derive(Clone, Debug)]
+pub struct MarkerModel {
+    rail: Profile,
+    wheel: Profile,
+    wheelset: WheelsetParams,
+    search: SearchParams,
+    params: Module1Params,
+}
+
+impl MarkerModel {
+    /// 型面为处理后的右侧视图，由 [`crate::profile::from_points`] 或型面文件得到。
+    pub fn new(
+        settings: &MarkerSettings,
+        rail: Profile,
+        wheel: Profile,
+    ) -> Result<Self, WheelRailError> {
+        let s = settings;
+        let params = Module1Params {
+            shear_modulus: s.youngs_modulus / 1e6 / (2. * (1. + s.poisson)),
+            poisson: s.poisson,
+            fstat: s.friction,
+            fkin: s.friction,
+            maxgs: s.maxgs,
+            maxin: s.maxin,
+            // 本路径给定位姿，不做高度迭代，也不用几何阶段的滚动步长。
+            maxnr: 1,
+            maxout: 1,
+            eps: s.eps,
+            dqrel: 1.,
+        };
+        params.settings()?;
+        let radius = 1000. * s.nominal_radius;
+        if !(radius.is_finite() && radius > 0.) {
+            return Err(WheelRailError::InvalidInput);
+        }
+        Ok(Self {
+            rail,
+            wheel,
+            // 轮对系取在车轮型面标记上，车轮型面在其正下方一个名义半径处。
+            wheelset: WheelsetParams {
+                flange_back_dist: 0.,
+                flange_back_pos: 0.,
+                nominal_radius: radius,
+            },
+            search: SearchParams {
+                dx: 1000. * s.dx,
+                ds: 1000. * s.ds,
+                npot_max: s.npot_max,
+                ..Default::default()
+            },
+            params,
+        })
+    }
+}
+
+/// 一侧车轮和它的钢轨在调用方轨道系里的位置与运动（SI）。钢轨静止。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelMarkers {
+    /// 左轮或右轮。型面按侧别镜像，标记不镜像。
+    pub side: Side,
+    /// 钢轨型面标记：x 沿钢轨切向，y 向右，z 向下。
+    pub rail: Marker,
+    /// 车轮型面标记：原点在车轴上，y 沿车轴向右，姿态不含自转。
+    pub wheel: Marker,
+    /// 车轮型面标记原点的速度（m/s）。
+    pub velocity: Vec3,
+    /// 车轮的角速度，含自转（rad/s）。
+    pub angular_velocity: Vec3,
+}
+
+/// 一个承载斑对车轮的作用，在调用方的轨道系里表达（SI）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkerPatch {
+    /// 力和力矩的参考点及接触系：x 沿钢轨切向，z 指向钢轨内部。
+    pub frame: Marker,
+    /// 钢轨对车轮的力（N）。
+    pub force: Vec3,
+    /// 钢轨对车轮、对参考点的力矩（N·m）。
+    pub moment: Vec3,
+    /// 接触系里车轮相对钢轨的纵向、横向蠕滑率和自旋蠕滑率（1/m）。静止时为零。
+    pub creepage: [f64; 3],
+    /// 蠕滑率的参考速度（m/s）。
+    pub speed: f64,
+    /// 实际的纵向、横向网格步长（m）。
+    pub step: [f64; 2],
+}
+
+/// 在给定的标记和运动下搜索并求解一侧车轮，返回各承载斑，不接触时为空。相同的输入在切向算法
+/// 相同的任何工作区里给出逐位相同的结果。法向或切向迭代未达到容差时返回
+/// [`WheelRailError::NotConverged`]。
+pub fn solve_at_markers(
+    model: &MarkerModel,
+    wheel: &WheelMarkers,
+    work: &mut ContactWorkspace,
+) -> Result<Vec<MarkerPatch>, WheelRailError> {
+    let w = wheel;
+    let finite = |v: &Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    if ![w.rail, w.wheel]
+        .iter()
+        .flat_map(|m| m.rotation.columns.iter().chain([&m.origin]))
+        .chain([&w.velocity, &w.angular_velocity])
+        .all(finite)
+    {
+        return Err(WheelRailError::InvalidInput);
+    }
+    // 局部轨道系：x 沿钢轨切向，原点在过钢轨型面标记原点的切线上，与车轮型面标记同一纵向位置。
+    // 钢轨型面于是落在局部原点，结果与调用方轨道系的原点无关。只是同一时刻的换基和换原点，
+    // 不引入坐标系自身的运动。
+    let tangent = w.rail.rotation.columns[0];
+    let basis = RotMat::rz(tangent.y.atan2(tangent.x))
+        * RotMat::ry((-tangent.z).atan2(tangent.x.hypot(tangent.y)));
+    let rail = w.rail.origin * 1000.;
+    let datum = w.wheel.origin * 1000.;
+    let local = Marker::new(
+        rail + basis.columns[0] * basis.columns[0].dot(datum - rail),
+        basis,
+    );
+    let to_local = basis.transpose();
+    let wheel_origin = local.point_to_local(datum);
+    let rail_y = (to_local * w.rail.rotation).columns[1];
+    let rail_roll = rail_y.z.atan2(rail_y.y);
+    // 旋转对称的车轮只由车轴方向确定姿态。
+    let axle = (to_local * w.wheel.rotation).columns[1];
+    let roll = axle.z.atan2(axle.y);
+    let yaw = (-axle.x).atan2(axle.y.hypot(axle.z));
+    let velocity = to_local * (w.velocity * 1000.);
+    let rates = (RotMat::rx(roll) * RotMat::rz(yaw)).transpose() * (to_local * w.angular_velocity);
+
+    // 内部右侧视图：左轮对 xz 平面取镜像。
+    let s = w.side.sign();
+    let placement = Placement {
+        rail_in_track: Marker::new(Vec3::default(), RotMat::rx(s * rail_roll)),
+        wheel_in_wheelset: Marker::new(
+            Vec3::new(0., 0., model.wheelset.nominal_radius),
+            RotMat::IDENTITY,
+        ),
+        wheelset_in_track: Marker::new(
+            Vec3::new(0., s * wheel_origin.y, wheel_origin.z),
+            RotMat::rx(s * roll) * RotMat::rz(s * yaw),
+        ),
+    };
+    let state = WheelsetState {
+        vs: velocity.x,
+        vy: velocity.y,
+        vz: velocity.z,
+        vroll: rates.x,
+        vpitch: rates.y,
+        vyaw: rates.z,
+        ..Default::default()
+    };
+    // 逐斑求解只读侧别、型面、名义半径和求解设置。钢轨由标记直接放置，轨道尺寸不参与。
+    let problem = WheelRailProblem {
+        side: w.side,
+        rail: &model.rail,
+        wheel: &model.wheel,
+        track: TrackParams {
+            gauge_height: 0.,
+            track_gauge: 0.,
+            cant: 0.,
+            rail_dy: 0.,
+            rail_dz: 0.,
+            rail_roll: 0.,
+        },
+        wheelset: model.wheelset,
+        state,
+        search: model.search,
+        params: model.params,
+    }
+    .checked()?;
+    let (found, _) = search(
+        &placement,
+        w.side,
+        &model.rail,
+        &model.wheel,
+        model.wheelset.nominal_radius,
+        &model.search,
+        SearchMode::Position,
+    )?;
+
+    // 镜像回原侧：力和位置是极矢量，力矩是轴矢量。
+    let polar = |v: Vec3| Vec3::new(v.x, s * v.y, v.z);
+    let axial = |v: Vec3| Vec3::new(s * v.x, v.y, s * v.z);
+    let mut patches = Vec::with_capacity(found.patches.len());
+    for patch in found.patches {
+        let solved = solve_patch(&problem, &state, &placement, patch, None, None, work)?;
+        if !solved.grid.converged() {
+            return Err(WheelRailError::NotConverged);
+        }
+        if solved.grid.counts.contact == 0 && solved.contact_forces[0] <= 0. {
+            continue;
+        }
+        let reference = solved.patch.reference();
+        let [x, y, z] = reference.rotation.columns;
+        let [force, torque] = solved.wrench.map(|v| reference.rotation * v);
+        let geometry = &solved.geom;
+        let grid = solved.patch.frame;
+        patches.push(MarkerPatch {
+            frame: Marker::new(
+                local.point_to_global(polar(reference.origin)) * 0.001,
+                basis
+                    * RotMat {
+                        columns: [polar(x), polar(y) * s, polar(z)],
+                    },
+            ),
+            // 求解给出车轮对钢轨的作用，蠕滑率是钢轨相对车轮的。
+            force: -(basis * polar(force)),
+            moment: -(basis * axial(torque)) * 0.001,
+            creepage: [-geometry.cksi, -geometry.ceta, -1000. * geometry.cphi],
+            speed: 0.001 * geometry.veloc,
+            step: [0.001 * grid.dx, 0.001 * grid.dy],
+        });
+    }
+    Ok(patches)
+}
