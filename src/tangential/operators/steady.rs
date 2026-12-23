@@ -66,6 +66,8 @@ impl<'a> RollingRows<'a> {
         })
     }
 
+    // 随 displacement 内联进扫描循环：前段和留在寄存器里，逐源行不经函数调用。
+    #[inline]
     fn prepare(&mut self, site: &Site, dp: &[Pair]) {
         let mx = self.kernel.mx;
         let x = site.index % mx;

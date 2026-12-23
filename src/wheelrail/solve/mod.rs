@@ -11,8 +11,8 @@ mod markers;
 mod position;
 mod vertical;
 pub use markers::{
-    observe_at_markers, solve_at_markers, MarkerField, MarkerModel, MarkerObservation, MarkerPatch,
-    MarkerSettings, WheelMarkers,
+    observe_at_markers, observe_wheels_in_batches, solve_at_markers, solve_wheels_in_batches,
+    MarkerField, MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings, WheelMarkers,
 };
 pub use position::{
     solve_at_position, solve_at_position_loads, solve_at_position_with_patch_forces,

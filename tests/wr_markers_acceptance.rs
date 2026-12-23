@@ -6,17 +6,23 @@
 //! 的镜像各算一次，并补上横向、垂向、侧滚和摇头速度。其余各项检查入口自身的约定：钢轨切向不沿轨道
 //! x 轴、左右镜像、换工作区、不接触、静止和未收敛。带观测的入口 `observe_at_markers` 另查三件事：
 //! 各斑的作用与不带观测时逐位相同；场与给定位姿入口的场一致；场在接触系里积分得回该斑的力和力矩。
+//! 成批的两个入口 `solve_wheels_in_batches`、`observe_wheels_in_batches` 与逐轮求解逐位相同。
 //!
 //! 运行 `cargo test --release --test wr_markers_acceptance -- --nocapture` 查看统计结果。
 
-use contact_rs::module3::ContactWorkspace;
+use contact_rs::module3::{
+    BatchDevice, ContactWorkspace, HostDevice, NormalRequest, SharedNormalCache, TangentialOutcome,
+    TangentialRequest,
+};
+use contact_rs::normal::{NormalError, NormalSolution};
 use contact_rs::profile::{read_simpack_file, Profile, ProfileOptions};
-use contact_rs::tangential::ElementState;
+use contact_rs::tangential::{ElementState, TangentialError};
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
 use contact_rs::wheelrail::{
-    observe_at_markers, place, solve_at_markers, solve_at_position, MarkerField, MarkerModel,
-    MarkerObservation, MarkerPatch, MarkerSettings, Module1Params, SearchParams, Side, TrackParams,
-    WheelMarkers, WheelRailError, WheelRailProblem, WheelsetParams, WheelsetState,
+    observe_at_markers, observe_wheels_in_batches, place, solve_at_markers, solve_at_position,
+    solve_wheels_in_batches, MarkerField, MarkerModel, MarkerObservation, MarkerPatch,
+    MarkerSettings, Module1Params, SearchParams, Side, TrackParams, WheelMarkers, WheelRailError,
+    WheelRailProblem, WheelsetParams, WheelsetState,
 };
 use std::path::PathBuf;
 
@@ -576,4 +582,128 @@ fn an_iteration_that_runs_out_is_reported_by_this_entry_alone() {
     let mut starved = problem(&rail, &wheel, side, state);
     starved.params.maxgs = MAXGS;
     assert!(solve_at_position(&starved).is_ok());
+}
+
+/// 在主机上求解的批设备，记下法向、切向各有几批、共几个问题，并可以不接每隔一个的法向问题。
+struct Picky {
+    host: HostDevice,
+    declines: bool,
+    batches: [usize; 2],
+    problems: [usize; 2],
+}
+
+impl BatchDevice for Picky {
+    fn normal(
+        &mut self,
+        requests: &[NormalRequest],
+    ) -> Vec<Option<Result<NormalSolution, NormalError>>> {
+        self.batches[0] += 1;
+        let mut solved = self.host.normal(requests);
+        for result in &mut solved {
+            self.problems[0] += 1;
+            if self.declines && self.problems[0] % 2 == 0 {
+                *result = None;
+            }
+        }
+        solved
+    }
+
+    fn tangential(
+        &mut self,
+        requests: &[TangentialRequest],
+    ) -> Vec<Option<Result<TangentialOutcome, TangentialError>>> {
+        self.batches[1] += 1;
+        self.problems[1] += requests.len();
+        self.host.tangential(requests)
+    }
+}
+
+/// 一组车轮成批求解与逐轮求解逐位相同：其中有两个斑的、抬离钢轨的和左右两侧的车轮。设备不接
+/// 一部分法向问题时，它们在主机上求解，结果不变。
+///
+/// 十五个车轮里，八个的斑可以交给设备，其余六个承载的车轮有耦合的子斑，留在主机上；八个里有
+/// 两个各有第二个斑。所以一次调用交出法向、切向各两批：先是八个车轮的第一个斑，再是两个第二个斑。
+#[test]
+fn wheels_solved_in_batches_match_wheels_solved_one_by_one() {
+    let (rail, wheel) = profiles();
+    let model = model();
+    let mut inputs: Vec<WheelMarkers> = states()
+        .iter()
+        .map(|(_, side, state)| markers(&rail, &wheel, *side, state).0)
+        .collect();
+    let mut clear = inputs[0];
+    clear.wheel.origin.z -= 0.01;
+    inputs.push(clear);
+    let fields: Vec<bool> = (0..inputs.len()).map(|i| i % 3 == 0).collect();
+
+    let one_by_one: Vec<_> = inputs
+        .iter()
+        .zip(&fields)
+        .map(|(w, &with)| {
+            observe_at_markers(&model, w, &mut ContactWorkspace::default(), with).unwrap()
+        })
+        .collect();
+    let loaded = one_by_one.iter().filter(|w| !w.is_empty()).count();
+    assert!(loaded < inputs.len() && one_by_one.iter().any(|w| w.len() > 1));
+
+    for declines in [false, true] {
+        let mut device = Picky {
+            host: HostDevice::default(),
+            declines,
+            batches: [0; 2],
+            problems: [0; 2],
+        };
+        let mut works: Vec<_> = inputs.iter().map(|_| ContactWorkspace::default()).collect();
+        let observed = observe_wheels_in_batches(&model, &inputs, &fields, &mut works, &mut device);
+        // 工作区可以比车轮多。
+        let mut works: Vec<_> = (0..=inputs.len())
+            .map(|_| ContactWorkspace::default())
+            .collect();
+        let solved = solve_wheels_in_batches(&model, &inputs, &mut works, &mut device);
+        for (i, want) in one_by_one.iter().enumerate() {
+            assert_eq!(observed[i].as_ref().unwrap(), want, "车轮 {i}");
+            let patches: Vec<_> = want.iter().map(|o| o.patch).collect();
+            assert_eq!(
+                bits(solved[i].as_ref().unwrap()),
+                bits(&patches),
+                "车轮 {i}"
+            );
+        }
+        // 带观测和不带观测各调用了一次。
+        assert_eq!((device.batches, device.problems), ([4; 2], [20; 2]));
+    }
+}
+
+/// 设备求出的法向解不进主机的法向解缓存：同一车轮随后在主机上求解时要重新求，而主机求出的解
+/// 照旧为别的工作区所用。差分的两端靠这一点才都是主机的解。
+#[test]
+fn a_normal_solution_of_the_device_stays_out_of_the_host_cache() {
+    let (rail, wheel) = profiles();
+    let model = model();
+    let input = [markers(&rail, &wheel, states()[0].1, &states()[0].2).0];
+    let cache = SharedNormalCache::new(8);
+    let sharing = || ContactWorkspace::with_shared_normals(2, cache.clone());
+
+    let mut device = Picky {
+        host: HostDevice::default(),
+        declines: false,
+        batches: [0; 2],
+        problems: [0; 2],
+    };
+    let batched = solve_wheels_in_batches(&model, &input, &mut [sharing()], &mut device);
+    assert_eq!(device.problems, [1; 2], "这个车轮的斑交给了设备");
+
+    let mut first = sharing();
+    let on_host = solve_at_markers(&model, &input[0], &mut first).unwrap();
+    assert_eq!(bits(batched[0].as_ref().unwrap()), bits(&on_host));
+    assert_eq!(
+        (first.stats().normal_solves, first.stats().normal_hits),
+        (1, 0)
+    );
+    let mut second = sharing();
+    solve_at_markers(&model, &input[0], &mut second).unwrap();
+    assert_eq!(
+        (second.stats().normal_solves, second.stats().normal_hits),
+        (0, 1)
+    );
 }

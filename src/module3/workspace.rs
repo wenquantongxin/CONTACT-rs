@@ -1,5 +1,7 @@
 //! 缓存归调用者所有。只记忆完全相同的法向问题，不用邻近问题的解作迭代初值。
-use super::{output::Energy, solve::Settings, NormalControl, PatchError, UniformGrid};
+use super::{
+    device::BatchEnd, output::Energy, solve::Settings, NormalControl, PatchError, UniformGrid,
+};
 use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
 use crate::normal::{
     solve_with_workspace, NormalError, NormalProblem, NormalSolution, NormalWorkspace,
@@ -67,6 +69,8 @@ pub struct ContactWorkspace {
     shared: Option<SharedNormalCache>,
     grids: VecDeque<Box<GridWorkspace>>,
     stats: WorkspaceStats,
+    /// 只在一次成批调用内有：通往协调线程的那一端。
+    pub(super) batch: Option<BatchEnd>,
 }
 
 impl Default for ContactWorkspace {
@@ -85,6 +89,7 @@ impl ContactWorkspace {
             shared: None,
             grids: VecDeque::new(),
             stats: WorkspaceStats::default(),
+            batch: None,
         }
     }
 
@@ -115,7 +120,7 @@ impl ContactWorkspace {
         &mut self,
         g: UniformGrid,
         s: &Settings,
-    ) -> Result<(&mut GridWorkspace, &mut WorkspaceStats), PatchError> {
+    ) -> Result<(&mut GridWorkspace, &mut WorkspaceStats, Option<&BatchEnd>), PatchError> {
         let key = GridKey {
             mx: g.mx,
             my: g.my,
@@ -146,7 +151,7 @@ impl ContactWorkspace {
                 },
             )?;
             self.grids.push_front(Box::new(GridWorkspace {
-                elastic,
+                elastic: Arc::new(elastic),
                 normal: NormalCache {
                     key,
                     capacity: self.shared.as_ref().map_or(self.normals, |c| c.capacity),
@@ -159,7 +164,11 @@ impl ContactWorkspace {
             }));
             self.stats.matrix_builds += 1;
         }
-        Ok((self.grids.front_mut().unwrap(), &mut self.stats))
+        Ok((
+            self.grids.front_mut().unwrap(),
+            &mut self.stats,
+            self.batch.as_ref(),
+        ))
     }
 }
 
@@ -171,7 +180,7 @@ struct GridKey {
 }
 
 pub(super) struct GridWorkspace {
-    pub elastic: InfluenceMatrix,
+    pub elastic: Arc<InfluenceMatrix>,
     pub normal: NormalCache,
     pub gd: Option<GdFft>,
     pub energy: Option<Energy>,

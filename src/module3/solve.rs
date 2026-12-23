@@ -7,6 +7,7 @@ use crate::tangential::{
     steady_rolling_algorithm, ElementState, SteadyRollingInitial, SteadyRollingProblem,
     SteadyRollingSolverParams,
 };
+use std::sync::Arc;
 
 pub(crate) struct Mesh {
     pub grid: UniformGrid,
@@ -181,9 +182,11 @@ pub(crate) fn solve_grid<'w>(
 ) -> Result<SolvedGrid<'w>, PatchError> {
     let grid = mesh.grid;
     let algorithm = work.algorithm;
-    let (entry, stats) = work.acquire(grid, s)?;
+    let (entry, stats, batch) = work.acquire(grid, s)?;
     let elastic = &entry.elastic;
     let contact0 = seed.mask.iter().filter(|&&v| v).count();
+    // 成批调用都是冷启动。其中无子斑耦合的问题先交给设备，设备不接的照常在这里求解。
+    let batch = batch.filter(|_| sub.is_none());
     let norm = NormalProblem {
         grid,
         h: &mesh.h,
@@ -200,7 +203,29 @@ pub(crate) fn solve_grid<'w>(
             pressure: &seed.pn,
         }),
     };
-    let n = entry.normal.solve(&norm, sub, &mut seed.slip, stats)?;
+    let on_device = batch.and_then(|end| {
+        end.normal(NormalRequest {
+            grid,
+            h: mesh.h.clone(),
+            influence: Arc::clone(elastic),
+            shear_modulus: s.shear_modulus,
+            poisson: s.poisson,
+            control,
+            solver: norm.solver,
+            in_contact: seed.mask.clone(),
+        })
+    });
+    let n = match on_device {
+        // 设备的法向解不进主机的法向解缓存。
+        Some(solved) => {
+            let n = solved?;
+            stats.normal_solves += 1;
+            stats.normal_iterations += n.iterations;
+            stats.normal_unconverged += usize::from(!n.converged);
+            n
+        }
+        None => entry.normal.solve(&norm, sub, &mut seed.slip, stats)?,
+    };
     let mut slip0 = 0;
     let mut contact = 0;
     let initial_state = n
@@ -236,17 +261,36 @@ pub(crate) fn solve_grid<'w>(
         chi: motion.chi,
         solver: s.solver,
     };
-    let (t, slip_work) = steady_rolling_algorithm(
-        &roll,
-        Some(&SteadyRollingInitial {
-            state: &initial_state,
-            px: &seed.px,
-            py: &seed.py,
-        }),
-        algorithm,
-        &mut stats.gd,
-        &mut entry.gd,
-    )?;
+    let on_device = batch.and_then(|end| {
+        end.tangential(TangentialRequest {
+            grid,
+            x0: roll.x0,
+            y0: roll.y0,
+            influence: Arc::clone(elastic),
+            shear_modulus: s.shear_modulus,
+            poisson: s.poisson,
+            normal_pressure: n.pressure.clone(),
+            in_contact: n.in_contact.clone(),
+            friction: s.friction,
+            creepage: motion.creepage,
+            chi: motion.chi,
+            solver: s.solver,
+        })
+    });
+    let (t, slip_work) = match on_device {
+        Some(solved) => solved?,
+        None => steady_rolling_algorithm(
+            &roll,
+            Some(&SteadyRollingInitial {
+                state: &initial_state,
+                px: &seed.px,
+                py: &seed.py,
+            }),
+            algorithm,
+            &mut stats.gd,
+            &mut entry.gd,
+        )?,
+    };
     stats.tangential_unconverged += usize::from(!t.converged);
     let slip = t.state.iter().filter(|&&s| s == ElementState::Slip).count();
     let npot = mesh.h.len();

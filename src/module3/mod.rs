@@ -1,6 +1,7 @@
 //! 单个平面接触斑的全弹性法向与稳态滚动求解（m_scontc.f90:37–200、356–552）。
 //! 坐标采用 CONTACT 单位制，长度为 mm，力为 N。逐单元场以纵向下标变化最快。
 mod counts;
+mod device;
 mod geometry;
 mod output;
 mod solve;
@@ -8,6 +9,8 @@ mod workspace;
 pub use crate::normal::{NormalControl, UniformGrid};
 pub use crate::tangential::Creepage;
 pub use counts::SolverCounts;
+pub(crate) use device::in_batches;
+pub use device::{BatchDevice, HostDevice, NormalRequest, TangentialOutcome, TangentialRequest};
 pub(crate) use solve::{solve_grid, Mesh, Motion, Seed, Settings, SolvedGrid};
 pub use solve::{solve_patch, solve_patch_with_workspace};
 pub use workspace::{ContactWorkspace, SharedNormalCache, WorkspaceStats};
