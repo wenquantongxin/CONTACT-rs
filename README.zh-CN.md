@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移植。CONTACT 是 Vtech CMCC 开发的三维摩擦滚动与滑动接触程序，本项目侧重轮轨接触。移植紧贴 Fortran 代码，按数值核逐个进行。每个核都与编译好的 Fortran 库对照验证，并尽可能用独立参照复核，例如 mpmath 高精度值和解析解。
+CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移植。CONTACT 是 Vtech CMCC 开发的三维摩擦滚动与滑动接触程序，本项目侧重轮轨接触。移植紧贴 Fortran 代码，按数值核逐个进行。下表所列的每个核都与编译好的 Fortran 库对照验证，并尽可能用独立参照复核，例如 mpmath 高精度值和解析解。
 
-0.1 版包含下表所列的单接触斑求解器与轮轨模块。随着更多 CONTACT 功能移植进来，接口还会继续演进。
+0.1 版包含下表所列的单接触斑求解器与轮轨模块，以及在它们之上为多体程序新增的调用方式和求解方式。随着更多 CONTACT 功能移植进来，接口还会继续演进。
 
 ## 已移植的部分
 
@@ -20,9 +20,22 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 接下来移植的功能：ConvexGS 切向求解器、工况之间的续算、瞬态滚动和给定切向力。
 
+## 移植核心之外
+
+下列内容建立在上表各核之上，不改动这些核，说明见 [docs/extensions](docs/extensions/)。它们不在对 Fortran 的逐核验收之内，对照基准是主机上已验收的求解器。
+
+| 内容 | 说明 | 对照依据 |
+|---|---|---|
+| 按型面标记求解一侧车轮 | 多体程序给出钢轨与车轮型面在空间中的位置、姿态和车轮的刚体运动，交回每个接触斑对车轮的力和力矩；沿用已移植的接触搜索与逐斑求解 | 给定位姿的 module 1 入口 |
+| C 接口 | 上述入口的头文件与共享库，含观测量与接触斑上的压力、面力分布 | 直接调用主库，逐位相同 |
+| 成批求解 | 一组车轮的法向、切向问题成批交给一个设备 | 设备在主机上求解且切向算法相同时，与逐轮求解逐位相同 |
+| CUDA 上的求解器 | NormCG 与稳态滚动的 GDsteady 在 GPU 上的实现，成批求解，可选 | 与主机上同一种方法作数值对照；整轮结果对照 SteadyGS |
+
+GDsteady 是 CONTACT 里一个试验性的稳态滚动求解器。主机上有它的移植，可以选用，缺省仍是 SteadyGS；它以主机的 SteadyGS 为对照，没有列入 [docs/migration](docs/migration/) 的逐核验收。
+
 ## 验证
 
-每个核都有规格、独立编写的验收测试和验证档案，放在 [docs/migration](docs/migration/)。对照基准是编译后的 Fortran 库：编译器改变了 Fortran 源码的运算方式时，CONTACT-rs 以二进制的实际行为为准。要点如下：
+“已移植的部分”一节所列的每个核都有规格、独立编写的验收测试和验证档案，放在 [docs/migration](docs/migration/)。对照基准是编译后的 Fortran 库：编译器改变了 Fortran 源码的运算方式时，CONTACT-rs 以二进制的实际行为为准。要点如下：
 
 - **椭圆积分**：与 Fortran 库相差不超过 4 ulp，与 50 位 mpmath 值相差不超过 1 ulp。
 - **影响系数**：与 Fortran 库的差不超过系数峰值的 1.3e-13（13 种网格，共 32,112 个系数）。
@@ -133,19 +146,27 @@ cargo test
 cargo doc --no-deps
 ```
 
-本库除标准库外没有其他依赖。验收测试读取 `tests/data` 中的数据子集；其中一部分可以用环境变量指向完整数据集，见 `tests/` 下各文件开头的注释。
+主库除标准库外没有其他依赖。验收测试读取 `tests/data` 中的数据子集；其中一部分可以用环境变量指向完整数据集，见 `tests/` 下各文件开头的注释。
+
+工作区另有两个成员，加上 `--workspace` 即可一并构建和测试：
+
+- `ffi/` 是 C 接口。`make -C ffi install PREFIX=<前缀>` 把头文件和共享库装到一个前缀下，`make -C ffi installcheck PREFIX=<前缀>` 只凭装好的两个文件编译并运行一个 C 例子，见 [docs/extensions/C_INTERFACE.md](docs/extensions/C_INTERFACE.md)。
+- `cuda/` 是 CUDA 上成批求解的设备。它的核在特性 `kernels` 打开时才编译，需要 nvcc 和 cuFFT；特性缺省关闭，没有 CUDA 的机器照常构建和测试整个工作区。带设备的 C 库用 `make -C ffi install CUDA=1` 构建，见 [docs/extensions/GPU_SOLVERS.md](docs/extensions/GPU_SOLVERS.md)。
 
 ## 目录结构
 
 | 路径 | 内容 |
 |---|---|
 | `src/` | 库本身：`hertz`、`influence`、`fft`、`normal`、`tangential`、`module3`（单接触斑）、`profile`、`spline`、`wheelrail`（module 1） |
+| `ffi/` | C 接口：头文件、共享库、安装用的 Makefile 和一个 C 例子 |
+| `cuda/` | CUDA 上成批求解的设备及其核 |
 | `tests/` | 验收测试及其数据子集 |
 | `examples/` | `hertz_patch` 与论文算例 2 |
 | `tools/fortran_ref/` | 由 Fortran 库生成参照数据的脚本 |
 | `tools/oracle/` | 独立的高精度参照（mpmath） |
 | `tools/simpack/` | 导出 SIMPACK 结果所用的脚本 |
 | `docs/migration/` | 规格、验证档案、Fortran 代码中缺陷与分歧的台账，以及验证方法 |
+| `docs/extensions/` | 移植核心之外的部分：按型面标记的入口、C 接口、成批求解、GPU 上的求解器 |
 
 ## 许可与署名
 

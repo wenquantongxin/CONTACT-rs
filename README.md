@@ -2,9 +2,9 @@
 
 [中文说明](README.zh-CN.md)
 
-CONTACT-rs is an independent Rust port of [CONTACT](https://github.com/eve70a/CONTACT), Vtech CMCC's program for three-dimensional frictional rolling and sliding contact, with a focus on wheel–rail contact. The port follows the Fortran code closely, one numerical kernel at a time. Every kernel is verified against the compiled Fortran library and, where possible, against independent references such as high-precision mpmath values and analytical solutions.
+CONTACT-rs is an independent Rust port of [CONTACT](https://github.com/eve70a/CONTACT), Vtech CMCC's program for three-dimensional frictional rolling and sliding contact, with a focus on wheel–rail contact. The port follows the Fortran code closely, one numerical kernel at a time. Every kernel in the table below is verified against the compiled Fortran library and, where possible, against independent references such as high-precision mpmath values and analytical solutions.
 
-Version 0.1 contains the single-patch solvers and the wheel–rail module listed below. The API will keep evolving as more of CONTACT is ported.
+Version 0.1 contains the single-patch solvers and the wheel–rail module listed below, and the interfaces and solution methods added on top of them for multibody programs. The API will keep evolving as more of CONTACT is ported.
 
 ## What is ported
 
@@ -20,9 +20,22 @@ Version 0.1 contains the single-patch solvers and the wheel–rail module listed
 
 Next to be ported: the ConvexGS tangential solver, continuation between cases, transient rolling, and prescribed tangential forces.
 
+## Beyond the ported core
+
+The following stands on the kernels of the table above and leaves them unchanged; it is described in [docs/extensions](docs/extensions/) (in Chinese). It lies outside the kernel-by-kernel verification against Fortran, and its reference is the accepted solvers on the host.
+
+| Item | What it does | Checked against |
+|---|---|---|
+| One wheel from profile markers | A multibody program gives the position and orientation of the rail and wheel profiles in space and the rigid motion of the wheel, and gets back the force and moment of every contact patch on the wheel; the ported contact search and patch solves are reused | The module 1 entry for a given position |
+| C interface | A header and a shared library for that entry, with observations and the pressure and tractions over the patches | The direct call into the library, bit for bit |
+| Batched solves | The normal and tangential problems of a set of wheels go to a device in batches | Solving wheel by wheel, bit for bit, where the device solves on the host with the same tangential algorithm |
+| Solvers on CUDA | Implementations of NormCG and of GDsteady for steady rolling on a GPU, solving in batches; optional | Numerical comparison with the same method on the host; whole wheels against SteadyGS |
+
+GDsteady is an experimental solver of CONTACT for steady rolling. The host has a port of it, which can be selected; the default remains SteadyGS. It is checked against SteadyGS on the host and is not part of the kernel-by-kernel verification in [docs/migration](docs/migration/).
+
 ## Verification
 
-Every kernel has a specification, an independent acceptance test and a verification dossier in [docs/migration](docs/migration/). The reference is the compiled Fortran library: where the compiler changed the arithmetic of the Fortran source, CONTACT-rs follows the binary. Highlights:
+Every kernel listed under “What is ported” has a specification, an independent acceptance test and a verification dossier in [docs/migration](docs/migration/). The reference is the compiled Fortran library: where the compiler changed the arithmetic of the Fortran source, CONTACT-rs follows the binary. Highlights:
 
 - **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
 - **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
@@ -133,19 +146,27 @@ cargo test
 cargo doc --no-deps
 ```
 
-The crate has no dependencies outside the standard library. The acceptance tests read the data subsets in `tests/data`. Some of them accept environment variables that point to the full data sets; see the comments at the top of each file in `tests/`.
+The main crate has no dependencies outside the standard library. The acceptance tests read the data subsets in `tests/data`. Some of them accept environment variables that point to the full data sets; see the comments at the top of each file in `tests/`.
+
+The workspace has two more members, built and tested along with `--workspace`:
+
+- `ffi/` is the C interface. `make -C ffi install PREFIX=<prefix>` installs the header and the shared library below a prefix, and `make -C ffi installcheck PREFIX=<prefix>` builds and runs a C example on those two installed files alone; see [docs/extensions/C_INTERFACE.md](docs/extensions/C_INTERFACE.md).
+- `cuda/` is the device on CUDA that solves in batches. Its kernels are compiled only with the feature `kernels`, which needs nvcc and cuFFT; the feature is off by default, so a machine without CUDA builds and tests the whole workspace as before. The C library with the device is built with `make -C ffi install CUDA=1`; see [docs/extensions/GPU_SOLVERS.md](docs/extensions/GPU_SOLVERS.md).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `src/` | The library: `hertz`, `influence`, `fft`, `normal`, `tangential`, `module3` (single contact patch), `profile`, `spline`, `wheelrail` (module 1) |
+| `ffi/` | The C interface: header, shared library, the Makefile that installs them, and a C example |
+| `cuda/` | The device on CUDA that solves in batches, and its kernels |
 | `tests/` | Acceptance tests and their data subsets |
 | `examples/` | `hertz_patch` and the paper's test case 2 |
 | `tools/fortran_ref/` | Generators of reference data from the Fortran library |
 | `tools/oracle/` | Independent high-precision references (mpmath) |
 | `tools/simpack/` | Scripts that exported the SIMPACK results |
 | `docs/migration/` | Specifications, verification dossiers, a ledger of defects and divergences found in the Fortran code, and the verification method (in Chinese) |
+| `docs/extensions/` | What lies beyond the ported core: the entry by profile markers, the C interface, batched solves, the solvers on a GPU (in Chinese) |
 
 ## License and attribution
 
