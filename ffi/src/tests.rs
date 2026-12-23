@@ -337,6 +337,55 @@ fn the_observed_solve_adds_observations_and_the_fields_asked_for() {
 }
 
 #[test]
+fn workspaces_that_share_a_cache_take_each_other_s_normal_solutions() {
+    let [right, _] = wheels(profiles().2);
+    const CAPACITY: usize = 4;
+    // SAFETY: 各指针指向局部对象，或来自本接口的创建函数；长度相符。
+    let (plain, shared, seen) = with_model(|model, workspace| unsafe {
+        let cache = contact_rs_normal_cache_create(CAPACITY);
+        let sharing = [(); 2].map(|()| contact_rs_workspace_create_sharing(1, cache));
+        // 工作区各持一份克隆，句柄可以先释放。
+        contact_rs_normal_cache_destroy(cache);
+        let solve = |workspace: *mut Workspace| {
+            let mut patches = Vec::<Patch>::with_capacity(CAPACITY);
+            let mut count = 0;
+            let status = contact_rs_solve(
+                model,
+                workspace,
+                &right,
+                1,
+                patches.as_mut_ptr(),
+                CAPACITY,
+                &mut count,
+                std::ptr::null_mut(),
+                0,
+            );
+            assert_eq!(status, 0);
+            patches.set_len(count);
+            patches
+        };
+        let plain = solve(workspace);
+        let shared = sharing.map(solve);
+        // 每个共享工作区只解了这一次：第二个的法向解全部取自第一个留下的。
+        let seen = sharing.map(|w| (*w).0.stats());
+        for w in sharing {
+            contact_rs_workspace_destroy(w);
+        }
+        (plain, shared, seen)
+    });
+    assert_eq!(plain.len(), 2);
+    for patches in &shared {
+        assert_eq!(patches.len(), 2);
+        for (got, expected) in patches.iter().zip(&plain) {
+            assert_eq!(bits(got), bits(expected));
+        }
+    }
+    let [first, second] = seen;
+    assert_eq!((first.normal_solves, first.normal_hits), (2, 0));
+    assert_eq!((second.normal_solves, second.normal_hits), (0, 2));
+}
+
+#[test]
 fn a_failure_comes_back_with_its_reason() {
     let [right, left] = wheels(profiles().2);
     let short = solve(&[left, right], 1);

@@ -1,12 +1,14 @@
 /* One wheel on its rail through the C interface of CONTACT-rs.
  *
  * A wheel with a cylindrical tread is pressed onto a rail whose head is as round as the wheel, and
- * rolls freely: the patch is the circle of Hertz. `make installcheck` builds this on an installed
- * header and library and runs it. */
+ * rolls freely: the patch is the circle of Hertz. It is solved in a workspace of its own and in
+ * one that shares its normal solutions. `make installcheck` builds this on an installed header
+ * and library and runs it. */
 #include <contact_rs.h>
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { POINT_COUNT = 121, PATCH_CAPACITY = 4 };
 
@@ -55,20 +57,32 @@ int main(void) {
         .wheel_velocity = {speed, 0.0, 0.0},
         .wheel_angular_velocity = {0.0, -speed / radius, 0.0},
     };
-    contact_rs_workspace* workspace = contact_rs_workspace_create();
-    contact_rs_patch patches[PATCH_CAPACITY];
-    size_t patch_count;
-    const int failed = contact_rs_solve(model, workspace, &task, 1, patches, PATCH_CAPACITY,
-                                        &patch_count, reason, sizeof reason);
-    contact_rs_workspace_destroy(workspace);
+    /* A workspace of its own, and one that shares its normal solutions through a cache. The
+     * cache may go once the workspace is made. */
+    contact_rs_normal_cache* cache = contact_rs_normal_cache_create(16);
+    contact_rs_workspace* workspaces[2] = {contact_rs_workspace_create(),
+                                           contact_rs_workspace_create_sharing(4, cache)};
+    contact_rs_normal_cache_destroy(cache);
+    contact_rs_patch patches[2][PATCH_CAPACITY];
+    size_t patch_counts[2];
+    int failed = 0;
+    for (int i = 0; i < 2; ++i) {
+        failed = failed || contact_rs_solve(model, workspaces[i], &task, 1, patches[i],
+                                            PATCH_CAPACITY, &patch_counts[i], reason,
+                                            sizeof reason);
+        contact_rs_workspace_destroy(workspaces[i]);
+    }
     contact_rs_model_destroy(model);
     if (failed) {
         return fail("solve", reason);
     }
-    if (patch_count != 1) {
+    if (patch_counts[0] != 1 || patch_counts[1] != 1) {
         return fail("solve", "the wheel does not bear on one patch");
     }
-    const contact_rs_patch* patch = &patches[0];
+    const contact_rs_patch* patch = &patches[0][0];
+    if (memcmp(patch, &patches[1][0], sizeof *patch) != 0) {
+        return fail("solve", "the two workspaces do not agree to the last bit");
+    }
 
     /* Hertz for two cylinders of one radius at right angles, which is a sphere on a plane. */
     const double modulus = settings.youngs_modulus /

@@ -2,7 +2,7 @@
 //! `wheelrail::solve_at_markers` 和 `wheelrail::observe_at_markers`。
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use contact_rs::module3::ContactWorkspace;
+use contact_rs::module3::{ContactWorkspace, SharedNormalCache};
 use contact_rs::profile::{from_points, Profile, ProfileKind, ProfileOptions};
 use contact_rs::tangential::ElementState;
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
@@ -82,6 +82,8 @@ pub type FieldSink = Option<unsafe extern "C" fn(user: *mut c_void, field: *cons
 
 /// `contact_rs_model`。
 pub struct Model(MarkerModel);
+/// `contact_rs_normal_cache`。
+pub struct NormalCache(SharedNormalCache);
 /// `contact_rs_workspace`。
 pub struct Workspace(ContactWorkspace);
 
@@ -229,12 +231,44 @@ pub unsafe extern "C" fn contact_rs_model_destroy(model: *mut Model) {
 }
 
 #[no_mangle]
+pub extern "C" fn contact_rs_normal_cache_create(capacity: usize) -> *mut NormalCache {
+    Box::into_raw(Box::new(NormalCache(SharedNormalCache::new(capacity))))
+}
+
+/// # Safety
+/// `cache` 须来自 [`contact_rs_normal_cache_create`] 且尚未释放，或为空。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_normal_cache_destroy(cache: *mut NormalCache) {
+    if !cache.is_null() {
+        // SAFETY: 调用方保证指针来自 Box::into_raw 且只释放一次。
+        drop(unsafe { Box::from_raw(cache) });
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn contact_rs_workspace_create() -> *mut Workspace {
     Box::into_raw(Box::new(Workspace(ContactWorkspace::default())))
 }
 
+/// 工作区取走缓存的一份克隆，此后不再依赖这个句柄。
+///
 /// # Safety
-/// `workspace` 须来自 [`contact_rs_workspace_create`] 且尚未释放，或为空。
+/// `cache` 须来自 [`contact_rs_normal_cache_create`] 且尚未释放。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_workspace_create_sharing(
+    grid_capacity: usize,
+    cache: *const NormalCache,
+) -> *mut Workspace {
+    // SAFETY: 调用方保证缓存有效。
+    let cache = unsafe { (*cache).0.clone() };
+    Box::into_raw(Box::new(Workspace(
+        ContactWorkspace::with_shared_normals(grid_capacity, cache),
+    )))
+}
+
+/// # Safety
+/// `workspace` 须来自 [`contact_rs_workspace_create`] 或 [`contact_rs_workspace_create_sharing`]
+/// 且尚未释放，或为空。
 #[no_mangle]
 pub unsafe extern "C" fn contact_rs_workspace_destroy(workspace: *mut Workspace) {
     if !workspace.is_null() {

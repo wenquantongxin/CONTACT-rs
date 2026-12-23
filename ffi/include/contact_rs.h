@@ -5,8 +5,9 @@
  * frame and is stored by columns. Velocities are those of the motion relative to inertial space.
  * The rail stands still.
  *
- * A model is immutable and may be shared by threads. Each thread brings a workspace of its own.
- * The same input gives the same output to the last bit in any workspace. */
+ * A model is immutable and may be shared by threads. Each thread brings a workspace of its own,
+ * and workspaces may share the normal solutions they find. The same input gives the same output
+ * to the last bit in any workspace. */
 #ifndef CONTACT_RS_H
 #define CONTACT_RS_H
 
@@ -21,6 +22,7 @@ extern "C" {
 #define CONTACT_RS_RIGHT 1
 
 typedef struct contact_rs_model contact_rs_model;
+typedef struct contact_rs_normal_cache contact_rs_normal_cache;
 typedef struct contact_rs_workspace contact_rs_workspace;
 
 typedef struct contact_rs_settings {
@@ -122,7 +124,20 @@ contact_rs_model* contact_rs_model_create(const contact_rs_settings* settings,
                                           char* error, size_t error_capacity);
 void contact_rs_model_destroy(contact_rs_model* model);
 
+/* Converged normal solutions for workspaces to share: the `capacity` used last by any of them,
+ * and none where it is zero. One is used again where the normal problem of a patch is the same
+ * to the last bit. The tangential problem is solved anew. */
+contact_rs_normal_cache* contact_rs_normal_cache_create(size_t capacity);
+void contact_rs_normal_cache_destroy(contact_rs_normal_cache* cache);
+
+/* A workspace keeps the operators of the grids it used last, and normal solutions. The first
+ * keeps two grids and, for each, the normal solution it found last. The second keeps
+ * `grid_capacity` grids, one where that is zero, and its normal solutions in `cache` in place of
+ * its own. It is given a cache that has not been destroyed, which may be destroyed once the
+ * workspace is made. Workspaces of different threads may share a cache. */
 contact_rs_workspace* contact_rs_workspace_create(void);
+contact_rs_workspace* contact_rs_workspace_create_sharing(size_t grid_capacity,
+                                                          const contact_rs_normal_cache* cache);
 void contact_rs_workspace_destroy(contact_rs_workspace* workspace);
 
 /* Solves `wheel_count` wheels. The patches of wheel i are written from
