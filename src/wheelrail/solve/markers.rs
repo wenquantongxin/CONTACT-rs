@@ -11,6 +11,7 @@ use super::{
 };
 use crate::module3::{in_batches, BatchDevice, ContactWorkspace};
 use crate::tangential::ElementState;
+use std::borrow::BorrowMut;
 
 /// 一种轮轨配对的名义半径、材料、摩擦、网格与求解设置（SI）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,11 +178,11 @@ pub fn solve_at_markers(
 
 /// 一组车轮成批求解：各车轮照 [`solve_at_markers`] 求解，其中各斑的法向、切向问题成批交给
 /// `device`，设备不接的仍在主机上求解。每个车轮用 `works` 里与它同序的工作区，`works` 可以比
-/// 车轮多；结果按车轮的次序给出。
-pub fn solve_wheels_in_batches(
+/// 车轮多，各项可以是工作区，也可以是对工作区的可变引用；结果按车轮的次序给出。
+pub fn solve_wheels_in_batches<W: BorrowMut<ContactWorkspace>>(
     model: &MarkerModel,
     wheels: &[WheelMarkers],
-    works: &mut [ContactWorkspace],
+    works: &mut [W],
     device: &mut dyn BatchDevice,
 ) -> Vec<Result<Vec<MarkerPatch>, WheelRailError>> {
     in_batches(device, &mut works[..wheels.len()], |wheel, work| {
@@ -191,11 +192,11 @@ pub fn solve_wheels_in_batches(
 
 /// 同 [`solve_wheels_in_batches`]，各车轮照 [`observe_at_markers`] 求解；`fields` 逐轮指明是否
 /// 连同它的场。
-pub fn observe_wheels_in_batches(
+pub fn observe_wheels_in_batches<W: BorrowMut<ContactWorkspace>>(
     model: &MarkerModel,
     wheels: &[WheelMarkers],
     fields: &[bool],
-    works: &mut [ContactWorkspace],
+    works: &mut [W],
     device: &mut dyn BatchDevice,
 ) -> Vec<Result<Vec<MarkerObservation>, WheelRailError>> {
     in_batches(device, &mut works[..wheels.len()], |wheel, work| {

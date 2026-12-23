@@ -6,8 +6,12 @@
  * The rail stands still.
  *
  * A model is immutable and may be shared by threads. Each thread brings a workspace of its own,
- * and workspaces may share the normal solutions they find. The same input gives the same output
- * to the last bit in any workspace. */
+ * and workspaces may share the normal solutions they find. Solved on the host, the same input
+ * gives the same output to the last bit in any workspace.
+ *
+ * A device solves the patches of many wheels in batches. Host and device solves use different
+ * numerical methods. Their results need not agree bit for bit. Use the same method at both ends
+ * of a finite difference. */
 #ifndef CONTACT_RS_H
 #define CONTACT_RS_H
 
@@ -24,6 +28,7 @@ extern "C" {
 typedef struct contact_rs_model contact_rs_model;
 typedef struct contact_rs_normal_cache contact_rs_normal_cache;
 typedef struct contact_rs_workspace contact_rs_workspace;
+typedef struct contact_rs_device contact_rs_device;
 
 typedef struct contact_rs_settings {
     /* Distance of the wheel profile's origin from the axle, m. */
@@ -165,6 +170,41 @@ int32_t contact_rs_solve_observed(const contact_rs_model* model, contact_rs_work
                                   size_t patch_capacity, size_t* patch_counts,
                                   const unsigned char* fields_wanted, contact_rs_field_sink sink,
                                   void* user, char* error, size_t error_capacity);
+
+/* A device that solves the normal and tangential problems of patches in batches: the CUDA
+ * device current to the calling thread. It keeps its storage, its FFT plans and the spectra of
+ * the elastic kernels from call to call, and starts every solve cold. The thread that creates a
+ * device uses it and destroys it, with the same CUDA device and context throughout. Returns
+ * NULL on failure, as it always does in a library built without CUDA. */
+contact_rs_device* contact_rs_device_create(char* error, size_t error_capacity);
+void contact_rs_device_destroy(contact_rs_device* device);
+
+/* As contact_rs_solve, with the wheels solved together: wheel i in workspaces[i], of
+ * `wheel_count` workspaces that differ and that no other call uses meanwhile. The normal and
+ * tangential problems of the patches go to the device in batches, and those out of the reach of
+ * its kernels are solved on the host. A problem that fails on the device fails its wheel and is
+ * not solved again on the host. The call runs a thread for each wheel.
+ *
+ * Each patch selects its FFT dimensions independently of the other wheels in the batch. Bitwise
+ * agreement across batch compositions is checked on the supported GPU and cuFFT configuration. */
+int32_t contact_rs_solve_on_device(const contact_rs_model* model, contact_rs_device* device,
+                                   contact_rs_workspace* const* workspaces,
+                                   const contact_rs_wheel* wheels, size_t wheel_count,
+                                   contact_rs_patch* patches, size_t patch_capacity,
+                                   size_t* patch_counts, char* error, size_t error_capacity);
+
+/* As contact_rs_solve_observed and contact_rs_solve_on_device. The sink is called from the
+ * calling thread once every wheel is solved, wheel by wheel and patch by patch. */
+int32_t contact_rs_solve_observed_on_device(const contact_rs_model* model,
+                                            contact_rs_device* device,
+                                            contact_rs_workspace* const* workspaces,
+                                            const contact_rs_wheel* wheels, size_t wheel_count,
+                                            contact_rs_patch* patches,
+                                            contact_rs_observation* observations,
+                                            size_t patch_capacity, size_t* patch_counts,
+                                            const unsigned char* fields_wanted,
+                                            contact_rs_field_sink sink, void* user, char* error,
+                                            size_t error_capacity);
 
 #ifdef __cplusplus
 }

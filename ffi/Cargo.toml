@@ -11,5 +11,10 @@ publish = false
 name = "contact_rs_c"
 crate-type = ["cdylib"]
 
+[features]
+# 带上 CUDA 批设备，需要 nvcc 和 cuFFT，见 ../cuda。
+cuda = ["dep:contact-rs-cuda"]
+
 [dependencies]
 contact-rs = { path = ".." }
+contact-rs-cuda = { path = "../cuda", optional = true, features = ["kernels"] }

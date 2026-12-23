@@ -12,6 +12,7 @@ use crate::tangential::{
     steady_rolling_algorithm, ElementState, GdStats, RollingAlgorithm, SteadyRollingProblem,
     SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
+use std::borrow::BorrowMut;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -208,9 +209,9 @@ impl Drop for Attached<'_> {
 ///
 /// 调用线程知道每条线程是在算、在等还是已结束：没有线程在算时，把在等的问题按法向、切向各作
 /// 一批交出，再让它们继续。结果按工作区的次序给出。
-pub(crate) fn in_batches<T: Send>(
+pub(crate) fn in_batches<T: Send, W: BorrowMut<ContactWorkspace>>(
     device: &mut dyn BatchDevice,
-    works: &mut [ContactWorkspace],
+    works: &mut [W],
     solve: impl Fn(usize, &mut ContactWorkspace) -> T + Sync,
 ) -> Vec<T> {
     let (offers, offered) = channel();
@@ -220,6 +221,7 @@ pub(crate) fn in_batches<T: Send>(
             .iter_mut()
             .enumerate()
             .map(|(wheel, work)| {
+                let work = work.borrow_mut();
                 let (reply, received) = channel();
                 replies.push(reply);
                 work.batch = Some(BatchEnd {

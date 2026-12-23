@@ -1,14 +1,15 @@
 //! CONTACT-rs 的 C 接口（`include/contact_rs.h`）。这里只搬运参数，力学在主库的
-//! `wheelrail::solve_at_markers` 和 `wheelrail::observe_at_markers`。
+//! `wheelrail::solve_at_markers`、`wheelrail::observe_at_markers` 和它们成批的两个入口。批设备
+//! 随特性 `cuda` 取自 `contact-rs-cuda`。
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use contact_rs::module3::{ContactWorkspace, SharedNormalCache};
+use contact_rs::module3::{BatchDevice, ContactWorkspace, SharedNormalCache};
 use contact_rs::profile::{from_points, Profile, ProfileKind, ProfileOptions};
 use contact_rs::tangential::ElementState;
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
 use contact_rs::wheelrail::{
-    observe_at_markers, solve_at_markers, MarkerModel, MarkerPatch, MarkerSettings, Side,
-    WheelMarkers,
+    observe_at_markers, observe_wheels_in_batches, solve_at_markers, solve_wheels_in_batches,
+    MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings, Side, WheelMarkers,
 };
 use std::ffi::{c_char, c_void};
 
@@ -86,6 +87,8 @@ pub struct Model(MarkerModel);
 pub struct NormalCache(SharedNormalCache);
 /// `contact_rs_workspace`。
 pub struct Workspace(ContactWorkspace);
+/// `contact_rs_device`。
+pub struct Device(Box<dyn BatchDevice>);
 
 fn vector(v: [f64; 3]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
@@ -261,9 +264,10 @@ pub unsafe extern "C" fn contact_rs_workspace_create_sharing(
 ) -> *mut Workspace {
     // SAFETY: 调用方保证缓存有效。
     let cache = unsafe { (*cache).0.clone() };
-    Box::into_raw(Box::new(Workspace(
-        ContactWorkspace::with_shared_normals(grid_capacity, cache),
-    )))
+    Box::into_raw(Box::new(Workspace(ContactWorkspace::with_shared_normals(
+        grid_capacity,
+        cache,
+    ))))
 }
 
 /// # Safety
@@ -274,6 +278,42 @@ pub unsafe extern "C" fn contact_rs_workspace_destroy(workspace: *mut Workspace)
     if !workspace.is_null() {
         // SAFETY: 调用方保证指针来自 Box::into_raw 且只释放一次。
         drop(unsafe { Box::from_raw(workspace) });
+    }
+}
+
+#[cfg(feature = "cuda")]
+fn device() -> Result<Box<dyn BatchDevice>, String> {
+    Ok(Box::new(contact_rs_cuda::CudaDevice::new()?))
+}
+#[cfg(not(feature = "cuda"))]
+fn device() -> Result<Box<dyn BatchDevice>, String> {
+    Err("this library was built without CUDA".into())
+}
+
+/// # Safety
+/// `error` 至少 `error_capacity` 个可写字节。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_device_create(
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut Device {
+    match device() {
+        Ok(device) => Box::into_raw(Box::new(Device(device))),
+        Err(message) => {
+            // SAFETY: 由调用方保证。
+            unsafe { report(&message, error, error_capacity) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `device` 须来自 [`contact_rs_device_create`] 且尚未释放，或为空；由建它的线程释放。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_device_destroy(device: *mut Device) {
+    if !device.is_null() {
+        // SAFETY: 调用方保证指针来自 Box::into_raw 且只释放一次。
+        drop(unsafe { Box::from_raw(device) });
     }
 }
 
@@ -297,24 +337,14 @@ pub unsafe extern "C" fn contact_rs_solve(
     // SAFETY: 调用方保证各指针与长度相符，工作区由本次调用独占。
     let (model, work, wheels) =
         unsafe { (&(*model).0, &mut (*workspace).0, array(wheels, wheel_count)) };
-    let solve = |i: usize, w: &Wheel| -> Result<(), String> {
-        let found = solve_at_markers(model, &markers(w)?, work).map_err(|e| e.to_string())?;
-        if found.len() > patch_capacity {
-            return Err(format!(
-                "{} loaded patches, room for {patch_capacity}",
-                found.len()
-            ));
-        }
-        for (k, p) in found.iter().enumerate() {
-            // SAFETY: k < patch_capacity，调用方保证这一段可写。输出不必已赋值，只写不读。
-            unsafe { patches.add(i * patch_capacity + k).write(patch(p)) };
-        }
-        // SAFETY: i < wheel_count，调用方保证可写。
-        unsafe { patch_counts.add(i).write(found.len()) };
-        Ok(())
+    let solve = |i: usize| -> Result<(), String> {
+        let found =
+            solve_at_markers(model, &markers(&wheels[i])?, work).map_err(|e| e.to_string())?;
+        // SAFETY: i < wheel_count，调用方保证这个车轮的输出可写。
+        unsafe { write_patches(i, found.iter(), patches, patch_capacity, patch_counts) }
     };
     // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
-    unsafe { each_wheel(wheels, solve, error, error_capacity) }
+    unsafe { each_wheel(wheel_count, solve, error, error_capacity) }
 }
 
 /// # Safety
@@ -341,74 +371,248 @@ pub unsafe extern "C" fn contact_rs_solve_observed(
     // SAFETY: 调用方保证各指针与长度相符，工作区由本次调用独占。
     let (model, work, wheels) =
         unsafe { (&(*model).0, &mut (*workspace).0, array(wheels, wheel_count)) };
-    let solve = |i: usize, w: &Wheel| -> Result<(), String> {
-        // SAFETY: 不为空时，调用方保证它有 wheel_count 个字节。
-        let sink =
-            sink.filter(|_| !fields_wanted.is_null() && unsafe { *fields_wanted.add(i) } != 0);
-        let found = observe_at_markers(model, &markers(w)?, work, sink.is_some())
+    let solve = |i: usize| -> Result<(), String> {
+        // SAFETY: fields_wanted 不为空时，调用方保证它有 wheel_count 个字节。
+        let sink = unsafe { sink_of(i, fields_wanted, sink) };
+        let found = observe_at_markers(model, &markers(&wheels[i])?, work, sink.is_some())
             .map_err(|e| e.to_string())?;
-        if found.len() > patch_capacity {
-            return Err(format!(
-                "{} loaded patches, room for {patch_capacity}",
-                found.len()
-            ));
+        // SAFETY: i < wheel_count，调用方保证这个车轮的输出可写、接收函数可用 user 调用。
+        unsafe {
+            write_observations(
+                i,
+                &found,
+                patches,
+                observations,
+                patch_capacity,
+                patch_counts,
+                sink,
+                user,
+            )
         }
-        for (k, o) in found.iter().enumerate() {
-            let observation = Observation {
-                peak_pressure: o.peak_pressure,
-                pressure_regions: o.pressure_regions,
-                contact_elements: o.contact_elements,
-                slip_elements: o.slip_elements,
-            };
-            // SAFETY: k < patch_capacity，调用方保证这两段可写。输出不必已赋值，只写不读。
-            unsafe {
-                patches.add(i * patch_capacity + k).write(patch(&o.patch));
-                observations.add(i * patch_capacity + k).write(observation);
-            }
-            if let (Some(sink), Some(f)) = (sink, &o.field) {
-                let state: Vec<u8> = f
-                    .state
-                    .iter()
-                    .map(|s| match s {
-                        ElementState::Exterior => 0,
-                        ElementState::Adhesion => 1,
-                        ElementState::Slip => 2,
-                    })
-                    .collect();
-                let field = Field {
-                    wheel: i,
-                    patch: k,
-                    counts: [f.mx, f.my],
-                    first: f.first,
-                    pressure: f.pressure.as_ptr(),
-                    traction_x: f.traction_x.as_ptr(),
-                    traction_y: f.traction_y.as_ptr(),
-                    state: state.as_ptr(),
-                };
-                // SAFETY: 调用方保证接收函数可用 user 调用。各数组在它返回之前有效。
-                unsafe { sink(user, &field) };
-            }
-        }
-        // SAFETY: i < wheel_count，调用方保证可写。
-        unsafe { patch_counts.add(i).write(found.len()) };
-        Ok(())
     };
     // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
-    unsafe { each_wheel(wheels, solve, error, error_capacity) }
+    unsafe { each_wheel(wheel_count, solve, error, error_capacity) }
 }
 
-/// 逐轮求解，第一个失败的车轮连同原因写入调用方的缓冲区。
+/// # Safety
+/// 同 [`contact_rs_solve`]。`device` 须来自 [`contact_rs_device_create`] 且尚未释放，由建它的线程
+/// 调用；`workspaces` 指向 `wheel_count` 个互不相同的工作区，都由本次调用独占。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn contact_rs_solve_on_device(
+    model: *const Model,
+    device: *mut Device,
+    workspaces: *const *mut Workspace,
+    wheels: *const Wheel,
+    wheel_count: usize,
+    patches: *mut Patch,
+    patch_capacity: usize,
+    patch_counts: *mut usize,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> i32 {
+    // SAFETY: 调用方保证各指针与长度相符，设备和各工作区由本次调用独占。
+    let (model, device, wheels, mut works) = unsafe {
+        (
+            &(*model).0,
+            &mut *(*device).0,
+            array(wheels, wheel_count),
+            borrowed(workspaces, wheel_count),
+        )
+    };
+    let mut tasks = Vec::with_capacity(wheel_count);
+    let convert = |i: usize| markers(&wheels[i]).map(|task| tasks.push(task));
+    // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
+    if unsafe { each_wheel(wheel_count, convert, error, error_capacity) } != 0 {
+        return 1;
+    }
+    let solved = solve_wheels_in_batches(model, &tasks, &mut works, device);
+    let write = |i: usize| -> Result<(), String> {
+        let found = solved[i].as_ref().map_err(|e| e.to_string())?;
+        // SAFETY: i < wheel_count，调用方保证这个车轮的输出可写。
+        unsafe { write_patches(i, found.iter(), patches, patch_capacity, patch_counts) }
+    };
+    // SAFETY: 同上。
+    unsafe { each_wheel(wheel_count, write, error, error_capacity) }
+}
+
+/// # Safety
+/// 同 [`contact_rs_solve_observed`] 和 [`contact_rs_solve_on_device`]。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn contact_rs_solve_observed_on_device(
+    model: *const Model,
+    device: *mut Device,
+    workspaces: *const *mut Workspace,
+    wheels: *const Wheel,
+    wheel_count: usize,
+    patches: *mut Patch,
+    observations: *mut Observation,
+    patch_capacity: usize,
+    patch_counts: *mut usize,
+    fields_wanted: *const u8,
+    sink: FieldSink,
+    user: *mut c_void,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> i32 {
+    // SAFETY: 调用方保证各指针与长度相符，设备和各工作区由本次调用独占。
+    let (model, device, wheels, mut works) = unsafe {
+        (
+            &(*model).0,
+            &mut *(*device).0,
+            array(wheels, wheel_count),
+            borrowed(workspaces, wheel_count),
+        )
+    };
+    let mut tasks = Vec::with_capacity(wheel_count);
+    let convert = |i: usize| markers(&wheels[i]).map(|task| tasks.push(task));
+    // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
+    if unsafe { each_wheel(wheel_count, convert, error, error_capacity) } != 0 {
+        return 1;
+    }
+    // SAFETY: fields_wanted 不为空时，调用方保证它有 wheel_count 个字节。
+    let sinks: Vec<FieldSink> = (0..wheel_count)
+        .map(|i| unsafe { sink_of(i, fields_wanted, sink) })
+        .collect();
+    let fields: Vec<bool> = sinks.iter().map(Option::is_some).collect();
+    let solved = observe_wheels_in_batches(model, &tasks, &fields, &mut works, device);
+    // 各车轮都已求完。在调用线程上按车轮、斑的次序交出。
+    let write = |i: usize| -> Result<(), String> {
+        let found = solved[i].as_ref().map_err(|e| e.to_string())?;
+        // SAFETY: i < wheel_count，调用方保证这个车轮的输出可写、接收函数可用 user 调用。
+        unsafe {
+            write_observations(
+                i,
+                found,
+                patches,
+                observations,
+                patch_capacity,
+                patch_counts,
+                sinks[i],
+                user,
+            )
+        }
+    };
+    // SAFETY: 同上。
+    unsafe { each_wheel(wheel_count, write, error, error_capacity) }
+}
+
+/// 各车轮的工作区。
+///
+/// # Safety
+/// `workspaces` 须指向 `count` 个互不相同的工作区句柄，在 `'a` 内都由调用方独占。
+unsafe fn borrowed<'a>(
+    workspaces: *const *mut Workspace,
+    count: usize,
+) -> Vec<&'a mut ContactWorkspace> {
+    // SAFETY: 由调用方保证。
+    unsafe { array(workspaces, count) }
+        .iter()
+        .map(|&workspace| unsafe { &mut (*workspace).0 })
+        .collect()
+}
+
+/// 第 `i` 个车轮的场交给谁：调用方要它的场时是 `sink`，否则没有。
+///
+/// # Safety
+/// `fields_wanted` 为空，或至少有 `i + 1` 个字节。
+unsafe fn sink_of(i: usize, fields_wanted: *const u8, sink: FieldSink) -> FieldSink {
+    // SAFETY: 由调用方保证。
+    sink.filter(|_| !fields_wanted.is_null() && unsafe { *fields_wanted.add(i) } != 0)
+}
+
+/// 把一个车轮的各斑写到调用方给它留的位置。
+///
+/// # Safety
+/// `patches` 自 `i * patch_capacity` 起可写 `patch_capacity` 个，`patch_counts` 的第 `i` 个可写。
+/// 输出不必已赋值，只写不读。
+unsafe fn write_patches<'a>(
+    i: usize,
+    found: impl ExactSizeIterator<Item = &'a MarkerPatch>,
+    patches: *mut Patch,
+    patch_capacity: usize,
+    patch_counts: *mut usize,
+) -> Result<(), String> {
+    let count = found.len();
+    if count > patch_capacity {
+        return Err(format!("{count} loaded patches, room for {patch_capacity}"));
+    }
+    for (k, p) in found.enumerate() {
+        // SAFETY: k < patch_capacity，由调用方保证可写。
+        unsafe { patches.add(i * patch_capacity + k).write(patch(p)) };
+    }
+    // SAFETY: 由调用方保证。
+    unsafe { patch_counts.add(i).write(count) };
+    Ok(())
+}
+
+/// 同 [`write_patches`]，并在各斑旁边写它的观测；`sink` 不为空时把各斑的场依次交给它。
+///
+/// # Safety
+/// 同 [`write_patches`]，`observations` 与 `patches` 同样可写；`sink` 可用 `user` 调用。
+#[allow(clippy::too_many_arguments)]
+unsafe fn write_observations(
+    i: usize,
+    found: &[MarkerObservation],
+    patches: *mut Patch,
+    observations: *mut Observation,
+    patch_capacity: usize,
+    patch_counts: *mut usize,
+    sink: FieldSink,
+    user: *mut c_void,
+) -> Result<(), String> {
+    let loads = found.iter().map(|o| &o.patch);
+    // SAFETY: 由调用方保证。
+    unsafe { write_patches(i, loads, patches, patch_capacity, patch_counts)? };
+    for (k, o) in found.iter().enumerate() {
+        let observation = Observation {
+            peak_pressure: o.peak_pressure,
+            pressure_regions: o.pressure_regions,
+            contact_elements: o.contact_elements,
+            slip_elements: o.slip_elements,
+        };
+        // SAFETY: 上面已核对 k < patch_capacity，由调用方保证可写。
+        unsafe { observations.add(i * patch_capacity + k).write(observation) };
+        if let (Some(sink), Some(f)) = (sink, &o.field) {
+            let state: Vec<u8> = f
+                .state
+                .iter()
+                .map(|s| match s {
+                    ElementState::Exterior => 0,
+                    ElementState::Adhesion => 1,
+                    ElementState::Slip => 2,
+                })
+                .collect();
+            let field = Field {
+                wheel: i,
+                patch: k,
+                counts: [f.mx, f.my],
+                first: f.first,
+                pressure: f.pressure.as_ptr(),
+                traction_x: f.traction_x.as_ptr(),
+                traction_y: f.traction_y.as_ptr(),
+                state: state.as_ptr(),
+            };
+            // SAFETY: 调用方保证接收函数可用 user 调用。各数组在它返回之前有效。
+            unsafe { sink(user, &field) };
+        }
+    }
+    Ok(())
+}
+
+/// 逐轮执行，第一个失败的车轮连同原因写入调用方的缓冲区。
 ///
 /// # Safety
 /// 同 [`report`]。
 unsafe fn each_wheel(
-    wheels: &[Wheel],
-    mut solve: impl FnMut(usize, &Wheel) -> Result<(), String>,
+    count: usize,
+    mut step: impl FnMut(usize) -> Result<(), String>,
     error: *mut c_char,
     error_capacity: usize,
 ) -> i32 {
-    for (i, w) in wheels.iter().enumerate() {
-        if let Err(message) = solve(i, w) {
+    for i in 0..count {
+        if let Err(message) = step(i) {
             // SAFETY: 由调用方保证。
             unsafe { report(&format!("wheel {i}: {message}"), error, error_capacity) };
             return 1;

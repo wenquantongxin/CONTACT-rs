@@ -1,8 +1,14 @@
-//! C 接口与主库的直接调用逐位相同，失败时带回原因。
+//! C 接口与主库的直接调用逐位相同，失败时带回原因。成批的两个入口配上在主机上求解的批设备，与
+//! 逐轮的两个入口逐位相同。
 use super::*;
+use contact_rs::module3::{HostDevice, NormalRequest, TangentialOutcome, TangentialRequest};
+use contact_rs::normal::{NormalError, NormalSolution};
 use contact_rs::profile::{gauge_point, read_simpack_file};
+use contact_rs::tangential::TangentialError;
+use std::cell::Cell;
 use std::ffi::CStr;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 fn settings() -> Settings {
     Settings {
@@ -99,24 +105,98 @@ fn with_model<T>(call: impl FnOnce(*const Model, *mut Workspace) -> T) -> T {
     }
 }
 
-/// 输出缓冲区交出去时未赋值，成功后只读写入的部分。
+/// 在主机上求解的批设备，数着交来的问题。
+struct Counting {
+    host: HostDevice,
+    problems: Rc<Cell<usize>>,
+}
+
+impl BatchDevice for Counting {
+    fn normal(
+        &mut self,
+        requests: &[NormalRequest],
+    ) -> Vec<Option<Result<NormalSolution, NormalError>>> {
+        self.problems.set(self.problems.get() + requests.len());
+        self.host.normal(requests)
+    }
+
+    fn tangential(
+        &mut self,
+        requests: &[TangentialRequest],
+    ) -> Vec<Option<Result<TangentialOutcome, TangentialError>>> {
+        self.problems.set(self.problems.get() + requests.len());
+        self.host.tangential(requests)
+    }
+}
+
+/// 一个在主机上求解的设备句柄，和它收到的问题数。用完由调用方释放。
+fn host_device() -> (*mut Device, Rc<Cell<usize>>) {
+    let problems = Rc::new(Cell::new(0));
+    let device = Counting {
+        host: HostDevice::default(),
+        problems: problems.clone(),
+    };
+    (Box::into_raw(Box::new(Device(Box::new(device)))), problems)
+}
+
+/// 比车轮多一个的工作区交给 `call`，随后释放多建的那些。
+///
+/// # Safety
+/// `first` 须是有效的工作区。
+unsafe fn with_workspaces<T>(
+    first: *mut Workspace,
+    wheel_count: usize,
+    call: impl FnOnce(*const *mut Workspace) -> T,
+) -> T {
+    let mut workspaces = vec![first];
+    workspaces.extend((0..wheel_count).map(|_| contact_rs_workspace_create()));
+    let result = call(workspaces.as_ptr());
+    for &workspace in &workspaces[1..] {
+        // SAFETY: 这些工作区都是上面建的。
+        unsafe { contact_rs_workspace_destroy(workspace) };
+    }
+    result
+}
+
+/// 逐轮求解。输出缓冲区交出去时未赋值，成功后只读写入的部分。
 fn solve(wheels: &[Wheel], capacity: usize) -> Call {
+    solve_with(wheels, capacity, std::ptr::null_mut())
+}
+
+/// `device` 为空时逐轮求解，否则在它上面成批求解。
+fn solve_with(wheels: &[Wheel], capacity: usize, device: *mut Device) -> Call {
     let mut patches = Vec::<Patch>::with_capacity(wheels.len() * capacity);
     let mut counts = Vec::<usize>::with_capacity(wheels.len());
     let mut error = [0; 200];
     // SAFETY: 各指针指向上面的局部对象，长度相符。
     let status = with_model(|model, workspace| unsafe {
-        contact_rs_solve(
-            model,
-            workspace,
-            wheels.as_ptr(),
-            wheels.len(),
-            patches.as_mut_ptr(),
-            capacity,
-            counts.as_mut_ptr(),
-            error.as_mut_ptr(),
-            error.len(),
-        )
+        if device.is_null() {
+            return contact_rs_solve(
+                model,
+                workspace,
+                wheels.as_ptr(),
+                wheels.len(),
+                patches.as_mut_ptr(),
+                capacity,
+                counts.as_mut_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            );
+        }
+        with_workspaces(workspace, wheels.len(), |workspaces| {
+            contact_rs_solve_on_device(
+                model,
+                device,
+                workspaces,
+                wheels.as_ptr(),
+                wheels.len(),
+                patches.as_mut_ptr(),
+                capacity,
+                counts.as_mut_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        })
     });
     let mut written = Vec::new();
     if status == 0 {
@@ -417,4 +497,169 @@ fn a_failure_comes_back_with_its_reason() {
     // SAFETY: 写入的原因以零结尾。
     let reason = unsafe { CStr::from_ptr(error.as_ptr()) }.to_str().unwrap();
     assert_eq!(reason, "Rail profil");
+}
+
+/// 带观测的一次求解写出的全部内容：各车轮各斑的位模式和观测，以及接收函数依次收到的场。
+#[derive(Debug, PartialEq)]
+struct Observed {
+    patches: Vec<Vec<(Vec<u64>, Observation)>>,
+    received: Vec<Received>,
+}
+
+/// `device` 为空时逐轮求解，否则在它上面成批求解。`wanted` 指明要哪些车轮的场。
+fn observe(wheels: &[Wheel], wanted: &[u8], device: *mut Device) -> Observed {
+    const CAPACITY: usize = 4;
+    let mut patches = Vec::<Patch>::with_capacity(wheels.len() * CAPACITY);
+    let mut observations = Vec::<Observation>::with_capacity(wheels.len() * CAPACITY);
+    let mut counts = Vec::<usize>::with_capacity(wheels.len());
+    let mut received = Vec::<Received>::new();
+    let user = (&mut received as *mut Vec<Received>).cast();
+    // SAFETY: 各指针指向上面的局部对象，长度相符；接收函数把 user 当作 `Vec<Received>`。
+    let status = with_model(|model, workspace| unsafe {
+        if device.is_null() {
+            return contact_rs_solve_observed(
+                model,
+                workspace,
+                wheels.as_ptr(),
+                wheels.len(),
+                patches.as_mut_ptr(),
+                observations.as_mut_ptr(),
+                CAPACITY,
+                counts.as_mut_ptr(),
+                wanted.as_ptr(),
+                Some(receive),
+                user,
+                std::ptr::null_mut(),
+                0,
+            );
+        }
+        with_workspaces(workspace, wheels.len(), |workspaces| {
+            contact_rs_solve_observed_on_device(
+                model,
+                device,
+                workspaces,
+                wheels.as_ptr(),
+                wheels.len(),
+                patches.as_mut_ptr(),
+                observations.as_mut_ptr(),
+                CAPACITY,
+                counts.as_mut_ptr(),
+                wanted.as_ptr(),
+                Some(receive),
+                user,
+                std::ptr::null_mut(),
+                0,
+            )
+        })
+    });
+    assert_eq!(status, 0);
+    // SAFETY: 成功的调用写了每个车轮的斑数，以及各自那么多个斑和观测。
+    let patches = unsafe {
+        counts.set_len(wheels.len());
+        counts
+            .iter()
+            .enumerate()
+            .map(|(i, &count)| {
+                (0..count)
+                    .map(|k| {
+                        let at = i * CAPACITY + k;
+                        (
+                            bits(&patches.as_ptr().add(at).read()),
+                            observations.as_ptr().add(at).read(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    Observed { patches, received }
+}
+
+/// 成批的两个入口与逐轮的两个入口逐位相同：各斑、观测，以及接收函数收到的场和它们的次序。
+/// 工作区比车轮多一个。设备确实收到了各斑的问题。
+#[test]
+fn the_batched_entries_return_the_bits_of_the_entries_wheel_by_wheel() {
+    let wheels = wheels(profiles().2);
+    let (device, problems) = host_device();
+    let batched = solve_with(&wheels, 4, device);
+    let one_by_one = solve(&wheels, 4);
+    assert_eq!((batched.status, one_by_one.status), (0, 0));
+    let pattern = |call: &Call| -> Vec<Vec<Vec<u64>>> {
+        let wheel = |patches: &Vec<Patch>| patches.iter().map(bits).collect();
+        call.patches.iter().map(wheel).collect()
+    };
+    assert_eq!(pattern(&batched), pattern(&one_by_one));
+    assert!(problems.get() > 0, "各斑的问题交给了设备");
+
+    for wanted in [[0, 1], [1, 1], [0, 0]] {
+        let batched = observe(&wheels, &wanted, device);
+        assert_eq!(batched, observe(&wheels, &wanted, std::ptr::null_mut()));
+        assert_eq!(batched.patches.len(), 2);
+    }
+
+    let sideless = Wheel {
+        side: 2,
+        ..wheels[1]
+    };
+    let refused = solve_with(&[wheels[0], sideless], 4, device);
+    assert_eq!(refused.status, 1);
+    assert_eq!(
+        refused.error,
+        "wheel 1: side 2 is neither left (0) nor right (1)"
+    );
+    // SAFETY: 设备句柄来自 host_device，只释放这一次。
+    unsafe { contact_rs_device_destroy(device) };
+}
+
+/// 没有带 CUDA 构建的库建不出设备，并说明原因。
+#[cfg(not(feature = "cuda"))]
+#[test]
+fn a_library_without_cuda_makes_no_device() {
+    let mut error = [0; 64];
+    // SAFETY: error 可写 error.len() 个字节。
+    let device = unsafe { contact_rs_device_create(error.as_mut_ptr(), error.len()) };
+    assert!(device.is_null());
+    // SAFETY: 写入的原因以零结尾。
+    let reason = unsafe { CStr::from_ptr(error.as_ptr()) }.to_str().unwrap();
+    assert_eq!(reason, "this library was built without CUDA");
+}
+
+/// 带 CUDA 的库经 C 接口在设备上求解：力与主机的解相差不到万分之一，接触系和蠕滑率不变；带观测
+/// 与不带观测逐位相同。要有 GPU。
+#[cfg(feature = "cuda")]
+#[test]
+fn the_cuda_device_solves_through_the_c_interface() {
+    let wheels = wheels(profiles().2);
+    let mut error = [0; 200];
+    // SAFETY: error 可写 error.len() 个字节。
+    let device = unsafe { contact_rs_device_create(error.as_mut_ptr(), error.len()) };
+    assert!(!device.is_null());
+    let on_device = solve_with(&wheels, 4, device);
+    let on_host = solve(&wheels, 4);
+    assert_eq!((on_device.status, on_host.status), (0, 0));
+    let mut differing = 0;
+    for (device, host) in on_device.patches.iter().zip(&on_host.patches) {
+        assert_eq!(device.len(), host.len());
+        for (d, h) in device.iter().zip(host) {
+            let norm = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let apart = |a: [f64; 3], b: [f64; 3]| norm([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+            assert!(apart(d.force, h.force) <= 1e-4 * norm(h.force));
+            assert!(apart(d.moment, h.moment) <= 1e-4 * norm(h.force) * 1e-3);
+            assert_eq!(
+                (d.point, d.rotation, d.creepage),
+                (h.point, h.rotation, h.creepage)
+            );
+            differing += usize::from(bits(d) != bits(h));
+        }
+    }
+    assert!(differing > 0, "至少有一个斑是设备求解的");
+
+    let observed = observe(&wheels, &[1, 1], device);
+    for (seen, plain) in observed.patches.iter().zip(&on_device.patches) {
+        let seen: Vec<_> = seen.iter().map(|(pattern, _)| pattern.clone()).collect();
+        assert_eq!(seen, plain.iter().map(bits).collect::<Vec<_>>());
+    }
+    assert_eq!(observed.received.len(), 4);
+    // SAFETY: 设备句柄来自 contact_rs_device_create，由建它的线程释放这一次。
+    unsafe { contact_rs_device_destroy(device) };
 }
