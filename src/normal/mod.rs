@@ -149,6 +149,8 @@ pub enum NormalError {
         /// 最近计算的压力均方根（`m_solvpn.f90:285–287`）。
         rms_xk: f64,
     },
+    /// 设备上的求解失败：迭代中出现非有限值，或设备运行出错。附设备给出的原因。
+    Device(String),
 }
 
 impl fmt::Display for NormalError {
@@ -166,6 +168,7 @@ impl fmt::Display for NormalError {
             Self::Diverged { iterations, rms_upd, rms_xk } => {
                 return write!(f, "法向求解在第 {iterations} 次迭代发散，更新均方根 {rms_upd}，压力均方根 {rms_xk}");
             }
+            Self::Device(reason) => return write!(f, "设备上的法向求解失败：{reason}"),
         })
     }
 }

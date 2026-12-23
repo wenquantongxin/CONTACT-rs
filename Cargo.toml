@@ -8,4 +8,4 @@ repository = "https://github.com/wenquantongxin/CONTACT-rs"
 publish = false
 
 [workspace]
-members = ["ffi"]
+members = ["ffi", "cuda"]

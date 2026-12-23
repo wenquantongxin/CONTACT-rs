@@ -9,7 +9,7 @@ use crate::normal::{
     solve_normal, InitialState, NormalError, NormalProblem, NormalSolution, SolverParams,
 };
 use crate::tangential::{
-    steady_rolling_algorithm, GdStats, RollingAlgorithm, SteadyRollingProblem,
+    steady_rolling_algorithm, ElementState, GdStats, RollingAlgorithm, SteadyRollingProblem,
     SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -54,6 +54,20 @@ pub struct TangentialRequest {
 
 /// 切向解和滑移功。
 pub type TangentialOutcome = (TangentialSolution, f64);
+
+impl TangentialRequest {
+    /// 由设备交回的全网格面力、状态和滑动单元的原始滑移组成切向解和滑移功，收尾与主机求解
+    /// 相同。迭代数、误差和收敛标志由设备另填。
+    pub fn outcome(
+        &self,
+        px: &[f64],
+        py: &[f64],
+        state: &[ElementState],
+        slip: [&[f64]; 2],
+    ) -> TangentialOutcome {
+        TangentialSolution::from_fields(self.grid, [self.x0, self.y0], px, py, state, slip)
+    }
+}
 
 /// 成批求解的设备。每个请求各得一个结果，次序与请求相同；`None` 表示设备不接这个问题。
 pub trait BatchDevice {

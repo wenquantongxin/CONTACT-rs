@@ -157,6 +157,8 @@ pub fn elastic_piecewise_constant(
         dx: grid.dx,
         dy: grid.dy,
         cf,
+        plain_elastic: (coupling.is_none() && grid.xshift == 0. && grid.yshift == 0.)
+            .then_some(params.nu),
     })
 }
 

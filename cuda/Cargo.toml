@@ -1,0 +1,15 @@
+[package]
+name = "contact-rs-cuda"
+version = "0.1.0"
+edition = "2021"
+description = "CUDA batch device for CONTACT-rs"
+license = "Apache-2.0"
+repository = "https://github.com/wenquantongxin/CONTACT-rs"
+publish = false
+
+[features]
+# 编译 CUDA 核并提供设备，需要 nvcc 和 cuFFT。缺省不开：没有 CUDA 的机器照常构建和测试整个工作区。
+kernels = ["dep:contact-rs"]
+
+[dependencies]
+contact-rs = { path = "..", optional = true }

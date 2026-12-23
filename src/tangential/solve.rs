@@ -1,6 +1,6 @@
 use super::cg;
 use super::operators::{length, scalar, validate, ContactData, Kernel};
-use super::{ElementState, Pair, ShiftProblem, TangentialError, TangentialSolution};
+use super::{ElementState, Pair, ShiftProblem, TangentialError, TangentialSolution, UniformGrid};
 use crate::influence::{fft_preconditioner_tangential, Convolution, InfluenceError};
 use crate::normal::Preconditioner;
 use std::f64::consts::SQRT_2;
@@ -154,7 +154,6 @@ impl TangentialSolution {
         }
     }
 
-    // m_soutpt.f90:445–498、contact_addon.f90 的 GetFieldData：仅输出滑移区的 ss/dq。
     pub(super) fn finish(
         &mut self,
         kernel: &Kernel<'_>,
@@ -162,27 +161,75 @@ impl TangentialSolution {
         area: f64,
         dq: f64,
     ) -> f64 {
+        self.inner_iterations = self.history.len();
+        let cells = kernel.sites.iter().enumerate().map(|(j, site)| {
+            (
+                site.index,
+                site.xy,
+                fields.traction[j],
+                fields.state[j],
+                fields.slip[j],
+            )
+        });
+        self.fill(cells, area, dq)
+    }
+
+    /// 由全网格上的面力、状态和滑动单元的原始滑移组成稳态滚动的解，并给出滑移功，收尾与主机
+    /// 求解相同。`origin` 是首个单元中心的坐标。迭代数、误差和收敛标志由调用方另填。
+    pub(crate) fn from_fields(
+        grid: UniformGrid,
+        origin: Pair,
+        px: &[f64],
+        py: &[f64],
+        state: &[ElementState],
+        slip: [&[f64]; 2],
+    ) -> (Self, f64) {
+        let mut solution = Self::empty(state.len());
+        let cells = (0..state.len())
+            .filter(|&i| state[i] != ElementState::Exterior)
+            .map(|i| {
+                let (ix, iy) = (i % grid.mx, i / grid.mx);
+                (
+                    i,
+                    [
+                        origin[0] + ix as f64 * grid.dx,
+                        origin[1] + iy as f64 * grid.dy,
+                    ],
+                    [px[i], py[i]],
+                    state[i],
+                    [slip[0][i], slip[1][i]],
+                )
+            });
+        let work = solution.fill(cells, grid.dx * grid.dy, grid.dx);
+        (solution, work)
+    }
+
+    // m_soutpt.f90:445–498、contact_addon.f90 的 GetFieldData：仅输出滑移区的 ss/dq。
+    // 各接触单元依全网格下标递增：下标、中心坐标、面力、状态、原始滑移。
+    fn fill(
+        &mut self,
+        cells: impl Iterator<Item = (usize, Pair, Pair, ElementState, Pair)>,
+        area: f64,
+        dq: f64,
+    ) -> f64 {
         // 输入原始滑移形成 p·ss，供 module 1 计算摩擦功率（m_soutpt.f90:498–529）。
         let (mut work_x, mut work_y) = (0., 0.);
         let inv_dq = 1.0 / dq;
-        self.inner_iterations = self.history.len();
         let (mut sum_x, mut sum_y, mut sum_xy, mut sum_yx) = (0.0, 0.0, 0.0, 0.0);
-        for (j, site) in kernel.sites.iter().enumerate() {
-            let i = site.index;
-            let [px, py] = fields.traction[j];
+        for (i, xy, [px, py], state, slip) in cells {
             self.px[i] = px;
             self.py[i] = py;
-            self.state[i] = fields.state[j];
-            if fields.state[j] == ElementState::Slip {
-                work_x += px * fields.slip[j][0];
-                work_y += py * fields.slip[j][1];
-                self.sx[i] = inv_dq * fields.slip[j][0];
-                self.sy[i] = inv_dq * fields.slip[j][1];
+            self.state[i] = state;
+            if state == ElementState::Slip {
+                work_x += px * slip[0];
+                work_y += py * slip[1];
+                self.sx[i] = inv_dq * slip[0];
+                self.sy[i] = inv_dq * slip[1];
             }
             sum_x += px;
             sum_y += py;
-            sum_xy += px * site.xy[1];
-            sum_yx += py * site.xy[0];
+            sum_xy += px * xy[1];
+            sum_yx += py * xy[0];
         }
         self.fx = area * sum_x;
         self.fy = area * sum_y;

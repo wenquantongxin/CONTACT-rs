@@ -146,7 +146,7 @@ pub struct TangentialSolution {
     pub err: f64,
     /// 外层 TANG 已就绪且末次内层求解达到了收敛容差。
     pub converged: bool,
-    /// 按调用、迭代先后排列的完整记录。
+    /// 按调用、迭代先后排列的完整记录。设备上的求解只给出迭代总数，这里为空。
     pub history: Vec<TangentialIteration>,
 }
 
@@ -179,6 +179,8 @@ pub enum TangentialError {
     InvalidRollingDirection,
     /// 稳态滚动要求两体材料相同，切向与法向不耦合（`m_stang.f90:829–928`）。
     CouplingNotSupported,
+    /// 设备上的求解失败：迭代停滞、线搜索失败、出现非有限值，或设备运行出错。附设备给出的原因。
+    Device(String),
 }
 
 impl fmt::Display for TangentialError {
@@ -197,6 +199,7 @@ impl fmt::Display for TangentialError {
             Self::InvalidRollingDirection => "滚动方向须与 0 或 π 相差小于 0.01 rad",
             Self::CouplingNotSupported => "稳态滚动要求法向与切向的耦合系数为零",
             Self::NonDiagonalSelfTerm => "自身项的切向非对角分量超过阈值",
+            Self::Device(reason) => return write!(f, "设备上的切向求解失败：{reason}"),
         })
     }
 }

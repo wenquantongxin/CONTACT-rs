@@ -49,6 +49,7 @@ pub struct InfluenceMatrix {
     dx: f64,
     dy: f64,
     cf: Vec<f64>,
+    plain_elastic: Option<f64>,
 }
 
 impl InfluenceMatrix {
@@ -70,6 +71,12 @@ impl InfluenceMatrix {
     /// 生成系数时使用的横向间距（`m_visc.f90:443,486`）。
     pub fn dy(&self) -> f64 {
         self.dy
+    }
+
+    /// 本矩阵是零平移、无材料耦合的分片常数弹性核时，给出它的泊松比；这样的核由网格、间距和
+    /// 泊松比完全确定。带平移或耦合的核和逆核给出 `None`。
+    pub fn plain_elastic_poisson(&self) -> Option<f64> {
+        self.plain_elastic
     }
 
     /// 读取系数 `cf(ix,iy,ik,jk)`（`m_visc.f90:438–439,462–466`）。

@@ -7,6 +7,7 @@ fn matrix(mx: usize, my: usize) -> InfluenceMatrix {
         dx: 1.0,
         dy: 1.0,
         cf: vec![0.0; 36 * mx * my],
+        plain_elastic: None,
     }
 }
 

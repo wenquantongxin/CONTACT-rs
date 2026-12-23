@@ -55,6 +55,7 @@ fn diagonal_preconditioner(
         dx: cs.dx,
         dy: cs.dy,
         cf,
+        plain_elastic: None,
     })
 }
 
@@ -109,6 +110,7 @@ mod tests {
             dx: 0.75,
             dy: 1.25,
             cf,
+            plain_elastic: None,
         }
     }
 
@@ -248,6 +250,7 @@ mod tests {
             dx: 1.0,
             dy: 1.0,
             cf: vec![0.0; 36],
+            plain_elastic: None,
         };
         m.cf[34] = -1.0;
         m.cf[35] = 3.0;
