@@ -182,8 +182,10 @@ void contact_rs_device_destroy(contact_rs_device* device);
 /* As contact_rs_solve, with the wheels solved together: wheel i in workspaces[i], of
  * `wheel_count` workspaces that differ and that no other call uses meanwhile. The normal and
  * tangential problems of the patches go to the device in batches, and those out of the reach of
- * its kernels are solved on the host. A problem that fails on the device fails its wheel and is
- * not solved again on the host. The call runs a thread for each wheel.
+ * its kernels are solved on the host. Where the steady rolling iteration of the device stalls, its
+ * line search fails or it meets a value that is not finite, the host solves that tangential
+ * problem with SteadyGS from zero tractions, keeping the existing normal pressure and contact set.
+ * The call runs a thread for each wheel.
  *
  * Each patch selects its FFT dimensions independently of the other wheels in the batch. Bitwise
  * agreement across batch compositions is checked on the supported GPU and cuFFT configuration. */

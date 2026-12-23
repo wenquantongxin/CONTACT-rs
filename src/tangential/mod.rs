@@ -179,7 +179,7 @@ pub enum TangentialError {
     InvalidRollingDirection,
     /// 稳态滚动要求两体材料相同，切向与法向不耦合（`m_stang.f90:829–928`）。
     CouplingNotSupported,
-    /// 设备上的求解失败：迭代停滞、线搜索失败、出现非有限值，或设备运行出错。附设备给出的原因。
+    /// 设备运行出错。附设备给出的原因。
     Device(String),
 }
 

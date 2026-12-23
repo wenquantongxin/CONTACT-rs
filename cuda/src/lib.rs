@@ -6,7 +6,8 @@
 //! 设备只接影响系数是零平移、无材料耦合的分片常数弹性核的问题，成批入口给出的都是这一种。
 //! 此外不接、由主机求解的：法向不是给定压入量、不用 FFT 的预条件和卷积、不多于 400 格或一维
 //! 超过 768 格的；切向不是正向滚动、接触区贴着网格的 x 两端、活动窗口高于 256 行或一维超过
-//! 320 格、接触集与正压力的单元不一致的。接下的问题在迭代中失败时返回错误，不改由主机重算。
+//! 320 格、接触集与正压力的单元不一致的。接下的切向问题在迭代中停滞、线搜索失败或出现非有限值
+//! 时也交回主机求解，同主机上的 GDsteady 在这些情形下改用 SteadyGS 一样。
 //!
 //! 一个斑的 FFT 尺寸只由它自己的网格（切向是活动窗口）决定，同批里尺寸相同的斑才合成一组，
 //! 所以同一个问题的解与同批的其他问题无关。
@@ -332,7 +333,6 @@ impl BatchDevice for CudaDevice {
         for ((job, (traction, slip, state)), i) in jobs.iter().zip(fields).zip(taken) {
             results[i] = match (&failure, job.status) {
                 (Some(reason), _) => Some(Err(TangentialError::Device(reason.clone()))),
-                (None, DECLINED) => None,
                 (None, SOLVED | AT_LIMIT) => {
                     let state: Vec<_> = state
                         .iter()
@@ -354,17 +354,9 @@ impl BatchDevice for CudaDevice {
                     solution.converged = job.status == SOLVED;
                     Some(Ok((solution, work)))
                 }
-                (None, _) => Some(Err(TangentialError::Device(format!(
-                    "GDsteady {}（第 {} 轮，共 {} 次迭代）",
-                    // 核里的状态：2 停滞，3 线搜索失败，4 数值异常。
-                    match job.code {
-                        2 => "停滞",
-                        3 => "线搜索失败",
-                        _ => "出现非有限值",
-                    },
-                    job.calls,
-                    job.steps
-                )))),
+                // 不接的，以及迭代走不下去的：停滞、线搜索失败或出现非有限值。后者同主机上的
+                // GDsteady（`src/tangential/gd/mod.rs`），改由主机求解。
+                (None, _) => None,
             };
         }
         results

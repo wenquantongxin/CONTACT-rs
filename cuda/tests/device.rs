@@ -425,8 +425,8 @@ fn declined_problems_are_solved_on_the_host() {
 }
 
 /// 迭代上限用调用者给的。法向在上限 1、2、3 次时与主机同样结束：未收敛的当前解，或发散。切向
-/// 的上限比收敛所需少一次时给出未收敛的当前解。上限只有 3 次时设备上的切向迭代停滞，车轮报
-/// 设备的错误，不改由主机重算。
+/// 的上限比收敛所需少一次时给出未收敛的当前解。上限只有 3 次时设备上的切向迭代停滞，设备把
+/// 这个问题交回；这个上限对法向和主机的切向也太小，车轮以未收敛结束。
 #[test]
 fn iteration_limits_end_as_on_the_host() {
     let mut problems = problems(&model(STEP, 999), &[wheel(1.3e-4, [0.002, -0.001, 0.])]);
@@ -474,6 +474,10 @@ fn iteration_limits_end_as_on_the_host() {
         assert_eq!(solution.inner_iterations, needed - 1);
     }
 
+    let mut stalled = request.clone();
+    stalled.solver.maxgs = 3;
+    assert!(device.tangential(&[stalled])[0].is_none());
+
     let hurried = model(STEP, 3);
     let wheel = [wheel(1.3e-4, [0.002, -0.001, 0.])];
     let outcome = solve_wheels_in_batches(
@@ -482,10 +486,55 @@ fn iteration_limits_end_as_on_the_host() {
         &mut [ContactWorkspace::default()],
         &mut device,
     );
-    assert!(matches!(
-        outcome[0],
-        Err(WheelRailError::Tangential(TangentialError::Device(_)))
-    ));
+    assert!(matches!(outcome[0], Err(WheelRailError::NotConverged)));
+}
+
+/// 法向交给 CUDA、切向一律不接的设备。
+struct NormalOnly<'a>(&'a mut CudaDevice);
+
+impl BatchDevice for NormalOnly<'_> {
+    fn normal(&mut self, requests: &[NormalRequest]) -> Vec<Normal> {
+        self.0.normal(requests)
+    }
+
+    fn tangential(&mut self, requests: &[TangentialRequest]) -> Vec<Tangential> {
+        requests.iter().map(|_| None).collect()
+    }
+}
+
+/// 设备上的切向迭代走不下去时，这个问题交回主机，与设备不接它时同样求解：法向解沿用设备的，
+/// 切向由工作区的算法从零面力求出。算例的切向问题在上限 999 次时设备能解；上限 40 次时设备
+/// 上的迭代停滞，主机的 SteadyGS 在这个上限内收敛。
+#[test]
+fn stalled_problems_are_solved_on_the_host() {
+    let rolling = [wheel(1.9e-4, [-0.004, 0.002, -0.3])];
+    let mut device = CudaDevice::new().unwrap();
+    let request = problems(&model(STEP, 999), &rolling).tangential.remove(0);
+    let on_device = device.tangential(std::slice::from_ref(&request));
+    assert!(solved(&on_device[0]).0.converged);
+    let mut limited = request;
+    limited.solver.maxgs = 40;
+    let limited = [limited];
+    assert!(device.tangential(&limited)[0].is_none());
+    let on_host = HostDevice::default().tangential(&limited);
+    assert!(solved(&on_host[0]).0.converged);
+
+    let model = model(STEP, 40);
+    let handed_back = solve_wheels_in_batches(
+        &model,
+        &rolling,
+        &mut [ContactWorkspace::default()],
+        &mut device,
+    );
+    let declined = solve_wheels_in_batches(
+        &model,
+        &rolling,
+        &mut [ContactWorkspace::default()],
+        &mut NormalOnly(&mut device),
+    );
+    let handed_back = handed_back[0].as_ref().unwrap();
+    assert_eq!(handed_back.len(), 1);
+    assert_eq!(bits(handed_back), bits(declined[0].as_ref().unwrap()));
 }
 
 /// 压入量够不到两体时没有接触：设备交回全零的解，与主机相同。
