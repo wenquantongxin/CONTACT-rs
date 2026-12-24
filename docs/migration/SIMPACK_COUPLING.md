@@ -179,7 +179,7 @@ Hertz 模式：
 - 两种几何：Hertz 网格（由半轴、曲率或半轴比生成），或宿主给出的逐单元 h；
 - 给定压入量或法向力，按给定蠕滑率做稳态滚动；接触区触及网格尾缘时，与 CONTACT 一样改用 ConvexGS；
 - RE 83 结果通道（7.4 节）中由 CONTACT 计算的各项：N、Tx、Ty、Mz，A、A_adh、A_slip，p_max、τ_max，磨耗数和压入量；另有逐单元的面力与滑移、弹性能和摩擦功率。y_w、δ_w、Q_p、Y_p 由宿主按接触坐标系换算；
-- 自写 FFT 卷积：平移问题端到端为 Fortran 的 0.9 至 2.4 倍，稳态滚动与 Fortran 持平（[STAGES](STAGES.md) 第 4 节）。
+- 自写 FFT 卷积：平移问题端到端的耗时为 Fortran 的 0.9 至 2.4 倍，稳态滚动为 0.4 至 0.5 倍（[STAGES](STAGES.md) 第 4 节）。
 
 **层级 B：CONTACT-rs 负责整个轮轨接触**（今天的 module 1）。`wheelrail` 从 SIMPACK 型面文件和轮对状态出发，完成接触搜索、多接触斑、蠕滑率与总力，并在给定竖向力时迭代轮对高度（8.4 节）。在 module 1 求出的接触斑几何上，也可以逐斑给定法向力（`wheelrail::solve_at_position_with_patch_forces`），相当于 RE 83 的做法而几何由 module 1 给出。
 

@@ -52,7 +52,7 @@ The tests run on small data subsets in `tests/data`. The full reference data set
 
 - **FFT convolution**: on a 96 × 96 grid, the normal and shift solvers are 23 and 17 times faster than with direct summation.
 - **Shift problems**: end to end they take 0.9 to 2.4 times as long as the Fortran library on 24 × 24 to 192 × 192 grids.
-- **Steady rolling**: on par with Fortran, for example 57.5 s against 57.8 s on a 192 × 192 grid.
+- **Steady rolling**: about twice as fast as the Fortran library or better, for example 24 s against 62 s on a 192 × 192 grid (one thread).
 
 ## Example: the IAVSD 2011 paper, test case 2
 
