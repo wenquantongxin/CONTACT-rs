@@ -291,6 +291,56 @@ fn gd_zero_creep_and_unsupported_directions() {
 }
 
 #[test]
+fn gd_small_initial_residual_must_also_satisfy_coulomb() {
+    let m = matrix(3, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[0., 1., 0.], &[false, true, false]);
+    p.solver.eps = 1e-8;
+    let gd = RollingAlgorithm::GdSteady(GdParams::default());
+    let mut stats = GdStats::default();
+    let zero = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+    assert!(zero.converged);
+    assert_eq!(zero.inner_iterations, 0);
+
+    p.creepage.cksi = 5e-13; // D·dx·cksi = 7e-13，低于初始残差门槛。
+    let sol = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+    let exact =
+        -p.grid.dx * p.creepage.cksi * p.shear_modulus / (m.get(0, 0, 1, 1) - m.get(1, 0, 1, 1));
+    assert!(sol.converged && stats.iterations > 0);
+    assert!((sol.px[1] - exact).abs() < 1e-10 * exact.abs());
+}
+
+#[test]
+fn gd_small_slip_scaling_does_not_hide_direction_error() {
+    // 两个接触单元均滑移。仅检查缩放残差会在第 5 步误报收敛，面力偏差约 1.27%。
+    let m = matrix(4, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[0., 1., 1., 0.], &[false, true, true, false]);
+    p.creepage = Creepage {
+        cksi: 0.02,
+        ceta: 0.06,
+        cphi: 0.4,
+    };
+    let reference = solve_steady_rolling(&p).unwrap();
+    assert!(reference.converged);
+    p.solver.eps = 1e-8;
+    for convolution in [Convolution::Direct, Convolution::Fft] {
+        let gd = RollingAlgorithm::GdSteady(GdParams {
+            pow_s: 8.,
+            convolution,
+            ..Default::default()
+        });
+        let mut stats = GdStats::default();
+        let sol = solve_steady_rolling_with_algorithm(&p, None, gd, &mut stats).unwrap();
+        assert!(sol.converged);
+        assert_eq!(stats.stagnations, 1);
+        assert_eq!(sol.state, reference.state);
+        for i in 1..=2 {
+            let error = (sol.px[i] - reference.px[i]).hypot(sol.py[i] - reference.py[i]);
+            assert!(error <= 100. * p.solver.eps * p.friction);
+        }
+    }
+}
+
+#[test]
 fn gd_mixed_slip_across_gaps_and_empty_rows() {
     let (mx, my) = (11, 4);
     let m = matrix(mx, my, 0., 0., 0.);

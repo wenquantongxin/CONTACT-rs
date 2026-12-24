@@ -5,8 +5,9 @@ GDsteady (gdsteady.f90) is CONTACT's gradient descent solver for steady rolling.
 the library API with explicit parameters [KDOWFB, FDECAY, BETATH, D_IFC, D_LIN, D_CNS, D_SLP, POW_S]:
 
   A*  E_trl with the parameters of CONTACT's performance tests (perfc_test/tang_problm_*.inp), from the
-      linear regime to full slip, 2D and 3D, with gaps inside the rows. The strips have a lateral creepage
-      of 1e-8, so that their lateral tractions are not made of rounding errors
+      linear regime to full slip, 2D and 3D, with gaps inside the rows; A14 and A15 bracket the scaling at
+      which an element with reversed slip may return to adhesion. The strips have a lateral creepage of
+      1e-8, so that their lateral tractions are not made of rounding errors
   B*  other projections and scalings: E_down(3), E_keep(0.9), E_down(2) as fall-back at beta < 0.2, and the
       scaling of perfc_test/tang_parall_*.inp
   C*  few iterations allowed: GDsteady reports stagnation and the library continues with SteadyGS (C1, C2), or
@@ -69,6 +70,8 @@ GAPS = grid(40, 30, 0.25, 0.3, -4.9, -4.4,
             [(1.0 / 500.0, R920, -2.2, 0.3, 0.0), (1.0 / 400.0, 1.0 / 500.0, 2.3, 0.6, 0.002)])
 LEAD = grid(23, 26, 0.3, 0.3, -3.75, -3.75, [(R920, R920, 0.0, 0.0, 0.0)])
 LEAD_CUT = grid(20, 26, 0.3, 0.3, -3.75, -3.75, [(R920, R920, 0.0, 0.0, 0.0)])
+RELEASED = grid(18, 20, 0.261, 0.326, -2.2185, -3.097, [(0.000591, 0.000699, 0.0, 0.0, 0.0)])
+KEPT = grid(20, 18, 0.333, 0.236, -3.1635, -2.006, [(0.000932, 0.00101, 0.0, 0.0, 0.0)])
 MIXED = (0.001, 0.0005, 0.0002)
 
 # name, geometry, control, mu, (cksi, ceta, cphi), parameters, maxgs, runs, note
@@ -90,6 +93,10 @@ CASES = [
     ("A12_fine", FINE, ("fn", 1e4), 0.3, MIXED, PERF, 999, ("r0",), "circle on 48 x 48"),
     ("A13_gaps", GAPS, ("pen", 0.02), 0.35, (-0.0012, 0.0006, -0.0003), PERF, 999, ("r0", "r2"),
      "two contact areas side by side in the same rows"),
+    ("A14_released", RELEASED, ("pen", 0.00244), 0.357, (-0.000406, 0.000392, 0.000048), PERF, 999, ("r1",),
+     "an element with reversed slip and a scaling between 0.001 and 0.01 returns to adhesion"),
+    ("A15_kept", KEPT, ("pen", 0.00736), 0.413, (-0.000247, -0.00107, 0.000166), PERF, 999, ("r1",),
+     "an element with reversed slip and a scaling below 0.001 stays in the slip area"),
     ("B1_down3", CIRCLE, ("fn", 1e4), 0.3, MIXED, DOWN3, 999, ("r1",), "E_down(3)"),
     ("B2_keep", CIRCLE, ("fn", 1e4), 0.3, MIXED, KEEP, 999, ("r1",), "E_keep(0.9)"),
     ("B3_parall", CIRCLE, ("fn", 1e4), 0.3, MIXED, PARALL, 999, ("r1",), "scaling of tang_parall"),

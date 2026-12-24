@@ -13,7 +13,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | Hertz 理论 | 给定曲率、半轴比或半轴的三维 Hertz 解；椭圆积分 | Fortran 库；mpmath |
 | 影响系数 | 弹性半空间，分片常数单元 | Fortran 库；mpmath 数值积分 |
 | 法向接触 | 带 FFT 预条件器的 NormCG；初始接触估计 eldiv0 | Fortran 库 |
-| 切向接触 | 平移问题（TangCG）；二维和三维稳态滚动（SteadyGS，接触区触及网格尾缘时用 ConvexGS） | Fortran 库；Kalker 系数 |
+| 切向接触 | 平移问题（TangCG）；二维和三维稳态滚动：缺省用 SteadyGS，接触区触及网格尾缘时用 ConvexGS，另有适合细网格与 GPU 的梯度下降法 GDsteady | Fortran 库；Kalker 系数 |
 | FFT 卷积 | 影响矩阵乘积用的自写 FFT | 直接求和；Fortran 库 |
 | 单接触斑（module 3） | 显式网格或 Hertz 潜在接触区；给定力或压入量；力、面力、滑移、面积、最大剪应力、磨耗量 | Fortran 库 |
 | 轮轨接触（module 1） | SIMPACK 型面文件与样条；轮对放置；接触搜索；平面接触斑，含合并的子斑；蠕滑率；总力；给定竖向力时迭代轮对高度 | 166 个轮对状态上的 Fortran 库结果；Manchester 基准的官方参考输出 |
@@ -22,16 +22,16 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 ## 移植核心之外
 
-下列内容建立在上表各核之上，不改动这些核，说明见 [docs/extensions](docs/extensions/)。它们不在对 Fortran 的逐核验收之内，对照基准是主机上已验收的求解器。
+下列内容建立在上表各核之上，不改动这些核，说明见 [docs/extensions](docs/extensions/)。对照基准是主机上已验收的求解器，GPU 上的 GDsteady 还直接对照 Fortran 库。
 
 | 内容 | 说明 | 对照依据 |
 |---|---|---|
 | 按型面标记求解一侧车轮 | 多体程序给出钢轨与车轮型面在空间中的位置、姿态和车轮的刚体运动，交回每个接触斑对车轮的力和力矩；沿用已移植的接触搜索与逐斑求解 | 给定位姿的 module 1 入口 |
 | C 接口 | 上述入口的头文件与共享库，含观测量与接触斑上的压力、面力分布 | 直接调用主库，逐位相同 |
 | 成批求解 | 一组车轮的法向、切向问题成批交给一个设备 | 设备在主机上求解且切向算法相同时，与逐轮求解逐位相同 |
-| CUDA 上的求解器 | NormCG 与稳态滚动的 GDsteady 在 GPU 上的实现，成批求解，可选 | 与主机上同一种方法作数值对照；整轮结果对照 SteadyGS |
+| CUDA 上的求解器 | GPU 上的 NormCG 与 GDsteady，成批求解，可选 | GDsteady 对照 Fortran 库；两者都对照主机上的同一种方法；整轮结果对照 SteadyGS |
 
-GDsteady 是 CONTACT 里一个试验性的稳态滚动求解器。主机上有它的移植，可以选用，缺省仍是 SteadyGS；它以主机的 SteadyGS 为对照，没有列入 [docs/migration](docs/migration/) 的逐核验收。
+主机与 GPU 上的 GDsteady 都逐步复现编译好的 Fortran 库的迭代。在含轮轨接触斑的 40 次运行上，GPU 得到的粘着区与滑动区与库相同，面力的相对差一般在 1e-14 量级，依据见 [GDsteady 的验证档案](docs/migration/dossiers/gdsteady.md)。
 
 ## 验证
 
@@ -40,11 +40,12 @@ GDsteady 是 CONTACT 里一个试验性的稳态滚动求解器。主机上有�
 - **椭圆积分**：与 Fortran 库相差不超过 4 ulp，与 50 位 mpmath 值相差不超过 1 ulp。
 - **影响系数**：与 Fortran 库的差不超过系数峰值的 1.3e-13（13 种网格，共 32,112 个系数）。
 - **法向与切向求解器**：逐单元复现库的接触区与滑动区。压力和面力的相对差一般在 1e-13 量级。少数较大的差别出现在病态输入上，可达 1e-9 量级；这些情形下，输入扰动 1 ulp 引起的 Fortran 解自身的变化更大。
+- **GDsteady**：收敛的解还要逐单元核对粘着与滑移条件。Fortran 求解器在少数问题上会停在错误的解而不加提示，这项核对把它们找出来，交给 SteadyGS 求解。
 - **轮轨 module 1**，在 166 个轮对状态上：
   - 接触斑、单元划分、求解迭代次数，以及轮对高度迭代的全部 737 个迭代点，都与库相同；
   - 最终的轮对高度相差不超过 7.4e-13 mm；
   - CONTACT 自带的 Manchester 基准算例（mbench_a22）共 42 个工况，全部与官方参考输出一致到打印精度。
-- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 54 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
+- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 57 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
 
 测试只用 `tests/data` 中的小型数据子集。完整的参照数据可以用 `tools/fortran_ref` 中的脚本重新生成，这需要本机编译好的 Fortran 库。
 
@@ -53,6 +54,7 @@ GDsteady 是 CONTACT 里一个试验性的稳态滚动求解器。主机上有�
 - **FFT 卷积**：在 96 × 96 网格上，法向求解比直接求和快 23 倍，平移问题快 17 倍。
 - **平移问题**：在 24 × 24 至 192 × 192 网格上，端到端耗时是 Fortran 库的 0.9 至 2.4 倍。
 - **稳态滚动**：速度是 Fortran 库的两倍以上，例如 192 × 192 网格上 24 s 对 62 s（单线程）。
+- **GDsteady**：约 24,000 个接触单元的稳态滚动（192 × 192 网格，容差 1e-5），主机单线程用 2.3 s，RTX 4090 D 用 0.46 s，SteadyGS 用 13.6 s。
 
 ## 示例：IAVSD 2011 论文的算例 2
 

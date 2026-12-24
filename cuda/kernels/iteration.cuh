@@ -11,6 +11,25 @@ __device__ inline void residual(Cell &c, Coef self, bool prior,
     c.scale = f >= 0 ? 2.6 * f : fmin(c.slip ? 3. : (prior ? 1. : 2.), 50 * c.scale);
     c.r = c.slip ? mul(mul(c.t, -dot(c.t, c.s)), c.scale) : mul(c.s, -c.scale);
 }
+// 整个线程块共同检查 max |p − Π(p − s/c)|。任一接触单元超限即可，无须传回最大值。
+__device__ inline bool projection_failed(const Patch &p, const Cell *cells, double tol) {
+    double diagonal = fmax(p.self.a, p.self.d);
+    bool failed = false;
+    for (int i = threadIdx.x; i < p.w * p.h; i += blockDim.x) {
+        const Cell &v = cells[i];
+        if (!v.bound)
+            continue;
+        Vec trial = sub(v.p, {v.s.x / diagonal, v.s.y / diagonal});
+        double norm = sqrt(sq(trial));
+        Vec projected = norm > v.bound ? mul(trial, v.bound / norm) : trial;
+        if (!(sqrt(sq(sub(v.p, projected))) <= tol)) {
+            failed = true;
+            break;
+        }
+    }
+    return __syncthreads_or(failed);
+}
+
 struct Input {
     Vec ws;
     double bound, pn;
@@ -46,12 +65,12 @@ __global__ void project(const Patch *patches, Cell *all, State *states, Shape g,
         return;
     Patch p = patches[k];
     Cell *c = all + k * (g.n / 4);
-    // 零蠕滑的冷启动已满足粘着约束。不能用零残差计算首步 alpha。
+    // 冷启动时 p = 0，投影缺陷门槛中 max(1e−6, facnel·rms(p)) 取下限。
     if (st.calls == 1 && st.it == 0) {
         bool nonzero = false;
         for (int i = y; i < p.w * p.h; i += blockDim.x)
-            nonzero |= fabs(c[i].r.x) >= tiny || fabs(c[i].r.y) >= tiny;
-        if (!__syncthreads_or(nonzero)) {
+            nonzero |= !(fabs(c[i].r.x) < tiny && fabs(c[i].r.y) < tiny);
+        if (!__syncthreads_or(nonzero) && !projection_failed(p, c, 5. * p.eps * 1.e-6)) {
             if (!y) {
                 st.status = Converged;
                 st.difid = 1.;
@@ -186,6 +205,7 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
     }
     sums = reduce(sums);
     __shared__ bool stop;
+    __shared__ double projection_tol;
     if (!t) {
         ++st.it;
         ++st.steps;
@@ -200,19 +220,31 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
             stop = false;
         }
         if (stop) {
-            double conv =
-                st.dif * st.first > 0 && st.it > 1 ? exp(log(st.dif / st.first) / (st.it - 1)) : 1.;
-            double res = sqrt(sums.x[2] / (2 * p.nc)) / fmax(p.self.a, p.self.d);
+            double conv = 1.;
+            if (st.dif * st.first > 0 && st.it > 1)
+                conv = exp(log(st.dif / st.first) / (st.it - 1));
+            double diagonal = fmax(p.self.a, p.self.d);
+            double res = sqrt(sums.x[2] / (2 * p.nc)) / diagonal;
+            bool shrinking = conv < 1. - tiny;
+            double tau = shrinking ? 5 * st.difid / (1. - conv) : 5 * st.difid;
             if (((sums.x[3] > 0 || (st.dif > st.difid && conv > 1.)) && st.it >= p.maxgs) ||
-                (conv < 1. - tiny && res > 5 * st.difid / (1. - conv)))
+                (shrinking && res > tau))
                 st.status = Stalled;
             else if (st.dif > st.difid)
                 st.status = Limit;
+            else
+                projection_tol = 10. * tau;
         }
     }
     __syncthreads();
     if (!stop || st.status)
         return;
+    // 此处仅剩划分不变且 dif ≤ difid 的收敛候选。达到上限但未收敛时不作此检查。
+    if (projection_failed(p, c, projection_tol)) {
+        if (!t)
+            st.status = Stalled;
+        return;
+    }
     // T5 与 T7。若 T5 拉回，则先重新求 A·dp 再开始下一轮。
     bool change = false;
     double tol = sqrt(2.) * st.dif;

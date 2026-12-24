@@ -1,0 +1,78 @@
+//! 验收：设备上的 GDsteady 直接对照 Fortran 库的 GDsteady。
+//!
+//! 要有 GPU，编译方法同 `tests/device.rs`。参照数据与随机问题见主库的 `tests/gdsteady/mod.rs`，
+//! 判据见 `docs/migration/specs/gdsteady.md` 第 6 节。
+#![cfg(feature = "kernels")]
+
+#[path = "../../tests/gdsteady/mod.rs"]
+mod gdsteady;
+
+use contact_rs::module3::{BatchDevice, TangentialRequest};
+use contact_rs_cuda::CudaDevice;
+use gdsteady::{error, random_request, runs, Kind, Random, Run, HARD};
+
+/// T-D7：给定库的法向解，设备与库的单元状态相同，步数与面力之差同主机的验收。库报告停滞的
+/// 问题，设备交回主机。
+#[test]
+fn iterations_match_the_library() {
+    let runs = runs();
+    let runs: Vec<_> = runs.iter().filter(|r| "ACW".contains(r.group())).collect();
+    let requests: Vec<_> = runs.iter().map(|r| r.request()).collect();
+    let solutions = CudaDevice::new().unwrap().tangential(&requests);
+    let (mut solved, mut worst) = (0, 0f64);
+    for (run, solution) in runs.iter().zip(solutions) {
+        let tag = &run.tag;
+        if run.result["ending"] != "ok" {
+            assert!(solution.is_none(), "{tag}：停滞的问题交回主机");
+            continue;
+        }
+        let (sol, _) = solution.expect(tag).expect(tag);
+        let dq = run.compare(&sol, run.tolerance());
+        run.assert_steps(sol.inner_iterations);
+        assert_eq!(sol.converged, run.case["case"] != "C3_limit", "{tag}");
+        println!(
+            "T-D7 {tag}：{} 步，库 {} 步，|Δq| {dq:.1e}",
+            sol.inner_iterations, run.result["steps"]
+        );
+        solved += 1;
+        worst = worst.max(dq / run.tolerance());
+    }
+    assert_eq!(solved, 40, "运行数");
+    println!("T-D7：{solved} 次运行，面力差最多为容差的 {worst:.2}");
+}
+
+/// T-D8：设备或者交回主机，或者给出正确的解。其中有库的 GDsteady 不加提示就出错的问题。
+#[test]
+fn accepted_solutions_are_correct() {
+    let known = runs();
+    let silent = known
+        .iter()
+        .filter(|r| r.group() == 'S' && r.case["case"] != "S6_zero_step")
+        .map(Run::request);
+    let kinds = [Kind::General, Kind::Symmetric, Kind::Strip];
+    let hard = HARD
+        .iter()
+        .filter(|(_, varied, _)| !varied)
+        .map(|&(kind, _, seed)| (kind, seed));
+    let random = hard
+        .chain((0..900).map(|i| (kinds[i % 3], i as u64)))
+        .map(|(kind, seed)| random_request(&mut Random::new(seed), kind))
+        .filter(|r| r.in_contact.contains(&true));
+    let requests: Vec<TangentialRequest> = silent.chain(random).collect();
+    let solutions = CudaDevice::new().unwrap().tangential(&requests);
+    let (mut solved, mut worst) = (0, 0f64);
+    for (i, (request, solution)) in requests.iter().zip(solutions).enumerate() {
+        let Some(solution) = solution else { continue };
+        let (sol, _) = solution.unwrap();
+        assert!(sol.converged, "第 {i} 个问题未收敛");
+        let e = error(request, &sol) / request.solver.eps;
+        assert!(e <= 300., "第 {i} 个问题：误差 {e:.1e} eps");
+        solved += 1;
+        worst = worst.max(e);
+    }
+    println!(
+        "T-D8：{} 个问题，设备解出 {solved} 个，其余交回主机，误差不超过 {worst:.0} eps",
+        requests.len()
+    );
+    assert!(10 * solved >= 8 * requests.len(), "设备只解出 {solved} 个");
+}

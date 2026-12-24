@@ -2,7 +2,7 @@
 
 `cuda/` 提供一个 CUDA 上的[设备](BATCHED_SOLVES.md)：一次调用求解一组接触斑的法向问题，或一组稳态滚动的切向问题。法向用带 FFT 预条件的共轭梯度法，切向用梯度下降法，两者的弹性位移都用 FFT 计算。数值计算用双精度；沿用自 CONTACT 的个别单精度中间量在文中指出。核的源码在 [`cuda/kernels/`](../../cuda/kernels/)，与主库的衔接在 [`cuda/src/lib.rs`](../../cuda/src/lib.rs)。
 
-两个求解器的方法都不是新的。法向的 NormCG 是移植来的核（[specs/normal_normcg.md](../migration/specs/normal_normcg.md)、[specs/fft_precond.md](../migration/specs/fft_precond.md)），这里只是换到 GPU 上成批执行。切向的 GDsteady 来自 CONTACT 的 `gdsteady.f90`，主机上的移植在 [`src/tangential/gd/`](../../src/tangential/gd/)；它不是主机的缺省算法，第 4 节说明原因。本文按数值方法本身叙述，并指出 GPU 实现与主机实现的差别。
+两个求解器的方法都不是新的。法向的 NormCG 是移植来的核（[specs/normal_normcg.md](../migration/specs/normal_normcg.md)、[specs/fft_precond.md](../migration/specs/fft_precond.md)），这里只是换到 GPU 上成批执行。切向的 GDsteady 来自 CONTACT 的 `gdsteady.f90`（[specs/gdsteady.md](../migration/specs/gdsteady.md)），主机上的移植在 [`src/tangential/gd/`](../../src/tangential/gd/)；它不是主机的缺省算法，第 4 节说明原因。本文按数值方法本身叙述，并指出 GPU 实现与主机实现的差别。
 
 ## 1. 设备接哪些问题
 
@@ -76,7 +76,7 @@ $\varepsilon$ 是相对容差。两处的 $C$ 与单元数 $n_C$ 都取这一步
 
 主机缺省的稳态滚动求解器是 SteadyGS（[specs/steady_rolling.md](../migration/specs/steady_rolling.md)）。它是 Gauss–Seidel 型的扫描：逐个单元更新面力，每个单元都要用到刚更新过的邻居。这种先后依赖使各单元的更新不能同时进行，位移也不能由一次 FFT 卷积给出。
 
-GDsteady 是梯度下降型的方法：每一步对整个场同时更新，主要开销是两次弹性算子对全场的作用，正好由第 2 节的 FFT 卷积承担，也适合成批并行。它在 CONTACT 里是一个试验性的求解器，说明见 CONTACT 用户手册（Vtech CMCC 技术报告 20-01）关于 GDsteady 的一节。
+GDsteady 是梯度下降型的方法：每一步对整个场同时更新，主要开销是两次弹性算子对全场的作用，正好由第 2 节的 FFT 卷积承担，也适合成批并行。方法的说明见 CONTACT 用户手册（Vtech CMCC 技术报告 20-01）关于 GDsteady 的一节，主机与 GPU 上的实现对照 Fortran 库的结果见[验证档案](../migration/dossiers/gdsteady.md)。
 
 ### 4.2 问题与未知量
 
@@ -191,6 +191,8 @@ FFT 库对同一长度的变换是否总给出同样的舍入，取决于它的�
 
 ## 6. 与主机解的对照
 
+**切向的求解器直接对照 Fortran 库**：给定库的法向解，在 40 次运行上单元的黏着与滑动状态全部与库的 GDsteady 相同，38 次的迭代步数也相同，面力差一般在最大面力的 $10^{-14}$，其中包括 7 个轮轨接触斑（[验证档案](../migration/dossiers/gdsteady.md)）。本节其余部分对照的是主机的解。
+
 设备的解与主机的解出自不同的实现，切向还可以出自不同的方法（主机缺省是 SteadyGS）。两者不逐位相同。下面是验收测试里实测的差别；测试所用的是解析型面上的一组接触斑，从纯滚动到接近全滑动，网格步长 0.2 mm，容差 $10^{-5}$。
 
 三组对照各有逐项相同的量：
@@ -239,10 +241,13 @@ $$
 r=\frac{\sqrt{\dfrac{1}{2n_C}\displaystyle\sum_{I\in C}\lVert\mathbf r_I\rVert^2}}{\max\{A_{xx}(0),\,A_{yy}(0)\}},
 $$
 
-其中 $\mathbf r_I$ 是第 4.3 节的残差，已经过缩放，滑动单元的还经过切向投影；分母是单元对自身的影响系数的纵向、横向两个对角项。下面两种情形判为停滞：
+其中 $\mathbf r_I$ 是第 4.3 节的残差，已经过缩放，滑动单元的还经过切向投影；分母是单元对自身的影响系数的纵向、横向两个对角项，记作 $a$。令 $T=5\tau/(1-\rho)$，$\rho\ge1-10^{-12}$ 时取 $T=5\tau$。下面三种情形判为停滞：
 
 - 步数用尽，而划分仍在变化，或者 $\Delta_p>\tau$ 且 $\rho>1$；
-- $\rho<1-10^{-12}$ 且 $r>5\tau/(1-\rho)$。
+- $\rho<1-10^{-12}$ 且 $r>T$；
+- 迭代以收敛结束，而某个单元的面力不满足库仑条件：$\max_{I\in C}\lvert\mathbf p_I-\Pi_{g_I}(\mathbf p_I-\mathbf s_I/a)\rvert>10\,T$。
+
+第三种是主机与设备在 CONTACT 的判据之外增加的。残差 $\mathbf r_I$ 带有缩放系数，缩放系数接近零的单元即使面力是错的，残差也接近零；这一条用没有缩放的滑移核对，由此找出 CONTACT 会当作收敛而返回的错误的解。
 
 内层结束时先判停滞。未停滞且 $\Delta_p>\tau$ 时判为达到内层迭代上限，否则进入第 4.5 节的外层检查。外层检查要求重新迭代而轮数已经用尽时，判为达到外层迭代上限。
 
@@ -262,4 +267,4 @@ CUDAFLAGS="…" cargo test -p contact-rs-cuda --features kernels --release
 
 `NVCC` 指定编译器，`CUDAFLAGS` 给出随机器而定的参数（例如目标架构和宿主编译器），`CUDA_HOME` 指出 CUDA 的安装位置。带设备的 C 库用 `make -C ffi install CUDA=1` 构建，见 [C_INTERFACE.md](C_INTERFACE.md) 第 6 节。
 
-验收在 [`cuda/tests/device.rs`](../../cuda/tests/device.rs)，需要一块 GPU。它覆盖第 1、5、6、7 节所述的各项：接与不接的边界，与主机的对照，同批无关，迭代上限处的结局，停滞的问题交回主机，没有接触的斑，以及频谱随步长和材料更新。
+验收在 [`cuda/tests/`](../../cuda/tests/)，需要一块 GPU。`library.rs` 直接对照 Fortran 库的参照数据；`device.rs` 覆盖第 1、5、6、7 节所述的各项：接与不接的边界，与主机的对照，同批无关，迭代上限处的结局，停滞的问题交回主机，没有接触的斑，以及频谱随步长和材料更新。

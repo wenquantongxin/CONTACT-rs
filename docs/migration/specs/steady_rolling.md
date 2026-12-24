@@ -35,7 +35,7 @@
 
 **不包括**：
 - ConvexGS：接触区触及尾缘列时，Fortran 与 Rust 都改用它（m_stang.f90:179-184），见 [convexgs.md](convexgs.md)；
-- GDsteady（G=5）；
+- GDsteady（G=5），见 [gdsteady.md](gdsteady.md)；
 - 固定松弛参数（G=3）；
 - 力控制；
 - 塑性、第三体层；

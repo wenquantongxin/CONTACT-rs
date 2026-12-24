@@ -13,7 +13,7 @@ Version 0.1 contains the single-patch solvers and the wheel–rail module listed
 | Hertz theory | 3D Hertzian solution for given curvatures, ellipticity or semi-axes; elliptic integrals | Fortran library; mpmath |
 | Influence coefficients | Elastic half-space, piecewise-constant elements | Fortran library; mpmath quadrature |
 | Normal contact | NormCG with FFT preconditioner; initial contact estimate (eldiv0) | Fortran library |
-| Tangential contact | Shift problems (TangCG); steady rolling in 2D and 3D (SteadyGS, and ConvexGS where the contact reaches the trailing edge of the grid) | Fortran library; Kalker's coefficients |
+| Tangential contact | Shift problems (TangCG); steady rolling in 2D and 3D: SteadyGS by default, ConvexGS where the contact reaches the trailing edge of the grid, and GDsteady, a gradient descent solver for fine grids and GPUs | Fortran library; Kalker's coefficients |
 | FFT convolution | Self-written FFT for the influence matrix products | Direct summation; Fortran library |
 | Single contact patch (module 3) | Explicit grid or Hertzian potential contact; prescribed force or penetration; forces, tractions, slip, areas, maximum tractions, wear quantities | Fortran library |
 | Wheel–rail contact (module 1) | SIMPACK profile files and splines; wheelset placement; contact search; planar contact patches including combined sub-patches; creepages; total forces; iteration on the wheelset height for a prescribed vertical force | Fortran library on 166 wheelset states; official Manchester benchmark outputs |
@@ -22,16 +22,16 @@ Next to be ported: continuation between cases, transient rolling, and prescribed
 
 ## Beyond the ported core
 
-The following stands on the kernels of the table above and leaves them unchanged; it is described in [docs/extensions](docs/extensions/) (in Chinese). It lies outside the kernel-by-kernel verification against Fortran, and its reference is the accepted solvers on the host.
+The following stands on the kernels of the table above and leaves them unchanged; it is described in [docs/extensions](docs/extensions/) (in Chinese). Its reference is the verified solvers on the host; the GPU version of GDsteady is also compared with the Fortran library directly.
 
 | Item | What it does | Checked against |
 |---|---|---|
 | One wheel from profile markers | A multibody program gives the position and orientation of the rail and wheel profiles in space and the rigid motion of the wheel, and gets back the force and moment of every contact patch on the wheel; the ported contact search and patch solves are reused | The module 1 entry for a given position |
 | C interface | A header and a shared library for that entry, with observations and the pressure and tractions over the patches | The direct call into the library, bit for bit |
 | Batched solves | The normal and tangential problems of a set of wheels go to a device in batches | Solving wheel by wheel, bit for bit, where the device solves on the host with the same tangential algorithm |
-| Solvers on CUDA | Implementations of NormCG and of GDsteady for steady rolling on a GPU, solving in batches; optional | Numerical comparison with the same method on the host; whole wheels against SteadyGS |
+| Solvers on CUDA | NormCG and GDsteady on a GPU, solving in batches; optional | GDsteady against the Fortran library; both against the same method on the host; whole wheels against SteadyGS |
 
-GDsteady is an experimental solver of CONTACT for steady rolling. The host has a port of it, which can be selected; the default remains SteadyGS. It is checked against SteadyGS on the host and is not part of the kernel-by-kernel verification in [docs/migration](docs/migration/).
+On the host and on the GPU, GDsteady reproduces the iterations of the compiled Fortran library step by step. On 40 runs, wheel–rail patches included, the GPU finds the same stick and slip areas as the library, and the tractions typically agree to 1e-14 relative. The [GDsteady dossier](docs/migration/dossiers/gdsteady.md) (in Chinese) has the evidence.
 
 ## Verification
 
@@ -40,11 +40,12 @@ Every kernel listed under “What is ported” has a specification, an independe
 - **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
 - **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
 - **Normal and tangential solvers** reproduce the library's contact and slip areas element by element. Pressures and tractions typically agree to 1e-13 relative. The few larger differences, up to a few 1e-9, occur for ill-conditioned inputs, where a 1-ulp perturbation of the input moves the Fortran solution itself by more.
+- **GDsteady** checks every converged solution against the stick and slip conditions, element by element. This catches the rare problems in which the Fortran solver stops at a wrong solution without a message; they are handed to SteadyGS.
 - **Wheel–rail module 1**, on 166 wheelset states:
   - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
   - the final wheelset height agrees to 7.4e-13 mm;
   - all 42 cases of CONTACT's Manchester benchmark example (mbench_a22) reproduce the official reference output to print precision.
-- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 54 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
+- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 57 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
 
 The tests run on small data subsets in `tests/data`. The full reference data sets are regenerated with the scripts in `tools/fortran_ref`, which need a local build of the Fortran library.
 
@@ -53,6 +54,7 @@ The tests run on small data subsets in `tests/data`. The full reference data set
 - **FFT convolution**: on a 96 × 96 grid, the normal and shift solvers are 23 and 17 times faster than with direct summation.
 - **Shift problems**: end to end they take 0.9 to 2.4 times as long as the Fortran library on 24 × 24 to 192 × 192 grids.
 - **Steady rolling**: about twice as fast as the Fortran library or better, for example 24 s against 62 s on a 192 × 192 grid (one thread).
+- **GDsteady**: for steady rolling with 24,000 contact elements (192 × 192 grid, tolerance 1e-5), it takes 2.3 s on one host thread and 0.46 s on an RTX 4090 D, against 13.6 s with SteadyGS.
 
 ## Example: the IAVSD 2011 paper, test case 2
 

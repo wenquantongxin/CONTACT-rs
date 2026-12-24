@@ -53,7 +53,7 @@ pub struct GdParams {
     pub kdowfb: usize,
     /// 紧邻下游分界处的粘着区缩放。
     pub d_ifc: f64,
-    /// 粘着区每个单元的缩放增量。
+    /// 粘着区每个单元的缩放增量。当 `d_cns >= d_ifc` 时须满足 `d_lin < d_ifc`。
     pub d_lin: f64,
     /// 粘着区内部的极限缩放。
     pub d_cns: f64,
@@ -66,31 +66,25 @@ pub struct GdParams {
 }
 
 impl Default for GdParams {
-    /// solv_init 中的缺省值，含默认 REAL 字面量（m_hierarch_data.f90）。
+    /// 使用 [`GdParams::performance`]。上游 `solv_init`（`m_hierarch_data.f90:1790–1799`）
+    /// 的三个粘着缩放参数均为 1，退化滑移点取 k = −1 时缩放为零，可能掩盖残差而误报收敛。
     fn default() -> Self {
-        Self {
-            projection: GdProjection::Trailing,
-            betath: 0.1_f32.into(),
-            kdowfb: 1,
-            d_ifc: 1.,
-            d_lin: 1.,
-            d_cns: 1.,
-            d_slp: 1.,
-            pow_s: 0.9_f32.into(),
-            convolution: Convolution::Direct,
-        }
+        Self::performance()
     }
 }
 impl GdParams {
-    /// 上游 perfc_test/tang_problm_1c.inp 的试验参数，并无普遍最优保证。
+    /// 上游 `perfc_test/tang_problm_1c.inp` 的试验参数。CUDA 核使用同一组参数和 FFT 卷积。
     pub fn performance() -> Self {
         Self {
+            projection: GdProjection::Trailing,
             betath: 0.05,
+            kdowfb: 1,
             d_ifc: 2.,
             d_lin: -1.,
+            d_cns: 1.,
             d_slp: 2.6,
             pow_s: 1.,
-            ..Default::default()
+            convolution: Convolution::Direct,
         }
     }
     pub(super) fn validate(self) -> Result<(), TangentialError> {
@@ -104,6 +98,7 @@ impl GdParams {
             && self.betath >= 0.
             && self.d_ifc > 0.
             && self.d_cns > 0.
+            && (self.d_cns < self.d_ifc || self.d_lin < self.d_ifc)
             && self.d_slp > 0.
             && self.pow_s > 0.
             && [
@@ -141,7 +136,7 @@ pub struct GdStats {
     pub fallbacks: usize,
     /// 因反向滚动、前缘或尾缘有接触而直接转入其他求解器的次数。
     pub unsupported: usize,
-    /// 因划分不稳定、发散或残差停滞回退的次数。
+    /// 因划分不稳定、发散、残差过大或库仑投影缺陷过大而回退的次数。
     pub stagnations: usize,
     /// 因线搜索失败、投影退化或非有限中间量回退的次数。
     pub line_failures: usize,
@@ -207,6 +202,18 @@ impl Cell {
             v: [0.; 2],
             q: [0.; 2],
         }
+    }
+
+    // 把 p − s/c 投影到库仑圆盘。粘着和滑移都用未经 D 缩放的滑移量。
+    fn projection_defect(&self, diagonal: f64) -> f64 {
+        let v = sub(self.p, self.s.map(|s| s / diagonal));
+        let norm = length(v);
+        let projected = if norm > self.bound {
+            mul(v, self.bound / norm)
+        } else {
+            v
+        };
+        length(sub(self.p, projected))
     }
 
     // solve_elmtrc 只对旧滑移点有可见结果，粘着点激活约束时不使用局部解。
@@ -450,10 +457,16 @@ impl Gradient<'_> {
         }
         residual(&mut cells, coef, par);
 
+        let diagonal = coef[0][0].max(coef[1][1]);
+        // gdsteady.f90:139–237。极小的蠕滑率或缩放也能让初始残差低于绝对门槛。
         let mut dif = if cells
             .iter()
             .all(|c| c.r[0].abs() < TINY && c.r[1].abs() < TINY)
-        {
+            && {
+                let rms = facnel * (sum_squares(&cells, |c| c.p) / (2 * k.npot) as f64).sqrt();
+                let tol = 5. * p.solver.eps * rms.max(1e-6);
+                cells.iter().all(|c| c.projection_defect(diagonal) <= tol)
+            } {
             0.
         } else {
             2.
@@ -496,8 +509,13 @@ impl Gradient<'_> {
                 alpha0,
                 &mut self.stats.line_trials,
             )?;
-            beta = alpha * sum_squares(&cells, |c| mul(c.q, c.scale)).sqrt()
-                / sum_squares(&cells, |c| c.r).sqrt();
+            // 划分刚改变时可能还要做一次零方向迭代，避免把 0/0 当作线搜索失败。
+            let norm_r = sum_squares(&cells, |c| c.r).sqrt();
+            beta = if norm_r == 0. && cells.iter().all(|c| c.r == [0.; 2]) {
+                0.
+            } else {
+                alpha * sum_squares(&cells, |c| mul(c.q, c.scale)).sqrt() / norm_r
+            };
             if !beta.is_finite() {
                 return None;
             }
@@ -555,37 +573,127 @@ impl Gradient<'_> {
         {
             return None;
         }
-        let res_dp =
-            (sum_squares(&cells, |c| c.r) / (2 * n) as f64).sqrt() / coef[0][0].max(coef[1][1]);
-        if !res_dp.is_finite() {
-            return None;
-        }
-        let conv = if dif * first > 0. && it > 1 {
-            ((dif / first).ln() / (it - 1) as f64).exp()
-        } else {
-            1.
+        let stop = Stop {
+            dif,
+            difid,
+            info: 0,
         };
-        let stagnation = ((changed || (dif > difid && conv > 1.)) && it >= p.solver.maxgs)
-            || (conv < 1. - TINY && res_dp > 5. * difid / (1. - conv));
+        let stagnation = stalled(&cells, diagonal, &stop, first, it, p.solver.maxgs, changed)?;
         for (j, c) in cells.iter().enumerate() {
             fields.state[j] = c.state;
             fields.traction[j] = c.p;
             fields.slip[j] = c.s;
         }
-        Some((
-            Stop {
-                dif,
-                difid,
-                info: 0,
-            },
-            stagnation,
-        ))
+        Some((stop, stagnation))
     }
+}
+
+// gdsteady.f90:524–585 的三个停滞判据，外加对收敛解的库仑条件检查。
+fn stalled(
+    cells: &[Cell],
+    diagonal: f64,
+    stop: &Stop,
+    first: f64,
+    it: usize,
+    maxgs: usize,
+    changed: bool,
+) -> Option<bool> {
+    let res = (sum_squares(cells, |c| c.r) / (2 * cells.len()) as f64).sqrt() / diagonal;
+    if !res.is_finite() {
+        return None;
+    }
+    let dif = stop.dif;
+    let conv = if dif * first > 0. && it > 1 {
+        ((dif / first).ln() / (it - 1) as f64).exp()
+    } else {
+        1.
+    };
+    let shrinking = conv < 1. - TINY;
+    let tau = if shrinking {
+        5. * stop.difid / (1. - conv)
+    } else {
+        5. * stop.difid
+    };
+    // 零步退出已按初始面力检查过。达到上限但没有收敛时仍沿用 Fortran 的处理。
+    let converged = !changed && dif <= stop.difid;
+    Some(
+        (it >= maxgs && (changed || (dif > stop.difid && conv > 1.)))
+            || (shrinking && res > tau)
+            || (it > 0
+                && converged
+                && cells
+                    .iter()
+                    .any(|c| c.projection_defect(diagonal) > 10. * tau)),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_uses_performance_scaling_and_invalid_corner_is_rejected() {
+        assert_eq!(GdParams::default(), GdParams::performance());
+        let params = |d_cns, d_lin| GdParams {
+            d_ifc: 1.,
+            d_cns,
+            d_lin,
+            ..GdParams::default()
+        };
+        for par in [
+            params(1., 1.),
+            params(2., 1.),
+            params(1., 2.),
+            params(2., 2.),
+        ] {
+            assert_eq!(par.validate(), Err(TangentialError::InvalidSolverParams));
+        }
+        assert_eq!(params(0.9, 1.).validate(), Ok(()));
+        assert_eq!(params(1., 0.9).validate(), Ok(()));
+    }
+
+    #[test]
+    fn projection_defect_checks_the_disk_and_slip_direction() {
+        let mut c = Cell::new(1, true, 3., [0.; 2], Adhesion, [2., 0.]);
+        assert_eq!(c.projection_defect(2.), 0.);
+        c.s = [0., 2.];
+        assert_eq!(c.projection_defect(2.), 1.);
+        c.p = [3., 0.];
+        c.state = Slip;
+        c.s = [-2., 0.];
+        assert_eq!(c.projection_defect(2.), 0.);
+        c.s = [6., -8.]; // p − s/c = (0,4)，投影到 (0,3)。
+        assert_eq!(c.projection_defect(2.), 18_f64.sqrt());
+        c.s = [14., 0.];
+        assert_eq!(c.projection_defect(2.), 6.);
+        c.s = [6., 0.]; // p − s/c = 0，无须除以模长。
+        assert_eq!(c.projection_defect(2.), 3.);
+    }
+
+    #[test]
+    fn only_converged_steps_check_the_maximum_projection_defect() {
+        let mut cells = [1, 2].map(|i| Cell::new(i, true, 10., [0.; 2], Adhesion, [0.; 2]));
+        let check = |cells: &[Cell], dif, first| {
+            let stop = Stop {
+                dif,
+                difid: 0.01,
+                info: 0,
+            };
+            stalled(cells, 1., &stop, first, 2, 2, false)
+        };
+        // dif = 0 时 conv = 1，10τ = 0.5。多个单元取最大值，不取和。
+        for c in &mut cells {
+            c.s = [0.5, 0.];
+        }
+        assert_eq!(check(&cells, 0., 0.02), Some(false));
+        cells[1].s = [0.75, 0.];
+        assert_eq!(check(&cells, 0., 0.02), Some(true));
+        // dif = difid，conv = 0.5 时 10τ = 1。
+        assert_eq!(check(&cells, 0.01, 0.02), Some(false));
+        cells[1].s = [1.1, 0.];
+        assert_eq!(check(&cells, 0.01, 0.02), Some(true));
+        assert_eq!(check(&cells, 0.02, 0.04), Some(false));
+    }
+
     #[test]
     fn local_adhesion_and_degenerate_angle_use_adhesion_scaling() {
         // 滑移点的局部弹性解恢复粘着。按当前划分计距离为零，故 ix−jx−1=−1。

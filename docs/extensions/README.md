@@ -11,13 +11,13 @@
 
 ## 与移植核心的关系
 
-[docs/migration](../migration/) 所列各核有对 Fortran 库的逐核验收。本目录的内容不在这一验收之内，各有各的对照基准：
+[docs/migration](../migration/) 所列各核有对 Fortran 库的逐核验收。本目录的内容建立在它们之上，各有各的对照基准：
 
 - 按型面标记的入口不另写接触搜索、未变形距离、法向与切向求解和力的积分，沿用已验收的同一套代码，只换了输入的给法。对照的是它与给定位姿的入口在同一放置和运动下的结果。
 - 成批入口只改变求解的组织方式。设备在主机上求解、切向算法也相同时，它与逐轮求解逐位相同。
-- CUDA 上的两个求解器是另一套数值实现，与主机上同一种方法作数值对照，差别由验收测试实测并记录。
+- CUDA 上的两个求解器是另一套数值实现，与主机上同一种方法作数值对照，差别由验收测试实测并记录。其中切向的 GDsteady 还直接对照 Fortran 库。
 
-切向问题的梯度下降法（GDsteady）本身来自 Fortran 的 `gdsteady.f90`，是 CONTACT 里一个试验性的求解器。主机上有它的移植，以主机的 SteadyGS 为对照，没有列入 [docs/migration](../migration/) 的逐核验收。[GPU_SOLVERS.md](GPU_SOLVERS.md) 说明它与缺省的 SteadyGS 的区别，以及 GPU 上的实现与主机实现的差别。
+切向问题的梯度下降法（GDsteady）来自 Fortran 的 `gdsteady.f90`。主机与 GPU 上的实现都逐步复现库的迭代，依据见[验证档案](../migration/dossiers/gdsteady.md)。[GPU_SOLVERS.md](GPU_SOLVERS.md) 说明它与缺省的 SteadyGS 的区别，以及 GPU 上的实现与主机实现的差别。
 
 ## 约定
 
