@@ -17,7 +17,7 @@ A case is a dict:
   gg, nu, fstat, fkin        material (both bodies) and Coulomb friction
   dx, ds, a_sep, d_sep, d_comb, dqrel   discretisation and patch separation (ipotcn=-1)
   gauge_height, gauge_width, flback_dist, flback_pos, nom_radius   track and wheelset dimensions
-  maxgs, maxin, maxnr, maxout, eps   solver flags (G=0)
+  maxgs, maxin, maxnr, maxout, eps   solver flags (G=0); g_digit 5 with gd as in cntc_module3.py: GDsteady
   flow                       W-digit for the log (0 quiet)
   xflow                      optional debug digits PSFLCIN (cntc_setFlags CNTC_ic_xflow), e.g. 1030000 for
                              x_force = 3 (full Brent table with 8 significant digits); not set by default
@@ -96,7 +96,11 @@ def _run_sequence_in_process(seq: dict) -> dict:
     if c.get("xflow") is not None:
         # debug digits PSFLCIN (m_hierarch_data.f90:1298-1336), e.g. 1030000: x_profil=1 (the default), x_force=3
         cntc.setflags(iwhe, icp, np.array([CNTC["ic_xflow"]], dtype=c_int), np.array([c["xflow"]], dtype=c_int))
-    cntc.setsolverflags(iwhe, icp, 0, [c["maxgs"], c["maxin"], c["maxnr"], c["maxout"]], [c["eps"]])
+    iparam, rparam = [c["maxgs"], c["maxin"], c["maxnr"], c["maxout"]], [c["eps"]]
+    if c.get("g_digit", 0) == 5:
+        iparam.append(int(c["gd"][0]))
+        rparam += [float(v) for v in c["gd"][1:]]
+    cntc.setsolverflags(iwhe, icp, c.get("g_digit", 0), iparam, rparam)
     cntc.setmaterialparameters(iwhe, icp, 0, [c["nu"], c["nu"], c["gg"], c["gg"]])
     cntc.setfrictionmethod(iwhe, icp, 0, [c["fstat"], c["fkin"]])
     cntc.setpotcontact(iwhe, icp, -1, [c["dx"], c["ds"], c["a_sep"], c["d_sep"], c["d_comb"]])
