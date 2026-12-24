@@ -601,7 +601,7 @@ impl BatchDevice for Picky {
         let mut solved = self.host.normal(requests);
         for result in &mut solved {
             self.problems[0] += 1;
-            if self.declines && self.problems[0] % 2 == 0 {
+            if self.declines && self.problems[0].is_multiple_of(2) {
                 *result = None;
             }
         }

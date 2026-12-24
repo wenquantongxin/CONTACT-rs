@@ -38,7 +38,7 @@
 - B ≠ 0 的近似法向（KPEC、ANALYN）与 FASTSIM；
 - T = 0、1、2；
 - 工况续算、次表面应力；
-- 后缘护带不足时的 ConvexGS（参照数据都不触发）。
+- 接触区触及尾缘时改用 ConvexGS，由 [convexgs.md](convexgs.md) 规定（参照数据都不触发）。
 
 ## 2 公共 API（契约）
 
@@ -147,7 +147,7 @@ pub fn solve_at_position_with_patch_forces(problem: &WheelRailProblem<'_>, force
      - N = 1 时 pen 为 NormCG 的数值解，N = 0 时 fn 为数值解；
      - `hertz` 给出 hzsol 求得的 a1、b1、aa、bb、rho、cp、scale、aob，与 cntc_getHertzContact 相同。
    - **切向**：dq = dx；自旋中心为椭圆中心，即网格坐标原点。
-   - **尾缘护带**：尾缘列有接触单元时，Fortran 静默改用 ConvexGS，ConvexGS 不在本规格范围内；Rust 照现有 SteadyGS 返回 TrailingEdgeContact。参照数据均留有足够护带，尾缘列无接触。
+   - **尾缘护带**：尾缘列有接触单元时，Fortran 与 Rust 都改用 ConvexGS，见 [convexgs.md](convexgs.md)。本规格的参照数据均留有足够护带，尾缘列无接触。
    - **有意的偏离：输入检查**。以下情形一律返回错误：
      - Fn ≤ 0（N = 1）。Fortran 得到 NaN；
      - pen ≤ 0（N = 0）。Fortran 在 −3 时把 pen 钳到 1e-9 mm，在 −1 时得到空接触；

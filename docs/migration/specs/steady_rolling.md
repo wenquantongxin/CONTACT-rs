@@ -34,7 +34,7 @@
 | maxout | 1 | 不做 Panagiotopoulos 往复 |
 
 **不包括**：
-- ConvexGS：接触区触及尾缘列时 Fortran 改用它（m_stang.f90:179-184），Rust 返回错误；
+- ConvexGS：接触区触及尾缘列时，Fortran 与 Rust 都改用它（m_stang.f90:179-184），见 [convexgs.md](convexgs.md)；
 - GDsteady（G=5）；
 - 固定松弛参数（G=3）；
 - 力控制；
@@ -84,8 +84,8 @@ pub mod tangential {
     pub fn solve_steady_rolling(problem: &SteadyRollingProblem)
         -> Result<TangentialSolution, TangentialError>;
 
-    // TangentialError 增加三个变体，见第 4 节：
-    //   TrailingEdgeContact, InvalidRollingDirection, CouplingNotSupported
+    // TangentialError 增加两个变体，见第 4 节：
+    //   InvalidRollingDirection, CouplingNotSupported
 }
 ```
 
@@ -106,7 +106,7 @@ pub mod tangential {
 
 ### 3.2 前置检查（m_stang.f90:131-184,191-217）
 
-1. **尾缘护带**：任一行的 ixsta 列单元属于 C 时，返回 `Err(TrailingEdgeContact)`。Fortran 在这种情况下改用 ConvexGS。
+1. **尾缘护带**：任一行的 ixsta 列单元属于 C 时，改用 ConvexGS 求解，按 [convexgs.md](convexgs.md) 执行。
 2. **滚动方向**：χ 不在 0 或 π 的 0.01 以内时，返回 `Err(InvalidRollingDirection)`。Fortran 会把 χ 静默改为 0（m_sdis.f90:160-174），这是有意偏离，见 LEDGER L-035。
 3. **耦合**：影响系数的 (1,3)、(2,3) 平面不全为零（K≠0）时，返回 `Err(CouplingNotSupported)`。
 4. **松弛参数**：
@@ -341,7 +341,6 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 
 | 情况 | 错误 |
 |---|---|
-| 尾缘列有接触单元 | `TrailingEdgeContact` |
 | χ 不在 0 或 π 的 0.01 以内，或不是有限值 | `InvalidRollingDirection`（非有限值时也可以返回 NonFiniteInput） |
 | (1,3)、(2,3) 平面不全为零 | `CouplingNotSupported` |
 | maxgs、maxin 为 0，或 eps 不在 (0,1) | `InvalidSolverParams` |
@@ -380,7 +379,7 @@ Fortran 在 info ≥ 3 时把 ittang 置为 −1。T5 若又改变了集合，�
 | T-R2 | 端到端，r2：Rust NormCG（无初值）的结果送入 solve_steady_rolling，maxgs = 999 的算例 | 接触集与单元状态相同，\|Δq\| ≤ 100·eps·qmax，力同上 |
 | T-R3 | 独立的库仑条件：测试中另写一份按 dp 定义的滑移计算 | 滑移区 \|\|q\|−μpn\| ≤ 8ε·μpn；粘着区 \|q\| ≤ μpn·(1+8ε)；滑移方向和粘着区残差不劣于 Fortran 解在同一方法下的值（2 倍加 1e-12 的下限） |
 | T-R4 | 解析参照：Carter（二维）、Kalker 线性理论 C11、C22、C23（ν=0.25 的圆形接触） | 偏离解析值不超过 Fortran 的偏离 + 100·eps；Carter 偏离随网格加密不增；C11 在 48×48 上比 24×24 更接近表值 |
-| T-R5 | 错误路径 | G1 返回 TrailingEdgeContact；χ = 1 返回 InvalidRollingDirection；K≠0 返回 CouplingNotSupported |
+| T-R5 | 边界与错误路径 | G1 的接触区触及尾缘，改用 ConvexGS 后力与力矩同 T-T1，粘滑计数与库相同；χ = 1 返回 InvalidRollingDirection；K≠0 返回 CouplingNotSupported |
 
 ## 附录：验收标定与补充
 

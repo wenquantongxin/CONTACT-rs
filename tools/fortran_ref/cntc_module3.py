@@ -21,7 +21,8 @@ A case is a dict:
   force                      F-digit (0: creepages / shifts prescribed)
   cksi, ceta, cphi           shifts [mm, mm, rad] (T=1) or creepages (T=2,3)
   veloc                      rolling velocity [mm/s] (T=2,3)
-  g_digit, maxgs, maxin, maxnr, maxout, eps   solver flags
+  g_digit, maxgs, maxin, maxnr, maxout, eps   solver flags; with g_digit 2 or 3 also omegah, omegas,
+                             with g_digit 5 also gd = [kdowfb, fdecay, betath, d_ifc, d_lin, d_cns, d_slp, pow_s]
   flow                       O-digit for the log (0: quiet; 6: per-iteration history of NormCG/TangCG).
                              The flow level only selects log output; the result must not depend on it.
 
@@ -107,9 +108,17 @@ def _run_in_process(case: dict) -> dict:
         from python_intfc import setpenetration  # type: ignore
         setpenetration(iwhe, icp, case["pen"])
     cntc.setcreepages(iwhe, icp, case.get("cksi", 0.0), case.get("ceta", 0.0), case.get("cphi", 0.0))
-    cntc.setsolverflags(iwhe, icp, case.get("g_digit", 0),
-                        [case.get("maxgs", 999), case.get("maxin", 100), case.get("maxnr", 30),
-                         case.get("maxout", 1)], [case.get("eps", 1e-8)])
+    iparam = [case.get("maxgs", 999), case.get("maxin", 100), case.get("maxnr", 30), case.get("maxout", 1)]
+    rparam = [case.get("eps", 1e-8)]
+    if case.get("g_digit", 0) in (2, 3):
+        # always ConvexGS (2) or SteadyGS (3) with given relaxation; inislp and omgslp only act for L = 2-4
+        iparam.append(0)
+        rparam += [case["omegah"], case["omegas"], 1.0]
+    elif case.get("g_digit", 0) == 5:
+        # GDsteady: gd = [kdowfb, fdecay, betath, d_ifc, d_lin, d_cns, d_slp, pow_s]
+        iparam.append(int(case["gd"][0]))
+        rparam += [float(v) for v in case["gd"][1:]]
+    cntc.setsolverflags(iwhe, icp, case.get("g_digit", 0), iparam, rparam)
     import time
     t0 = time.perf_counter()
     ierr = cntc.calculate(iwhe, icp)
@@ -156,7 +165,7 @@ def _run_in_process(case: dict) -> dict:
     return out
 
 
-_TANG_ITER = re.compile(r"^\s*(\d+), size A, S =\s*(\d+)\s+(\d+), \|dPt\(k\)\|, Eps\|Pt\|:\s*(\S+)\s+(\S+)")
+_TANG_ITER = re.compile(r"^\s*(\d+), size A, S =\s*(\d+)\s+(\d+), \|dPt\(k\)\|, Eps\|Pt\|:\s*(\S+)\s+([^\s,]+)")
 _NORM_ITER = re.compile(r"^\s*(\d+), size C, E =\s*(\d+)\s+(\d+), \|dPn\(k\)\|, Eps\|Pn\|:\s*(\S+)\s+(\S+)")
 _TANG_OUTER = re.compile(r"^\s*(\d+), Tang: size of Adhes, Slip area :\s*(\d+)\s+(\d+)")
 _NORM_SIZE = re.compile(r"^\s*(\d+), Norm: size of Contact, Exterior :\s*(\d+)\s+(\d+)")
@@ -171,13 +180,14 @@ def _num(s: str) -> float:
 def parse_log(text: str) -> dict:
     """Iteration counts and per-iteration history from a flow>=6 log of one case.
 
-    Returns normcg (list of NormCG iteration counts), tangcg and stdygs (lists of TangCG / SteadyGS
-    iteration counts, one per call; SteadyGS prints its count only when it converges), tang_outer (list of (nadh, nslip) at the start of each TANG iteration), tang_history (list
+    Returns normcg (list of NormCG iteration counts), tangcg, stdygs and cnvxgs (lists of TangCG, SteadyGS
+    and ConvexGS iteration counts, one per call; the Gauss-Seidel solvers print no count when they diverge at
+    maxgs), tang_outer (list of (nadh, nslip) at the start of each TANG iteration), tang_history (list
     of (itcg, nadh, nslip, dif, difid) over all TangCG calls in order; dif, difid with 3 significant
     digits), norm_history likewise for NormCG, norm_initial (contact and exterior counts of the set
     NormCG starts from, i.e. eldiv0's estimate for I=0), and fft_prec (whether TangCG reported the FFT-based
     preconditioner)."""
-    res = {"normcg": [], "tangcg": [], "stdygs": [], "tang_outer": [], "tang_history": [], "norm_history": [],
+    res = {"normcg": [], "tangcg": [], "stdygs": [], "cnvxgs": [], "tang_outer": [], "tang_history": [], "norm_history": [],
            "norm_initial": None, "fft_prec": "TangCG(4): using FFT-based preconditioner" in text}
     for line in text.splitlines():
         m = _TANG_ITER.match(line)
@@ -209,6 +219,9 @@ def parse_log(text: str) -> dict:
         m = re.search(r"StdyGS:\s*(\d+) iterations", line)
         if m:
             res["stdygs"].append(int(m.group(1)))
+        m = re.search(r"CnvxGS:\s*(\d+) iterations", line)
+        if m:
+            res["cnvxgs"].append(int(m.group(1)))
     return res
 
 
