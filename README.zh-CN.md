@@ -13,12 +13,12 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | Hertz 理论 | 给定曲率、半轴比或半轴的三维 Hertz 解；椭圆积分 | Fortran 库；mpmath |
 | 影响系数 | 弹性半空间，分片常数单元 | Fortran 库；mpmath 数值积分 |
 | 法向接触 | 带 FFT 预条件器的 NormCG；初始接触估计 eldiv0 | Fortran 库 |
-| 切向接触 | 平移问题（TangCG）；二维和三维稳态滚动（SteadyGS） | Fortran 库；Kalker 系数 |
+| 切向接触 | 平移问题（TangCG）；二维和三维稳态滚动（SteadyGS，接触区触及网格尾缘时用 ConvexGS） | Fortran 库；Kalker 系数 |
 | FFT 卷积 | 影响矩阵乘积用的自写 FFT | 直接求和；Fortran 库 |
 | 单接触斑（module 3） | 显式网格或 Hertz 潜在接触区；给定力或压入量；力、面力、滑移、面积、最大剪应力、磨耗量 | Fortran 库 |
 | 轮轨接触（module 1） | SIMPACK 型面文件与样条；轮对放置；接触搜索；平面接触斑，含合并的子斑；蠕滑率；总力；给定竖向力时迭代轮对高度 | 166 个轮对状态上的 Fortran 库结果；Manchester 基准的官方参考输出 |
 
-接下来移植的功能：ConvexGS 切向求解器、工况之间的续算、瞬态滚动和给定切向力。
+接下来移植的功能：工况之间的续算、瞬态滚动和给定切向力。
 
 ## 移植核心之外
 
@@ -44,7 +44,7 @@ GDsteady 是 CONTACT 里一个试验性的稳态滚动求解器。主机上有�
   - 接触斑、单元划分、求解迭代次数，以及轮对高度迭代的全部 737 个迭代点，都与库相同；
   - 最终的轮对高度相差不超过 7.4e-13 mm；
   - CONTACT 自带的 Manchester 基准算例（mbench_a22）共 42 个工况，全部与官方参考输出一致到打印精度。
-- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 52 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
+- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 54 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
 
 测试只用 `tests/data` 中的小型数据子集。完整的参照数据可以用 `tools/fortran_ref` 中的脚本重新生成，这需要本机编译好的 Fortran 库。
 

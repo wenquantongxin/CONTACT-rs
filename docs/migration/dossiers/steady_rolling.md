@@ -106,9 +106,9 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 - 把条带长度从 dy = 200 改为 2000、20000（按比例放大 Fn，使 a 不变），偏离不变。这排除了"有限长条带"的解释。
 - dx = 0.04→0.02→0.01 时偏离先降后几乎持平，属于进入渐近区之前的粗网格行为。
 
-**T-R5：错误路径。**
+**T-R5：边界与错误路径。**
 
-- G1 返回 TrailingEdgeContact；
+- G1 的接触区触及尾缘，与 Fortran 一样改用 ConvexGS：力与力矩、粘滑单元数与库相同；
 - χ = 1 返回 InvalidRollingDirection；
 - K ≠ 0 返回 CouplingNotSupported。
 
@@ -132,10 +132,10 @@ SteadyGS 按滚动方向逐行、逐单元求解 2×2 的局部问题。每改�
 ## 4 适用范围与已知限制
 
 - **范围**：T=3、F=0、P=2、I=0、L=0、M=0、G=0、K=0，χ 取 0 或 π，dq = dx。
-- **ConvexGS**：接触区触及尾缘列时，Fortran 改用 ConvexGS，Rust 返回 TrailingEdgeContact；潜在接触区留出尾缘护带即可避开（LEDGER L-050）。
+- **尾缘接触**：接触区触及尾缘列时，与 Fortran 一样改用 ConvexGS，见 [convexgs.md](convexgs.md)。
 - **K≠0**：右端项要用平移后的影响系数 cv，不在本规格范围内，Rust 返回错误。
 - **χ 的偏离**：χ 不在 0 或 π 附近时 Fortran 静默改为 0，Rust 返回错误（L-035）。
-- **未触发的分支**：TANG 外层复查（T5/T7）与平移问题一样，在全部基线中都没有触发，只由单元测试覆盖。Fortran 在 info ≥ 3 时的计数器边角行为（规格 3.6 节）不复现。
+- **TANG 外层复查（T5/T7）**：SteadyGS 的全部基线都没有触发，由单元测试和 ConvexGS 的发散算例覆盖，后者的 8 轮复查与库逐次相同（[convexgs.md](convexgs.md) T-V2）。Fortran 在 info ≥ 3 时的计数器边角行为（规格 3.6 节）不复现。
 - **精度（方法本身）**：
   - Carter 力比的离散误差在 dx = 0.04 时约 1.2%，随网格一阶收敛；
   - Kalker 系数在 24×24 网格上偏高 4% 至 5%，48×48 上 1.4%。

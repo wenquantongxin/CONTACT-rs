@@ -1,4 +1,4 @@
-//! SteadyGS 的逐行位移计算，保留 AijPj 的浮点求和顺序。
+//! SteadyGS（cs·dp）和 ConvexGS（csv·p）的逐行位移计算，保留 AijPj 的浮点求和顺序。
 use super::{Kernel, Pair, Site};
 use std::ops::Range;
 
@@ -7,15 +7,15 @@ const WIDTH: usize = 16;
 
 // 每列的四个分量依次为 xx、yx、xy、yy。x、y 分别指两个切向方向。
 type Block = [[f64; WIDTH]; 4];
-type Planes<'a> = [&'a [f64]; 4];
+pub(in crate::tangential) type Planes<'a> = [&'a [f64]; 4];
 
 struct SourceRow {
     offset: usize,       // 影响系数矩阵中的行偏移
     end: usize,          // 最右侧源列的后一列
-    range: Range<usize>, // 完整 dp 场中的下标范围
+    range: Range<usize>, // 完整 dp 或 p 场中的下标范围
 }
 
-/// 一次 Sweep 的临时量。扫描某行时，propagate 只改写本行，故其他行可一次为多列
+/// 一次 Sweep 的临时量。扫描某行时，两种算法都只改写本行，故其他行可一次为多列
 /// 计算贡献。本行仍逐目标即时求和，更新面力、状态和传播的时机均不变。
 pub(in crate::tangential) struct RollingRows<'a> {
     kernel: &'a Kernel<'a>,
@@ -31,6 +31,14 @@ pub(in crate::tangential) struct RollingRows<'a> {
 
 impl<'a> RollingRows<'a> {
     pub(in crate::tangential) fn new(kernel: &'a Kernel<'a>, reverse: bool) -> Option<Self> {
+        Self::with_planes(kernel, reverse, kernel.rolling_planes())
+    }
+
+    pub(in crate::tangential) fn with_planes(
+        kernel: &'a Kernel<'a>,
+        reverse: bool,
+        planes: Planes<'a>,
+    ) -> Option<Self> {
         // 单行或窄接触区继续逐目标求和。只有一行时也没有其他行的贡献可复用。
         let mx = kernel.mx;
         let count = kernel.rows.iter().filter(|r| !r.is_empty()).count();
@@ -38,7 +46,6 @@ impl<'a> RollingRows<'a> {
             return None;
         }
         let m = kernel.matrix;
-        let planes = [m.block(1, 1), m.block(2, 1), m.block(1, 2), m.block(2, 2)];
         let sources = kernel
             .rows
             .iter()

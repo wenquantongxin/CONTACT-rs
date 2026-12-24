@@ -133,10 +133,10 @@ fn rolling_checks_direction_tail_coupling_and_limits() {
         assert_eq!(solve_steady_rolling(&p), Err(InvalidRollingDirection));
     }
     p.chi = PI;
-    assert_eq!(solve_steady_rolling(&p), Err(TrailingEdgeContact));
+    assert!(solve_steady_rolling(&p).unwrap().converged);
     p.chi = 0.0;
     p.in_contact = &[false, false, false, true, true, false];
-    assert_eq!(solve_steady_rolling(&p), Err(TrailingEdgeContact));
+    assert!(solve_steady_rolling(&p).unwrap().converged);
     p.in_contact = &[false, true, false, false, true, false];
     let coupled = matrix(3, 2, 0.0, 0.0, 0.1);
     assert_eq!(
@@ -389,7 +389,7 @@ fn blocked_displacements_match_ordered_sums_as_the_row_changes() {
         let my = 7;
         let m = matrix(mx + 3, my + 1, 0., 0., 0.);
         let mask: Vec<_> = (0..mx * my)
-            .map(|i| i / mx != 2 && i % mx != 5 && i % mx != 6)
+            .map(|i| i / mx != 2 && (i / mx == 3 || (i % mx != 5 && i % mx != 6)))
             .collect();
         let pn = vec![1.; mx * my];
         let mut p = rolling(&m, &pn, &mask);
@@ -397,34 +397,205 @@ fn blocked_displacements_match_ordered_sums_as_the_row_changes() {
         p.grid.my = my;
         let k = Kernel::new(&ContactData::from(&p)).unwrap();
         for reverse in [false, true] {
-            let mut rows = RollingRows::new(&k, reverse).unwrap();
-            let mut order: Vec<_> = k.sites.iter().collect();
-            if reverse {
-                for line in order.chunk_by_mut(|a, b| a.index / mx == b.index / mx) {
-                    line.reverse();
+            p.chi = if reverse { PI } else { 0. };
+            let mut slot = None;
+            let csv = convex::ConvexMatrix::prepare(&mut slot, &p).unwrap();
+            for (convex, planes) in [(false, k.rolling_planes()), (true, csv)] {
+                let mut rows = RollingRows::with_planes(&k, reverse, planes).unwrap();
+                let mut order: Vec<_> = k.sites.iter().collect();
+                if reverse && convex {
+                    order.reverse();
+                } else if reverse {
+                    for line in order.chunk_by_mut(|a, b| a.index / mx == b.index / mx) {
+                        line.reverse();
+                    }
                 }
-            }
-            let mut dp: Vec<_> = (0..mx * my)
-                .map(|i| [(i as f64 * 0.4).cos(), (i as f64 * 0.7).sin()])
-                .collect();
-            for _ in 0..3 {
-                for site in &order {
-                    assert_eq!(
-                        rows.displacement(site, &dp).map(f64::to_bits),
-                        k.difference_displacement(site, &dp).map(f64::to_bits)
-                    );
-                    // 模拟改变当前行中的自身和前驱，迫使下一目标读到最新值。
-                    dp[site.index][0] += 0.17;
-                    let prev = if reverse {
-                        site.index + 1
-                    } else {
-                        site.index.saturating_sub(1)
-                    };
-                    if prev / mx == site.index / mx {
-                        dp[prev][1] -= 0.19;
+                let mut dp: Vec<_> = (0..mx * my)
+                    .map(|i| [(i as f64 * 0.4).cos(), (i as f64 * 0.7).sin()])
+                    .collect();
+                for _ in 0..3 {
+                    for site in &order {
+                        assert_eq!(
+                            rows.displacement(site, &dp).map(f64::to_bits),
+                            k.rolling_displacement(site, &dp, planes).map(f64::to_bits)
+                        );
+                        // 模拟改变当前行中的自身和前驱，迫使下一目标读到最新值。
+                        dp[site.index][0] += 0.17;
+                        let prev = if reverse {
+                            site.index + 1
+                        } else {
+                            site.index.saturating_sub(1)
+                        };
+                        if prev / mx == site.index / mx {
+                            dp[prev][1] -= 0.19;
+                        }
                     }
                 }
             }
         }
     }
+}
+
+fn convex_gs(omega: f64) -> RollingAlgorithm {
+    RollingAlgorithm::ConvexGs {
+        omegah: omega,
+        omegas: omega,
+    }
+}
+
+#[test]
+fn reverse_convex_scan_is_a_point_reflection_including_row_order() {
+    let m = matrix(7, 5, 0., 0., 0.);
+    let mut pn: Vec<_> = (0..35).map(|i| 1.0 + 0.2 * (i % 9) as f64).collect();
+    pn[5] = 0.;
+    pn[16] = 0.;
+    let mut mask: Vec<_> = pn.iter().map(|&v| v > 0.).collect();
+    // 只做一轮，避免迭代收敛掩盖行序错误。两种方向均有尾缘接触。
+    let scan = |pn: &[f64], mask: &[bool], chi: f64, sign: f64| {
+        let mut p = rolling(&m, pn, mask);
+        p.chi = chi;
+        p.creepage = Creepage {
+            cksi: 0.003 * sign,
+            ceta: -0.002 * sign,
+            cphi: 0.001,
+        };
+        p.solver.maxgs = 1;
+        solve_steady_rolling_with_algorithm(&p, None, convex_gs(0.7), &mut GdStats::default())
+            .unwrap()
+    };
+    let a = scan(&pn, &mask, 0., 1.);
+    pn.reverse();
+    mask.reverse();
+    let b = scan(&pn, &mask, PI, -1.);
+    assert_eq!((a.inner_iterations, b.inner_iterations), (1, 1));
+    for i in 0..pn.len() {
+        let j = pn.len() - 1 - i;
+        assert_eq!(a.state[i], b.state[j]);
+        assert!((a.px[i] + b.px[j]).abs() < 1e-13);
+        assert!((a.py[i] + b.py[j]).abs() < 1e-13);
+    }
+}
+
+#[test]
+fn tail_uses_convex_threshold_and_counts_gd_once_even_in_reverse() {
+    for (n, omega) in [(25, 1.), (26, 0.5)] {
+        let m = matrix(n, 1, 0., 0., 0.);
+        let pn = vec![1.; n];
+        let mask = vec![true; n];
+        let mut p = rolling(&m, &pn, &mask);
+        p.creepage.cksi = 0.005;
+        for chi in [0., PI] {
+            p.chi = chi;
+            let mut stats = GdStats::default();
+            let expected =
+                solve_steady_rolling_with_algorithm(&p, None, convex_gs(omega), &mut stats)
+                    .unwrap();
+            assert_eq!(stats, GdStats::default());
+            let default = solve_steady_rolling(&p).unwrap();
+            let gd = solve_steady_rolling_with_algorithm(
+                &p,
+                None,
+                RollingAlgorithm::GdSteady(GdParams::default()),
+                &mut stats,
+            )
+            .unwrap();
+            assert_eq!((stats.calls, stats.unsupported, stats.fallbacks), (0, 1, 1));
+            for actual in [default, gd] {
+                assert_eq!(expected, actual);
+                for (a, b) in [
+                    (&expected.px, &actual.px),
+                    (&expected.py, &actual.py),
+                    (&expected.sx, &actual.sx),
+                    (&expected.sy, &actual.sy),
+                ] {
+                    assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn convex_skips_slip_on_scan_1001_but_retains_its_count_and_fields() {
+    let m = matrix(1, 1, 0., 0., 0.);
+    let mut p = rolling(&m, &[1.], &[true]);
+    p.creepage.cksi = -0.5;
+    p.creepage.ceta = -0.1;
+    let mut run = |maxgs| {
+        p.solver.maxgs = maxgs;
+        solve_steady_rolling_with_algorithm(&p, None, convex_gs(0.001), &mut GdStats::default())
+            .unwrap()
+    };
+    let before = run(1000);
+    let after = run(1001);
+    let last = after.history.last().unwrap();
+    assert_eq!((last.iteration, last.adhesion, last.slip), (1001, 0, 1));
+    assert!(before.err > last.difid);
+    assert_eq!(last.dif, 0.);
+    assert_eq!(
+        (before.px, before.py, before.sx, before.sy),
+        (after.px, after.py, after.sx, after.sy)
+    );
+}
+
+#[test]
+fn convex_checks_both_relaxation_parameters_and_the_original_kernel() {
+    let cs = matrix(3, 2, 0., 0., 0.);
+    let mut p = rolling(&cs, &[1.; 6], &[false, true, false, false, true, false]);
+    for bad in [-1., 0., f64::INFINITY, f64::NAN] {
+        for (omegah, omegas) in [(bad, 1.), (1., bad)] {
+            let alg = RollingAlgorithm::ConvexGs { omegah, omegas };
+            assert_eq!(
+                solve_steady_rolling_with_algorithm(&p, None, alg, &mut GdStats::default()),
+                Err(TangentialError::InvalidSolverParams)
+            );
+        }
+    }
+    let shifted = matrix(3, 2, 0.2, 0.1, 0.);
+    let inverse = crate::influence::fft_preconditioner(&cs, p.shear_modulus).unwrap();
+    for influence in [&shifted, &inverse] {
+        p.influence = influence;
+        assert_eq!(
+            solve_steady_rolling_with_algorithm(&p, None, convex_gs(1.), &mut GdStats::default()),
+            Err(TangentialError::InfluenceNotPlain)
+        );
+        let tail = SteadyRollingProblem {
+            in_contact: &[true; 6],
+            ..p
+        };
+        assert_eq!(
+            solve_steady_rolling(&tail),
+            Err(TangentialError::InfluenceNotPlain)
+        );
+    }
+}
+
+#[test]
+fn coupling_error_precedes_convex_kernel_check() {
+    let coupled = matrix(3, 2, 0., 0., 0.1);
+    let mut p = rolling(
+        &coupled,
+        &[1.; 6],
+        &[false, true, false, false, true, false],
+    );
+    let check = |problem: &SteadyRollingProblem<'_>, algorithm| {
+        assert_eq!(
+            solve_steady_rolling_with_algorithm(problem, None, algorithm, &mut GdStats::default()),
+            Err(TangentialError::CouplingNotSupported)
+        );
+    };
+    // 有尾缘护带时显式指定 G = 2，去掉护带后由两种算法自动转用 ConvexGS。
+    check(&p, convex_gs(1.));
+    p.in_contact = &[true; 6];
+    check(&p, RollingAlgorithm::SteadyGs);
+    check(&p, RollingAlgorithm::GdSteady(GdParams::default()));
+    // 空接触集仍先检查耦合，未耦合时不构造 csv。
+    p.in_contact = &[false; 6];
+    check(&p, convex_gs(1.));
+    let shifted = matrix(3, 2, 0.2, 0.1, 0.);
+    p.influence = &shifted;
+    assert_eq!(
+        solve_steady_rolling_with_algorithm(&p, None, convex_gs(1.), &mut GdStats::default()),
+        Ok(TangentialSolution::empty(6))
+    );
 }

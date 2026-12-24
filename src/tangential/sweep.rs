@@ -244,8 +244,21 @@ impl Sweep {
             fields.traction[j] = work.p[site.index];
             fields.state[j] = work.state[site.index];
         }
+        Stop::after_sweeps(dif, difid, first, iteration, params.maxgs)
+    }
+}
+
+impl Stop {
+    // cnvxgs、stdygs 共用的收敛率与退出标志（m_solvpt.f90:2280–2300,2705–2735）。
+    pub(super) fn after_sweeps(
+        dif: f64,
+        difid: f64,
+        first: f64,
+        iteration: usize,
+        maxgs: usize,
+    ) -> Self {
         let mut info = 0;
-        if iteration >= params.maxgs {
+        if iteration >= maxgs {
             let conv = if dif * first != 0.0 && iteration > 1 {
                 ((dif / first).ln() / (iteration - 1) as f64).exp()
             } else {

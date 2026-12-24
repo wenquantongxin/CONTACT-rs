@@ -7,7 +7,7 @@ use crate::normal::{
     solve_with_workspace, NormalError, NormalProblem, NormalSolution, NormalWorkspace,
     SubPatchInteraction,
 };
-use crate::tangential::{GdFft, GdStats, RollingAlgorithm};
+use crate::tangential::{GdStats, RollingAlgorithm, RollingWorkspace};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -59,10 +59,11 @@ pub struct WorkspaceStats {
 /// 可跨给定位姿和单斑求解复用的工作区。每个并行任务应独占一个工作区。
 ///
 /// 按最近使用顺序保留网格。网格、组合材料相同才复用影响矩阵、逆核和频谱。
+/// ConvexGS 的平移系数按需构造，每个网格只保留最近一次所用滚动角的系数。
 /// 等材弹性下切向不反作用于法向，纯速度扰动可复用完全相同的法向解。
 /// 从不继承上一轮的切向解或共轭方向。默认保留两种网格，每种保留一个法向解。
 pub struct ContactWorkspace {
-    /// 稳态切向算法。默认为 SteadyGS，切换算法不改变法向解。
+    /// 稳态切向算法。默认为 SteadyGS，尾缘接触时采用 ConvexGS。切换算法不改变法向解。
     pub algorithm: RollingAlgorithm,
     capacity: usize,
     normals: usize,
@@ -159,7 +160,7 @@ impl ContactWorkspace {
                     work: NormalWorkspace::default(),
                     solutions: VecDeque::new(),
                 },
-                gd: None,
+                rolling: RollingWorkspace::default(),
                 energy: None,
             }));
             self.stats.matrix_builds += 1;
@@ -182,7 +183,7 @@ struct GridKey {
 pub(super) struct GridWorkspace {
     pub elastic: Arc<InfluenceMatrix>,
     pub normal: NormalCache,
-    pub gd: Option<GdFft>,
+    pub rolling: RollingWorkspace,
     pub energy: Option<Energy>,
 }
 

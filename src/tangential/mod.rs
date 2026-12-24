@@ -1,16 +1,17 @@
-//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS 或 GDsteady）切向接触问题。采用常数库仑摩擦，
-//! 对应 `m_stang.f90:369–517` 的 TANG 循环、`m_solvpt.f90:1342–1943,2326–2755` 和 `gdsteady.f90`。
+//! 给定法向解的平移（TangCG）与稳态滚动（SteadyGS、ConvexGS 或 GDsteady）切向接触问题。采用常数库仑摩擦，
+//! 对应 `m_stang.f90:369–517` 的 TANG 循环、`m_solvpt.f90:1342–2755` 和 `gdsteady.f90`。
 
 use crate::influence::{Convolution, InfluenceMatrix};
 use crate::normal::{Preconditioner, UniformGrid};
 use std::fmt;
 
 mod cg;
+mod convex;
 mod element;
 mod gd;
 mod gd_fft;
 pub use gd::{GdParams, GdProjection, GdStats, RollingAlgorithm};
-pub(crate) use gd_fft::GdFft;
+use gd_fft::GdFft;
 mod operators;
 mod rolling;
 mod spectral;
@@ -19,7 +20,7 @@ pub use rolling::{
     solve_steady_rolling, solve_steady_rolling_from, solve_steady_rolling_with_algorithm, Creepage,
     SteadyRollingInitial, SteadyRollingProblem, SteadyRollingSolverParams,
 };
-pub(crate) use rolling::{steady_rolling_algorithm, RollingRhs};
+pub(crate) use rolling::{steady_rolling_algorithm, RollingChoice, RollingRhs, RollingWorkspace};
 mod solve;
 pub use solve::solve_shift;
 
@@ -102,7 +103,8 @@ pub enum ElementState {
     Slip,
 }
 
-/// 一次 TangCG、GDsteady 迭代或 SteadyGS 扫描结束后的统计量（`m_solvpt.f90:1813–1823,2638–2669`）。
+/// 一次 TangCG、GDsteady 迭代或 ConvexGS、SteadyGS 扫描结束后的统计量
+/// （`m_solvpt.f90:1813–1823,2240–2300,2638–2669`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TangentialIteration {
     /// 从 1 起的 TANG 轮次。
@@ -173,8 +175,8 @@ pub enum TangentialError {
     InvalidInitialState,
     /// 自身项的切向交叉系数超过允许阈值。
     NonDiagonalSelfTerm,
-    /// 稳态滚动的尾缘列含有接触单元（`m_stang.f90:179–184`）。
-    TrailingEdgeContact,
+    /// ConvexGS 要求未平移、无耦合的弹性核（`m_visc.f90:205–360`）。
+    InfluenceNotPlain,
     /// 稳态滚动方向超出 0 或 π 附近允许的范围（`m_sdis.f90:160–174`）。
     InvalidRollingDirection,
     /// 稳态滚动要求两体材料相同，切向与法向不耦合（`m_stang.f90:829–928`）。
@@ -195,7 +197,7 @@ impl fmt::Display for TangentialError {
             Self::InvalidFriction => "库仑摩擦系数须为正",
             Self::InvalidInitialState => "初始切向划分与法向解不一致",
             Self::InvalidPressure => "接触区内的法向压力须为正",
-            Self::TrailingEdgeContact => "SteadyGS 要求尾缘列全部位于接触区外",
+            Self::InfluenceNotPlain => "ConvexGS 要求未平移、无耦合的弹性影响系数",
             Self::InvalidRollingDirection => "滚动方向须与 0 或 π 相差小于 0.01 rad",
             Self::CouplingNotSupported => "稳态滚动要求法向与切向的耦合系数为零",
             Self::NonDiagonalSelfTerm => "自身项的切向非对角分量超过阈值",

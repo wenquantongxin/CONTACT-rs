@@ -103,7 +103,7 @@ pub struct PatchProblem<'a> {
     pub fstat: f64,
     /// 动摩擦系数，须等于静摩擦系数（contact_addon.f90:1825–1829）。
     pub fkin: f64,
-    /// NormCG 与 SteadyGS 的内迭代上限（m_hierarch_data.f90:1781）。
+    /// 法、切向内迭代上限（m_hierarch_data.f90:1781）。
     pub maxgs: usize,
     /// 外层切向迭代上限（m_hierarch_data.f90:1782）。
     pub maxin: usize,
@@ -203,7 +203,7 @@ pub enum PatchError {
     Influence(InfluenceError),
     /// 法向求解失败。
     Normal(NormalError),
-    /// 切向求解失败，包括 SteadyGS 尾缘缺少护带。
+    /// 切向求解失败。
     Tangential(TangentialError),
 }
 impl std::fmt::Display for PatchError {
@@ -349,10 +349,9 @@ mod tests {
             control: NormalControl::Force(1000.),
             ..p
         };
-        assert_eq!(
-            solve_patch(&force).unwrap_err(),
-            PatchError::Tangential(TangentialError::TrailingEdgeContact)
-        );
+        let single = solve_patch(&force).unwrap();
+        assert_eq!(single.counts.edge_contacts, 1);
+        assert!((single.contact_forces[0] - 1000.).abs() < 1e-9);
         for (mx, my, scale) in [(0, 1, 1.), (usize::MAX, 2, 1.), (1, 1, f64::INFINITY)] {
             let potential = PotentialContact::Hertz {
                 geometry: HertzGeometry::SemiAxes { aa: 2., bb: 1. },

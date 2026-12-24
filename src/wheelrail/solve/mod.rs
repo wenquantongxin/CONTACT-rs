@@ -30,7 +30,7 @@ pub struct Module1Params {
     pub fstat: f64,
     /// 动摩擦系数，本路径与静摩擦系数相同。
     pub fkin: f64,
-    /// 每次 NormCG 或 SteadyGS 的迭代上限。
+    /// 每次法向或切向求解的内迭代上限。
     pub maxgs: usize,
     /// 外层切向迭代上限。
     pub maxin: usize,
@@ -40,7 +40,7 @@ pub struct Module1Params {
     pub maxout: usize,
     /// 求解相对容差，同时用于高度收敛判据。
     pub eps: f64,
-    /// 几何阶段的相对滚动步长，SteadyGS 在求解前将实际步长置为 dx。
+    /// 几何阶段的相对滚动步长，稳态求解前将实际步长置为 dx。
     pub dqrel: f64,
 }
 impl Module1Params {

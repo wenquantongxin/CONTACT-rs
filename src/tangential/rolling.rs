@@ -1,3 +1,4 @@
+use super::convex::{ConvexMatrix, ConvexSweep};
 use super::operators::{validate, ContactData, Kernel};
 use super::solve::{check_outer, Fields};
 use super::sweep::{Direction, Sweep};
@@ -40,10 +41,10 @@ impl RollingRhs {
     }
 }
 
-/// 稳态滚动 SteadyGS、GDsteady 和外层 TANG 的迭代参数（`m_solvpt.f90:2450,2638–2640`）。
+/// 稳态滚动 SteadyGS、ConvexGS、GDsteady 和外层 TANG 的迭代参数（`m_solvpt.f90:1998–2300,2450,2638–2640`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SteadyRollingSolverParams {
-    /// 单次 SteadyGS 扫描或 GDsteady 迭代的次数上限。两者各自计数。
+    /// 单次调用的扫描或梯度迭代上限。各算法分别计数。
     pub maxgs: usize,
     /// 外层 TANG 轮数上限。
     pub maxin: usize,
@@ -101,15 +102,15 @@ pub struct SteadyRollingInitial<'a> {
 }
 
 /// 按滚动方向逐行扫描，求给定法向解的切向面力、相对滑移 ss/dq 和粘滑划分。
-/// 对应 `m_solvpt.f90:2326–2755,2779–3308` 的稳态弹性解及 `m_stang.f90:369–517` 的 TANG 循环。
-/// 尾缘须至少留一列外部单元。达到扫描上限时可从返回值读取近似解和收敛标志。
+/// 对应 `m_solvpt.f90:1947–2755,2779–3308` 的稳态弹性解及 `m_stang.f90:369–517` 的 TANG 循环。
+/// 默认使用 SteadyGS，尾缘接触时改用 ConvexGS。达到扫描上限时可从返回值读取近似解和收敛标志。
 pub fn solve_steady_rolling(
     p: &SteadyRollingProblem<'_>,
 ) -> Result<TangentialSolution, TangentialError> {
     Ok(steady_rolling_with_work(p, None)?.0)
 }
 
-/// 在给定粘滑划分和面力上继续 SteadyGS 扫描（m_stang.f90:332–333、m_solvpt.f90:2402–2417）。
+/// 在给定粘滑划分和面力上继续稳态滚动扫描（m_stang.f90:332–333、m_solvpt.f90:2402–2417）。
 pub fn solve_steady_rolling_from(
     p: &SteadyRollingProblem<'_>,
     initial: &SteadyRollingInitial<'_>,
@@ -118,7 +119,7 @@ pub fn solve_steady_rolling_from(
 }
 
 /// 选择稳态求解算法，可提供初值。GDsteady 要求尾缘和前缘均有护带。
-/// 尾缘接触按既有接口报错，前缘接触或反向滚动直接使用 SteadyGS。
+/// 显式选择 ConvexGS 优先。其他算法遇尾缘接触改用 ConvexGS，否则 GDsteady 遇前缘接触或反向滚动改用 SteadyGS。
 /// 停滞时从当前面力和划分继续 SteadyGS，数值失败则从本轮入口初值重试。
 /// [`GdStats`] 在调用间累加，`history` 和 `inner_iterations` 只计入每轮最终采用的求解器。
 pub fn solve_steady_rolling_with_algorithm(
@@ -127,7 +128,14 @@ pub fn solve_steady_rolling_with_algorithm(
     algorithm: RollingAlgorithm,
     stats: &mut GdStats,
 ) -> Result<TangentialSolution, TangentialError> {
-    Ok(steady_rolling_algorithm(p, initial, algorithm, stats, &mut None)?.0)
+    Ok(steady_rolling_algorithm(
+        p,
+        initial,
+        algorithm,
+        stats,
+        &mut RollingWorkspace::default(),
+    )?
+    .0)
 }
 
 fn steady_rolling_with_work(
@@ -139,8 +147,56 @@ fn steady_rolling_with_work(
         initial,
         RollingAlgorithm::SteadyGs,
         &mut GdStats::default(),
-        &mut None,
+        &mut RollingWorkspace::default(),
     )
+}
+
+/// 只保留同一网格和材料的算子，每次求解重新装载面力与单元划分。
+#[derive(Default)]
+pub(crate) struct RollingWorkspace {
+    gd: Option<GdFft>,
+    csv: Option<ConvexMatrix>,
+}
+
+/// 主机求解和批设备分派共用的选择（`m_stang.f90:128–184`）。
+pub(crate) struct RollingChoice {
+    dir: Direction,
+    pub algorithm: RollingAlgorithm,
+}
+
+impl RollingChoice {
+    // 调用方已检查网格。显式 G=2 优先，尾缘接触优先于 GDsteady 的其他限制。
+    pub fn new(
+        p: &SteadyRollingProblem<'_>,
+        requested: RollingAlgorithm,
+    ) -> Result<Self, TangentialError> {
+        use RollingAlgorithm::*;
+        let dir = Direction::from_angle(p.chi)?;
+        let touches = |col: usize| p.in_contact.chunks_exact(p.grid.mx).any(|row| row[col]);
+        let algorithm = match requested {
+            ConvexGs { omegah, omegas } => {
+                if [omegah, omegas].iter().any(|v| !v.is_finite() || *v <= 0.) {
+                    return Err(TangentialError::InvalidSolverParams);
+                }
+                requested
+            }
+            _ if touches(dir.tail(p.grid.mx)) => {
+                let ncon = p.in_contact.iter().filter(|&&v| v).count();
+                let omega = if ncon <= 25 { 1. } else { 0.5 };
+                ConvexGs {
+                    omegah: omega,
+                    omegas: omega,
+                }
+            }
+            GdSteady(_) if dir != Direction::Forward || touches(p.grid.mx - 1) => SteadyGs,
+            _ => requested,
+        };
+        Ok(Self { dir, algorithm })
+    }
+
+    pub fn uses_convex(&self) -> bool {
+        matches!(self.algorithm, RollingAlgorithm::ConvexGs { .. })
+    }
 }
 
 pub(crate) fn steady_rolling_algorithm(
@@ -148,7 +204,7 @@ pub(crate) fn steady_rolling_algorithm(
     initial: Option<&SteadyRollingInitial<'_>>,
     algorithm: RollingAlgorithm,
     stats: &mut GdStats,
-    fft: &mut Option<GdFft>,
+    work: &mut RollingWorkspace,
 ) -> Result<(TangentialSolution, f64), TangentialError> {
     if let RollingAlgorithm::GdSteady(gd) = algorithm {
         gd.validate()?;
@@ -179,11 +235,10 @@ pub(crate) fn steady_rolling_algorithm(
             return Err(TangentialError::InvalidInitialState);
         }
     }
-    let dir = Direction::from_angle(p.chi)?;
-    let tail = dir.tail(p.grid.mx);
-    if p.in_contact.chunks_exact(p.grid.mx).any(|row| row[tail]) {
-        return Err(TangentialError::TrailingEdgeContact);
-    }
+    let choice = RollingChoice::new(p, algorithm)?;
+    let dir = choice.dir;
+    let mut sol = TangentialSolution::empty(p.in_contact.len());
+    let empty = !p.in_contact.iter().any(|&c| c);
     let mut cross = p
         .influence
         .block(1, 3)
@@ -195,8 +250,14 @@ pub(crate) fn steady_rolling_algorithm(
     if cross.any(|&v| v != 0.0) {
         return Err(TangentialError::CouplingNotSupported);
     }
-    let mut sol = TangentialSolution::empty(p.in_contact.len());
-    if !p.in_contact.iter().any(|&c| c) {
+    let convex_data = match choice.algorithm {
+        RollingAlgorithm::ConvexGs { omegah, omegas } if !empty => {
+            let planes = ConvexMatrix::prepare(&mut work.csv, p)?;
+            Some(([omegah, omegas], planes))
+        }
+        _ => None,
+    };
+    if empty {
         return Ok((sol, 0.));
     }
     let kernel = Kernel::new(&data)?;
@@ -209,33 +270,28 @@ pub(crate) fn steady_rolling_algorithm(
             fields.traction[j] = [v.px[i], v.py[i]];
         }
     }
-    let mut gradient = match algorithm {
-        RollingAlgorithm::SteadyGs => None,
-        RollingAlgorithm::GdSteady(gd) => {
-            if dir != Direction::Forward
-                || p.in_contact
-                    .chunks_exact(p.grid.mx)
-                    .any(|row| row[p.grid.mx - 1])
-            {
-                stats.unsupported += 1;
-                stats.fallbacks += 1;
-                None
-            } else {
-                let work = if gd.convolution == Convolution::Fft {
-                    GdFft::prepare(fft, p, &kernel)?;
-                    fft.as_mut()
-                } else {
-                    None
-                };
-                Some(Gradient {
-                    problem: p,
-                    kernel: &kernel,
-                    params: gd,
-                    stats,
-                    fft: work,
-                })
-            }
+    let convex =
+        convex_data.map(|(omega, planes)| ConvexSweep::new(p, &kernel, dir, omega, planes));
+    let mut gradient = if let RollingAlgorithm::GdSteady(gd) = choice.algorithm {
+        let fft = if gd.convolution == Convolution::Fft {
+            GdFft::prepare(&mut work.gd, p, &kernel)?;
+            work.gd.as_mut()
+        } else {
+            None
+        };
+        Some(Gradient {
+            problem: p,
+            kernel: &kernel,
+            params: gd,
+            stats,
+            fft,
+        })
+    } else {
+        if matches!(algorithm, RollingAlgorithm::GdSteady(_)) {
+            stats.unsupported += 1;
+            stats.fallbacks += 1;
         }
+        None
     };
     let mut sweep = None;
     let mut diverged = false;
@@ -244,11 +300,15 @@ pub(crate) fn steady_rolling_algorithm(
             .as_mut()
             .and_then(|g| g.run(&mut fields, call, &mut sol.history));
         let used_gd = gd_stop.is_some();
-        let stop = gd_stop.unwrap_or_else(|| {
+        let stop = if let Some(convex) = &convex {
+            convex.run(&kernel, &mut fields, params, call, &mut sol.history)
+        } else if let Some(stop) = gd_stop {
+            stop
+        } else {
             sweep
                 .get_or_insert_with(|| Sweep::new(p, &kernel, dir))
                 .run(&kernel, &mut fields, params, call, &mut sol.history)
-        });
+        };
         diverged |= stop.info == 3;
         let ready = check_outer(
             &kernel,

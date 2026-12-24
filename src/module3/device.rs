@@ -1,6 +1,7 @@
 //! 把斑的法向、切向求解交给主机之外的设备，并在一次调用内把一组车轮的问题成批交出。
 //!
 //! 设备只见冷启动、无子斑耦合的问题：法向从零压力开始，切向从零面力、全黏着开始。
+//! 显式指定 ConvexGS 或尾缘接触时，切向问题留在主机上，法向问题照常交出。
 //! 它可以把其中的某个问题留给主机，那个问题随后照常在主机上求解。设备求出的法向解不进主机的
 //! 法向解缓存：两处的解可能不逐位相同，不能互相顶替。
 use super::{workspace::ContactWorkspace, Creepage, NormalControl, UniformGrid};
@@ -9,8 +10,8 @@ use crate::normal::{
     solve_normal, InitialState, NormalError, NormalProblem, NormalSolution, SolverParams,
 };
 use crate::tangential::{
-    steady_rolling_algorithm, ElementState, GdStats, RollingAlgorithm, SteadyRollingProblem,
-    SteadyRollingSolverParams, TangentialError, TangentialSolution,
+    steady_rolling_algorithm, ElementState, GdStats, RollingAlgorithm, RollingWorkspace,
+    SteadyRollingProblem, SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
 use std::borrow::BorrowMut;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -139,7 +140,7 @@ impl BatchDevice for HostDevice {
                     None,
                     self.algorithm,
                     &mut GdStats::default(),
-                    &mut None,
+                    &mut RollingWorkspace::default(),
                 ))
             })
             .collect()

@@ -4,8 +4,8 @@ use crate::normal::{
     SolverParams, SubPatchInteraction,
 };
 use crate::tangential::{
-    steady_rolling_algorithm, ElementState, SteadyRollingInitial, SteadyRollingProblem,
-    SteadyRollingSolverParams,
+    steady_rolling_algorithm, ElementState, RollingChoice, SteadyRollingInitial,
+    SteadyRollingProblem, SteadyRollingSolverParams,
 };
 use std::sync::Arc;
 
@@ -105,11 +105,11 @@ impl Seed {
 
 /// 以 CONTACT 的冷启动方式求解一个给定力或压入量的平面接触斑
 /// （m_scontc.f90:37–200、356–552，m_sdis.f90:643–711、818–1007）。
+/// 尾缘列有接触时转用 ConvexGS（`m_stang.f90:131–217`），边界接触数见 `SolverCounts::edge_contacts`。
 ///
 /// # 错误
 ///
 /// 给定法向力和 Hertz 压入量须为有限正数。显式网格可指定使两体分离的压入量。
-/// 尾缘列有接触时返回 [`TangentialError::TrailingEdgeContact`]（m_stang.f90:131–217）。
 pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
     solve_patch_with_workspace(p, &mut ContactWorkspace::new(1, 0))
 }
@@ -261,6 +261,14 @@ pub(crate) fn solve_grid<'w>(
         chi: motion.chi,
         solver: s.solver,
     };
+    // 法向解确定后才知道尾缘是否有接触。ConvexGS 始终在主机上运行。
+    let batch = if batch.is_some()
+        && (contact == 0 || RollingChoice::new(&roll, algorithm)?.uses_convex())
+    {
+        None
+    } else {
+        batch
+    };
     let on_device = batch.and_then(|end| {
         end.tangential(TangentialRequest {
             grid,
@@ -288,7 +296,7 @@ pub(crate) fn solve_grid<'w>(
             }),
             algorithm,
             &mut stats.gd,
-            &mut entry.gd,
+            &mut entry.rolling,
         )?,
     };
     stats.tangential_unconverged += usize::from(!t.converged);
@@ -305,6 +313,7 @@ pub(crate) fn solve_grid<'w>(
         adhesion: contact - slip,
         slip,
         gs_iterations: t.inner_iterations,
+        edge_contacts: counts::edge_contacts(grid, &n.in_contact),
     };
     let sums = output::integrate(&mesh, s, &n, &t);
     Ok(SolvedGrid {
@@ -364,19 +373,7 @@ impl SolvedGrid<'_> {
     }
 
     pub fn edge_contacts(&self) -> usize {
-        let g = self.mesh.grid;
-        self.normal
-            .in_contact
-            .iter()
-            .enumerate()
-            .filter(|&(i, &inside)| {
-                inside
-                    && (i % g.mx == 0
-                        || i % g.mx + 1 == g.mx
-                        || i / g.mx == 0
-                        || i / g.mx + 1 == g.my)
-            })
-            .count()
+        self.counts.edge_contacts
     }
 
     pub fn into_patch(self) -> Result<PatchResult, PatchError> {

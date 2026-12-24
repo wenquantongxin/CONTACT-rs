@@ -16,11 +16,18 @@ mod search;
 /// 稳态滚动的内层求解器。仅显式选择 GDsteady 时才启用实验算法。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RollingAlgorithm {
-    /// 按行逐单元的 SteadyGS。
+    /// 按行逐单元的 SteadyGS。尾缘有接触时使用 ConvexGS。
     #[default]
     SteadyGs,
-    /// 全场梯度下降。反向、前缘列有接触，或算法停滞时转用 SteadyGS。
+    /// 全场梯度下降。尾缘有接触时用 ConvexGS，否则反向、前缘接触或停滞时转用 SteadyGS。
     GdSteady(GdParams),
+    /// 全程使用 ConvexGS（G = 2，`m_stang.f90:128–184`）。两个松弛参数均须为有限正数。
+    ConvexGs {
+        /// 粘着单元松弛系数。
+        omegah: f64,
+        /// 滑移单元松弛系数。
+        omegas: f64,
+    },
 }
 
 /// GDsteady 的行投影方法（gdsteady.f90 的 project_searchdir）。
@@ -130,9 +137,9 @@ pub struct GdStats {
     pub line_trials: usize,
     /// β 过小后单步切换 E_down 的次数。
     pub down_steps: usize,
-    /// 转入 SteadyGS 的总次数，包含不适用、停滞及数值失败。
+    /// 转入其他求解器的总次数，包含不适用、停滞及数值失败。
     pub fallbacks: usize,
-    /// 因反向滚动或前缘有接触而直接选 SteadyGS 的次数。
+    /// 因反向滚动、前缘或尾缘有接触而直接转入其他求解器的次数。
     pub unsupported: usize,
     /// 因划分不稳定、发散或残差停滞回退的次数。
     pub stagnations: usize,

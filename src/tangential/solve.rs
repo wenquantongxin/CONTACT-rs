@@ -21,7 +21,7 @@ impl Fields {
     }
 }
 
-// T5 改变集合时先返回。SteadyGS 达到扫描上限时，仍须执行 T7，再结束本轮（m_stang.f90:511）。
+// T5 改变集合时先返回。滚动求解达到扫描上限时，仍须执行 T7，再结束本轮（m_stang.f90:511）。
 pub(super) fn check_outer(
     kernel: &Kernel<'_>,
     fields: &mut Fields,

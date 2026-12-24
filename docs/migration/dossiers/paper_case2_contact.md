@@ -100,4 +100,4 @@ CONTACT-rs 现在能给出论文算例 2 中 CONTACT 一侧的三种计算：
 - **蠕滑率的符号约定**：RE 79 导出的蠕滑率与 SIMPACK 传给 CONTACT 的蠕滑率各用哪种约定（L-052）；
 - **材料常数的组合**（L-051）：两条路径按二进制的运算次序组合 G、ν；论文所用的 G = 82031.25、ν = 0.28 组合后不变。
 
-Hertz 模式的 scale 须取得足够大，使尾缘留出护带（L-050）。复现结果见 SIMPACK_COUPLING.md 8.7 节。
+Hertz 模式的 scale 取得足够大时，接触区不触及网格边界；触及尾缘时改用 ConvexGS（L-050），`SolverCounts::edge_contacts` 给出边界上的接触单元数。复现结果见 SIMPACK_COUPLING.md 8.7 节。

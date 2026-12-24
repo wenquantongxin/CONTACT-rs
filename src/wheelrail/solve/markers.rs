@@ -30,7 +30,7 @@ pub struct MarkerSettings {
     pub ds: f64,
     /// 求解相对容差。
     pub eps: f64,
-    /// 每次 NormCG 或 SteadyGS 的迭代上限。
+    /// 每次法向或切向求解的内迭代上限。
     pub maxgs: usize,
     /// 外层切向迭代上限。
     pub maxin: usize,

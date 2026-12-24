@@ -13,12 +13,12 @@ Version 0.1 contains the single-patch solvers and the wheel–rail module listed
 | Hertz theory | 3D Hertzian solution for given curvatures, ellipticity or semi-axes; elliptic integrals | Fortran library; mpmath |
 | Influence coefficients | Elastic half-space, piecewise-constant elements | Fortran library; mpmath quadrature |
 | Normal contact | NormCG with FFT preconditioner; initial contact estimate (eldiv0) | Fortran library |
-| Tangential contact | Shift problems (TangCG); steady rolling (SteadyGS) in 2D and 3D | Fortran library; Kalker's coefficients |
+| Tangential contact | Shift problems (TangCG); steady rolling in 2D and 3D (SteadyGS, and ConvexGS where the contact reaches the trailing edge of the grid) | Fortran library; Kalker's coefficients |
 | FFT convolution | Self-written FFT for the influence matrix products | Direct summation; Fortran library |
 | Single contact patch (module 3) | Explicit grid or Hertzian potential contact; prescribed force or penetration; forces, tractions, slip, areas, maximum tractions, wear quantities | Fortran library |
 | Wheel–rail contact (module 1) | SIMPACK profile files and splines; wheelset placement; contact search; planar contact patches including combined sub-patches; creepages; total forces; iteration on the wheelset height for a prescribed vertical force | Fortran library on 166 wheelset states; official Manchester benchmark outputs |
 
-Next to be ported: the ConvexGS tangential solver, continuation between cases, transient rolling, and prescribed tangential forces.
+Next to be ported: continuation between cases, transient rolling, and prescribed tangential forces.
 
 ## Beyond the ported core
 
@@ -44,7 +44,7 @@ Every kernel listed under “What is ported” has a specification, an independe
   - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
   - the final wheelset height agrees to 7.4e-13 mm;
   - all 42 cases of CONTACT's Manchester benchmark example (mbench_a22) reproduce the official reference output to print precision.
-- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 52 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
+- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 54 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
 
 The tests run on small data subsets in `tests/data`. The full reference data sets are regenerated with the scripts in `tools/fortran_ref`, which need a local build of the Fortran library.
 

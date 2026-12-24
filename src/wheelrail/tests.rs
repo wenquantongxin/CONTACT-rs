@@ -385,6 +385,10 @@ fn position_loads_match_full_output_for_left_and_merged_right_patch() {
         assert_eq!(compact.patches.len(), 1);
         assert_eq!(full.patches[0].counts, compact.patches[0].counts);
         assert_eq!(
+            compact.patches[0].edge_contacts,
+            full.patches[0].counts.edge_contacts
+        );
+        assert_eq!(
             full.patches[0].contact_forces.map(f64::to_bits),
             compact.patches[0].contact_forces.map(f64::to_bits)
         );

@@ -887,15 +887,17 @@ fn t_r4_carter_and_kalker() {
 fn t_r5_error_paths() {
     let d = load();
     let find = |name: &str| d.cases.iter().find(|c| c.name == name).expect("算例");
-    // G1：接触区触及尾缘列，Fortran 改用 ConvexGS
+    // G1：接触区触及尾缘列，与 Fortran 一样改用 ConvexGS（规格 convexgs.md）
     let c = find("G1_guard");
     let p = &d.problems[&c.problem];
     let cf = influence(p);
     let (pn, con) = rust_normal(p, c, &cf, 1e-8);
-    assert_eq!(
-        solve_steady_rolling(&problem(p, c, &cf, &pn, &con, 1e-8)).unwrap_err(),
-        TangentialError::TrailingEdgeContact
-    );
+    let sol = solve(p, c, &cf, &pn, &con, 1e-8);
+    let res = &d.results[&key(&c.name, "r1")];
+    let mut errs = Vec::new();
+    check_forces("G1_guard/r1", p, c, res, &sol, &con, &mut errs);
+    assert!(res.convexgs && errs.is_empty(), "{}", errs.join("\n"));
+    assert_eq!(counts(&sol), (res.nadh, res.nslip));
     // χ 不在 0 或 π 附近
     let c = find("C2_carter064");
     let p = &d.problems[&c.problem];

@@ -124,7 +124,7 @@ pub(super) struct Kernel<'a> {
     pub self_terms: Pair,
     pub fft: Option<ShiftFft>,
     matrix: &'a InfluenceMatrix,
-    center: usize,
+    pub(super) center: usize,
     inverse_modulus: f64,
 }
 
@@ -276,11 +276,23 @@ impl<'a> Kernel<'a> {
     // 滚动的 AijPj（m_aijpj.f90:157–201,235–237）。两个输出分量各自按 jy、l、jx 累加；
     // dp 取自完整网格，尾缘外的单元也可能有非零面力差。
     pub fn difference_displacement(&self, target: &Site, dp: &[Pair]) -> Pair {
+        self.rolling_displacement(target, dp, self.rolling_planes())
+    }
+
+    pub fn rolling_planes(&self) -> Planes<'a> {
         let m = self.matrix;
-        let planes = [
-            (m.block(1, 1), m.block(2, 1)),
-            (m.block(1, 2), m.block(2, 2)),
-        ];
+        [m.block(1, 1), m.block(2, 1), m.block(1, 2), m.block(2, 2)]
+    }
+
+    // SteadyGS 用 cs 和 dp，ConvexGS 用 csv 和 p。两套系数的尺寸和布局相同。
+    pub fn rolling_displacement(
+        &self,
+        target: &Site,
+        field: &[Pair],
+        [xx, yx, xy, yy]: Planes<'_>,
+    ) -> Pair {
+        let m = self.matrix;
+        let planes = [(xx, yx), (xy, yy)];
         let mut total = [0.0; 2];
         for (jy, row) in self.rows.iter().enumerate() {
             if row.is_empty() {
@@ -289,7 +301,7 @@ impl<'a> Kernel<'a> {
             let base = self.center + target.offset - jy * (2 * m.mx());
             let end = base - row.start + 1;
             let coeffs = end - row.len()..end;
-            let values = &dp[jy * self.mx + row.start..jy * self.mx + row.end];
+            let values = &field[jy * self.mx + row.start..jy * self.mx + row.end];
             for (l, (x, y)) in planes.iter().enumerate() {
                 let mut sum = [0.0; 2];
                 for ((v, cx), cy) in values
@@ -342,4 +354,4 @@ pub(super) fn rms(a: &[Pair], npot: usize) -> f64 {
 }
 
 mod steady;
-pub(super) use steady::RollingRows;
+pub(super) use steady::{Planes, RollingRows};
