@@ -11,6 +11,8 @@
 //! 判据与容差依据见 `docs/migration/specs/paper_case2_contact.md` 第 4 节及附录。
 //! 运行 `cargo test --release --test paper_case2_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::module3::{
     solve_patch, HertzGeometry, PatchProblem, PatchResult, PotentialContact, SolverCounts, Wear,
 };
@@ -24,6 +26,7 @@ use contact_rs::wheelrail::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use support::{exceeds, gap, worst};
 
 const EPS: f64 = 1e-5;
 const MU: f64 = 0.3;
@@ -190,17 +193,18 @@ fn counts_array(c: &SolverCounts) -> [usize; 10] {
 }
 
 fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "两列数的长度");
     a.iter()
         .zip(b)
         .filter(|(_, y)| y.is_finite())
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
+        .map(|(x, y)| gap(*x, *y))
+        .fold(0.0, worst)
 }
 
 fn max_abs(a: &[f64]) -> f64 {
     a.iter()
         .filter(|v| v.is_finite())
-        .fold(0.0, |m, v| m.max(v.abs()))
+        .fold(0.0, |m, v| worst(m, v.abs()))
 }
 
 fn rel(a: f64, b: f64) -> f64 {
@@ -342,7 +346,7 @@ fn check_wear(
         .iter()
         .enumerate()
         .map(|(j, &y)| (y - (yc1 + j as f64 * dy)).abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, worst);
     w.check(errs, "行坐标 row_y（mm）", dyr, 1e-12, at);
 }
 
@@ -358,6 +362,7 @@ fn compare_patch(
     w: &mut Worst,
     errs: &mut Vec<String>,
 ) {
+    assert_eq!(p.eldiv.len(), f.eldiv.len(), "{at}：单元数");
     let flips = p.eldiv.iter().zip(&f.eldiv).filter(|(a, b)| a != b).count();
     if flips > 0 {
         errs.push(format!("{at}: eldiv 有 {flips} 个单元不同"));
@@ -407,7 +412,7 @@ fn compare_patch(
     w.check(errs, "pmax（相对）", rel(p.pmax, s.pmax), 1e-11, at);
     w.check(errs, "ptmax（相对）", rel(p.ptmax, s.ptmax), 1e-11, at);
     for i in 0..3 {
-        if (p.areas[i] - s.areas[i]).abs() > 1e-14 * s.areas[i].abs() {
+        if exceeds(gap(p.areas[i], s.areas[i]), 1e-14 * s.areas[i].abs()) {
             errs.push(format!("{at}: 面积 {i} {} vs {}", p.areas[i], s.areas[i]));
         }
     }
@@ -513,7 +518,7 @@ fn t_z_hertz_mode() {
             rel(p.grid.dy, ct.f(r, "dy")),
         ]
         .into_iter()
-        .fold(0.0, f64::max);
+        .fold(0.0, worst);
         w.check(&mut errs, "网格 xc1/yc1/dx/dy（相对）", dg, 1e-14, &at);
         let hz = p.hertz.as_ref().expect("Hertz 量");
         let dh = [
@@ -526,7 +531,7 @@ fn t_z_hertz_mode() {
             rel(hz.aob, ct.f(r, "hz_aob")),
         ]
         .into_iter()
-        .fold(0.0, f64::max);
+        .fold(0.0, worst);
         w.check(&mut errs, "Hertz 量（相对）", dh, 1e-13, &at);
         let f = &fields[&case];
         if let Some(h) = &f.h {
@@ -875,6 +880,7 @@ fn compare_module1_patch(
     w: &mut Worst,
     errs: &mut Vec<String>,
 ) {
+    assert_eq!(p.eldiv.len(), f.eldiv.len(), "{at}：单元数");
     let flips = p.eldiv.iter().zip(&f.eldiv).filter(|(a, b)| a != b).count();
     if flips > 0 {
         errs.push(format!("{at}: eldiv 有 {flips} 个单元不同"));
@@ -912,7 +918,7 @@ fn compare_module1_patch(
     w.check(
         errs,
         "pmax/ptmax（相对）",
-        rel(p.pmax, s.pmax).max(rel(p.ptmax, s.ptmax)),
+        worst(rel(p.pmax, s.pmax), rel(p.ptmax, s.ptmax)),
         1e-9,
         at,
     );
@@ -985,7 +991,7 @@ fn t_o_module1_outputs() {
                         errs.push(format!("{at}: 库没有这个接触斑"));
                         continue;
                     };
-                    if (p.approach - p.geometry.pen).abs() > 0.0 {
+                    if p.approach != p.geometry.pen {
                         errs.push(format!("{at}: 给定位置时 approach 应等于 geometry.pen"));
                     }
                     let dw = max_abs_diff(&p.wx, &f.wx).max(max_abs_diff(&p.wy, &f.wy));

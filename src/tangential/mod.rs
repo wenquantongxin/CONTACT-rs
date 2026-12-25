@@ -5,12 +5,13 @@ use crate::influence::{Convolution, InfluenceMatrix};
 use crate::normal::{Preconditioner, UniformGrid};
 use std::fmt;
 
+mod audit;
 mod cg;
 mod convex;
 mod element;
 mod gd;
 mod gd_fft;
-pub use gd::{GdParams, GdProjection, GdStats, RollingAlgorithm};
+pub use gd::{GdStats, RollingAlgorithm};
 use gd_fft::GdFft;
 mod operators;
 mod rolling;
@@ -117,7 +118,7 @@ pub struct TangentialIteration {
     pub slip: usize,
     /// 本次面力更新量 dif。
     pub dif: f64,
-    /// 本次停止阈值 difid。
+    /// 原始停止阈值 difid。长接触段和 ConvexGS 的小松弛参数会收紧实际判据。
     pub difid: f64,
 }
 

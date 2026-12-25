@@ -6,6 +6,8 @@
 //! 判据与容差依据见 `docs/migration/specs/wr_patch_geometry.md` 第 4 节。
 //! 运行 `cargo test --release --test wr_patch_geometry_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::profile::{read_simpack_file, Profile, ProfileOptions};
 use contact_rs::wheelrail::{
     contact_location, patch_geometry, place, PatchFrame, Side, TrackParams, WheelsetParams,
@@ -14,6 +16,7 @@ use contact_rs::wheelrail::{
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::path::PathBuf;
+use support::{exceeds, gap, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -226,7 +229,7 @@ fn t_h1_h2_placement_and_contact_location() {
         let loc = contact_location(&pl, p.side, &rail, &wheel, &p.frame).expect("接触位置");
         for item in (21..=28).chain(5..=14).chain(30..=38).chain(40..=43) {
             let (a, b) = (loc[item - 1], p.loc[item - 1]);
-            let d = (a - b).abs();
+            let d = gap(a, b);
             if (21..=28).contains(&item) {
                 let scale = if ANGLE_ITEMS.contains(&item) {
                     PI
@@ -234,12 +237,12 @@ fn t_h1_h2_placement_and_contact_location() {
                     1000.0
                 };
                 let u = d / (EPS * scale);
-                w1 = w1.max(u);
+                w1 = worst(w1, u);
                 if u > 16.0 {
                     errs.push(format!("{}: 第 {item} 项 {a} vs {b}（{u:.1} ulp）", p.key));
                 }
             } else {
-                w2 = w2.max(d);
+                w2 = worst(w2, d);
                 // 标定（规格附录）：5e-12 mm 或 rad。轮对旋转矩阵的三角函数与库相差约 3e-16，
                 // 经约 750 mm 力臂放大，再经样条按 y 反求弧长（除以 |dy/ds|）。实测最大 8.6e-13
                 if d > 5e-12 {
@@ -280,9 +283,9 @@ fn t_h3_h4_undeformed_distance_and_creepage() {
             g.h.iter()
                 .zip(&p.h)
                 .filter(|(_, &f)| f < 1e29)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0, f64::max);
-        let dpen = (g.pen - p.pen).abs();
+                .map(|(a, b)| gap(*a, *b))
+                .fold(0.0, worst);
+        let dpen = gap(g.pen, p.pen);
         if dh > 1e-12 || dpen > 1e-12 {
             errs.push(format!("{}: max|Δh| {dh:e}，|Δpen| {dpen:e}", p.key));
         }
@@ -295,9 +298,9 @@ fn t_h3_h4_undeformed_distance_and_creepage() {
         // 标定（规格附录）：蠕滑率 = 速度差 / veloc。速度约 2000 mm/s，旋转矩阵的舍入约 3e-16，
         // 所以 cksi、ceta 的绝对差约 1e-15，cphi（rad/mm）约 1e-18。按绝对差判定：cksi、ceta ≤ 1e-13，
         // cphi ≤ 1e-16 rad/mm；veloc 相对差 ≤ 1e-13。实测最大 1.7e-15、2.1e-17、4.3e-19、9.0e-16
-        let dv = (g.veloc - p.veloc).abs() / p.veloc.abs();
-        let dk = (g.cksi - p.cksi).abs().max((g.ceta - p.ceta).abs());
-        let dp = (g.cphi - p.cphi).abs();
+        let dv = gap(g.veloc, p.veloc) / p.veloc.abs();
+        let dk = worst(gap(g.cksi, p.cksi), gap(g.ceta, p.ceta));
+        let dp = gap(g.cphi, p.cphi);
         if dv > 1e-13 || dk > 1e-13 || dp > 1e-16 {
             errs.push(format!(
                 "{}: 蠕滑率 veloc/cksi/ceta/cphi = {}/{}/{}/{}，库 {}/{}/{}/{}",
@@ -335,14 +338,14 @@ fn t_h5_independent_properties() {
         .expect("几何");
         // h ≥ 0，最小值恰为 0
         let hmin = g.h.iter().cloned().fold(f64::INFINITY, f64::min);
-        if hmin != 0.0 || g.pen <= 0.0 {
+        if g.h.iter().any(|h| h.is_nan()) || hmin != 0.0 || !g.pen.is_normal() || g.pen < 0.0 {
             errs.push(format!("{}: min h = {hmin}，pen = {}", p.key, g.pen));
         }
         // 蠕滑率闭式（库的输出约定，与左右无关）：cphi = vpitch·cos ψ·sin(δ − φ)/veloc。
         // 在库的数据上实测相对差 5.8e-16
         let cf =
             p.state.vpitch * p.state.yaw.cos() * (p.frame.delta - p.state.roll).sin() / g.veloc;
-        if (cf - g.cphi).abs() > 1e-13 * g.cphi.abs() {
+        if exceeds(gap(cf, g.cphi), 1e-13 * g.cphi.abs()) {
             errs.push(format!("{}: cphi {} 与闭式 {cf} 不符", p.key, g.cphi));
         }
         by_key.insert(p.key.clone(), (p.frame.mx, p.frame.my, g.h));

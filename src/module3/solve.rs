@@ -106,6 +106,8 @@ impl Seed {
 /// 以 CONTACT 的冷启动方式求解一个给定力或压入量的平面接触斑
 /// （m_scontc.f90:37–200、356–552，m_sdis.f90:643–711、818–1007）。
 /// 尾缘列有接触时转用 ConvexGS（`m_stang.f90:131–217`），边界接触数见 `SolverCounts::edge_contacts`。
+/// `Ok` 也可能包含达到迭代上限的解，请检查 [`PatchResult::normal_converged`] 与
+/// [`PatchResult::tangential_converged`]。
 ///
 /// # 错误
 ///
@@ -115,6 +117,7 @@ pub fn solve_patch(p: &PatchProblem<'_>) -> Result<PatchResult, PatchError> {
 }
 
 /// 与 [`solve_patch`] 相同的组装与输出，使用调用方保留的工作区及其切向算法。
+/// 返回 `Ok` 时仍需检查法向和切向的收敛标志。
 pub fn solve_patch_with_workspace(
     p: &PatchProblem<'_>,
     work: &mut ContactWorkspace,
@@ -358,7 +361,15 @@ pub(crate) struct GridFields<'a> {
 impl SolvedGrid<'_> {
     /// 本次法向与切向迭代是否都在上限内达到容差。
     pub fn converged(&self) -> bool {
-        self.normal.converged && self.tangential.converged
+        self.normal_converged() && self.tangential_converged()
+    }
+
+    pub fn normal_converged(&self) -> bool {
+        self.normal.converged
+    }
+
+    pub fn tangential_converged(&self) -> bool {
+        self.tangential.converged
     }
 
     /// 决定力和力矩的场。不做储能卷积和磨耗积分。
@@ -435,6 +446,8 @@ impl SolvedGrid<'_> {
             frictional_power: area * slip_work / (1e3 * (grid.dx / motion.veloc.max(1e-10))),
             wear: fields.wear,
             counts,
+            normal_converged: n.converged,
+            tangential_converged: t.converged,
         })
     }
 }

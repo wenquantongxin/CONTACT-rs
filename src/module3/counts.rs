@@ -22,6 +22,7 @@ pub struct SolverCounts {
     /// 被采用的切向内层迭代数。SteadyGS、ConvexGS 计扫描次数，GDsteady 计梯度迭代；回退前的尝试见工作区统计。
     pub gs_iterations: usize,
     /// 潜在接触区边界上的接触单元数。非零表示潜在接触区可能偏小（`contact_addon.f90:3892–3900`）。
+    /// 少于三列时不检查中间各行，少于三行时不检查中间各列。计数为零不能排除尾缘接触。
     pub edge_contacts: usize,
 }
 

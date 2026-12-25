@@ -5,6 +5,8 @@
 //! 判据见 `docs/migration/specs/fft_convolution.md` 第 6 节。
 //! 运行 `cargo test --release --test fft_conv_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
 };
@@ -18,6 +20,7 @@ use contact_rs::tangential::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{assert_full, difference, exceeds, gap, largest};
 
 struct Table {
     cols: HashMap<String, usize>,
@@ -178,19 +181,9 @@ fn library_normal(
     (mask, sol)
 }
 
-fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
-}
-
 fn qmax(px: &[f64], py: &[f64]) -> f64 {
-    px.iter()
-        .zip(py)
-        .map(|(a, b)| a.hypot(*b))
-        .fold(0.0, f64::max)
-        .max(f64::MIN_POSITIVE)
+    let q: Vec<f64> = px.iter().zip(py).map(|(a, b)| a.hypot(*b)).collect();
+    largest(&q).max(f64::MIN_POSITIVE)
 }
 
 fn state_code(s: ElementState) -> u8 {
@@ -258,7 +251,7 @@ fn t_p3_eldiv0_matches_library() {
             NormalControl::Force(_) => (sol.pen, t.f(r, "pen")),
             NormalControl::Penetration(_) => (sol.fn_total, t.f(r, "fn")),
         };
-        if (got - want).abs() > 100.0 * eps * want.abs() {
+        if exceeds(gap(got, want), 100.0 * eps * want.abs()) {
             errs.push(format!("{tag}: {got} vs {want}"));
         }
     }
@@ -298,11 +291,11 @@ fn t_p2_direct_and_fft_agree() {
                     eps,
                     Convolution::Direct,
                 );
-                let pmax = a.pressure.iter().cloned().fold(0.0, f64::max);
-                let dp = max_abs_diff(&a.pressure, &b.pressure);
+                let pmax = largest(&a.pressure);
+                let dp = difference(&a.pressure, &b.pressure);
                 if a.in_contact != b.in_contact
                     || a.iterations.abs_diff(b.iterations) > 1
-                    || dp > 100.0 * eps * pmax
+                    || exceeds(dp, 100.0 * eps * pmax)
                 {
                     errs.push(format!(
                         "法向 {dir}/{name}/{eps:e}: 迭代 {}/{}，|Δp|/pmax {:.2e}",
@@ -376,8 +369,11 @@ fn t_p2_direct_and_fft_agree() {
                 .expect("平移求解")
             };
             let (a, b) = (solve(Convolution::Fft), solve(Convolution::Direct));
+            for sol in [&a, &b] {
+                assert_full(sol, p.mx * p.my);
+            }
             let q = qmax(&a.px, &a.py);
-            let dq = max_abs_diff(&a.px, &b.px).max(max_abs_diff(&a.py, &b.py));
+            let dq = difference(&a.px, &b.px).max(difference(&a.py, &b.py));
             let tag = format!("平移 {}/{run}", t.s(r, "case"));
             println!(
                 "{tag:28} 迭代 {:3}/{:3} |Δq|/qmax {:.2e}",
@@ -387,7 +383,7 @@ fn t_p2_direct_and_fft_agree() {
             );
             if a.state != b.state
                 || a.inner_iterations.abs_diff(b.inner_iterations) > 1
-                || dq > 100.0 * eps * q
+                || exceeds(dq, 100.0 * eps * q)
             {
                 errs.push(format!(
                     "{tag}: 迭代 {}/{}，|Δq|/qmax {:.2e}",
@@ -458,10 +454,11 @@ fn compare(
     f: &Fortran,
     errs: &mut Vec<String>,
 ) {
-    let pmax = f.pn.iter().cloned().fold(0.0, f64::max);
-    let dpn = max_abs_diff(&normal.pressure, &f.pn);
+    assert_full(sol, f.el.len());
+    let pmax = largest(&f.pn);
+    let dpn = difference(&normal.pressure, &f.pn);
     let q = qmax(&f.px, &f.py);
-    let dq = max_abs_diff(&sol.px, &f.px).max(max_abs_diff(&sol.py, &f.py));
+    let dq = difference(&sol.px, &f.px).max(difference(&sol.py, &f.py));
     let states = sol
         .state
         .iter()
@@ -473,7 +470,7 @@ fn compare(
         dpn / pmax,
         dq / q
     );
-    if states > 0 || dpn > 100.0 * eps * pmax || dq > 100.0 * eps * q {
+    if states > 0 || exceeds(dpn, 100.0 * eps * pmax) || exceeds(dq, 100.0 * eps * q) {
         errs.push(format!(
             "{tag}: 状态差 {states}，|Δpn|/pmax {:.2e}，|Δq|/qmax {:.2e}",
             dpn / pmax,

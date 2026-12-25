@@ -10,6 +10,8 @@
 //!
 //! 运行 `cargo test --release --test wr_markers_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::module3::{
     BatchDevice, ContactWorkspace, HostDevice, NormalRequest, SharedNormalCache, TangentialOutcome,
     TangentialRequest,
@@ -25,6 +27,7 @@ use contact_rs::wheelrail::{
     WheelRailProblem, WheelsetParams, WheelsetState,
 };
 use std::path::PathBuf;
+use support::worst;
 
 const YOUNGS_MODULUS: f64 = 210e9;
 const POISSON: f64 = 0.28;
@@ -382,7 +385,7 @@ fn observations_keep_the_patches_and_their_fields_integrate_to_the_loads() {
             );
             assert_eq!(
                 o.peak_pressure,
-                field.pressure.iter().copied().fold(0., f64::max),
+                field.pressure.iter().copied().fold(0.0, worst),
                 "{name}: 峰值即场的最大值"
             );
 

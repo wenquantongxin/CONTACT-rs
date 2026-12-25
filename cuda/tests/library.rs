@@ -9,7 +9,10 @@ mod gdsteady;
 
 use contact_rs::module3::{BatchDevice, TangentialRequest};
 use contact_rs_cuda::CudaDevice;
-use gdsteady::{error, random_request, runs, Kind, Random, Run, HARD};
+use gdsteady::{
+    assert_still, creeping, error, random_request, runs, shapes, sliding, worst, Kind, Random, Run,
+    HARD,
+};
 
 /// T-D7：给定库的法向解，设备与库的单元状态相同，步数与面力之差同主机的验收。库报告停滞的
 /// 问题，设备交回主机。
@@ -19,7 +22,8 @@ fn iterations_match_the_library() {
     let runs: Vec<_> = runs.iter().filter(|r| "ACW".contains(r.group())).collect();
     let requests: Vec<_> = runs.iter().map(|r| r.request()).collect();
     let solutions = CudaDevice::new().unwrap().tangential(&requests);
-    let (mut solved, mut worst) = (0, 0f64);
+    assert_eq!(solutions.len(), runs.len());
+    let (mut solved, mut most) = (0, 0f64);
     for (run, solution) in runs.iter().zip(solutions) {
         let tag = &run.tag;
         if run.result["ending"] != "ok" {
@@ -35,32 +39,27 @@ fn iterations_match_the_library() {
             sol.inner_iterations, run.result["steps"]
         );
         solved += 1;
-        worst = worst.max(dq / run.tolerance());
+        most = worst(most, dq / run.tolerance());
     }
-    assert_eq!(solved, 40, "运行数");
-    println!("T-D7：{solved} 次运行，面力差最多为容差的 {worst:.2}");
+    assert_eq!(solved, 41, "运行数");
+    println!("T-D7：{solved} 次运行，面力差最多为容差的 {most:.2}");
 }
 
 /// T-D8：设备或者交回主机，或者给出正确的解。其中有库的 GDsteady 不加提示就出错的问题。
 #[test]
 fn accepted_solutions_are_correct() {
     let known = runs();
-    let silent = known
-        .iter()
-        .filter(|r| r.group() == 'S' && r.case["case"] != "S6_zero_step")
-        .map(Run::request);
+    let silent = known.iter().filter(|r| r.group() == 'S').map(Run::request);
     let kinds = [Kind::General, Kind::Symmetric, Kind::Strip];
-    let hard = HARD
-        .iter()
-        .filter(|(_, varied, _)| !varied)
-        .map(|&(kind, _, seed)| (kind, seed));
-    let random = hard
-        .chain((0..900).map(|i| (kinds[i % 3], i as u64)))
+    let random = HARD
+        .into_iter()
+        .chain((0..1200).map(|i| (kinds[i % 3], i as u64)))
         .map(|(kind, seed)| random_request(&mut Random::new(seed), kind))
         .filter(|r| r.in_contact.contains(&true));
     let requests: Vec<TangentialRequest> = silent.chain(random).collect();
     let solutions = CudaDevice::new().unwrap().tangential(&requests);
-    let (mut solved, mut worst) = (0, 0f64);
+    assert_eq!(solutions.len(), requests.len());
+    let (mut solved, mut most) = (0, 0f64);
     for (i, (request, solution)) in requests.iter().zip(solutions).enumerate() {
         let Some(solution) = solution else { continue };
         let (sol, _) = solution.unwrap();
@@ -68,11 +67,51 @@ fn accepted_solutions_are_correct() {
         let e = error(request, &sol) / request.solver.eps;
         assert!(e <= 300., "第 {i} 个问题：误差 {e:.1e} eps");
         solved += 1;
-        worst = worst.max(e);
+        most = worst(most, e);
     }
     println!(
-        "T-D8：{} 个问题，设备解出 {solved} 个，其余交回主机，误差不超过 {worst:.0} eps",
+        "T-D8：{} 个问题，设备解出 {solved} 个，其余交回主机，误差不超过 {most:.0} eps",
         requests.len()
     );
     assert!(10 * solved >= 8 * requests.len(), "设备只解出 {solved} 个");
+}
+
+/// T-D10：残余滑移沿行累积到门槛以上时交回主机，其余由设备求解。
+#[test]
+fn slip_accumulated_along_the_rows_is_checked() {
+    let shapes = shapes();
+    let requests: Vec<_> = shapes.iter().map(|(_, _, r)| r.clone()).collect();
+    let solutions = CudaDevice::new().unwrap().tangential(&requests);
+    assert_eq!(solutions.len(), requests.len());
+    for ((name, stalls, request), solution) in shapes.iter().zip(solutions) {
+        assert_eq!(solution.is_none(), *stalls, "{name}");
+        let Some(solution) = solution else { continue };
+        let (sol, _) = solution.unwrap_or_else(|e| panic!("{name}：{e:?}"));
+        let e = error(request, &sol) / request.solver.eps;
+        assert!(sol.converged && e <= 300., "{name}：误差 {e:.1e} eps");
+    }
+}
+
+/// T-D14：整行刚好都在滑移而方向没有收敛的问题，以及蠕滑率极小、初始残差已低于 1e-12 的问题，
+/// 都交回主机。蠕滑率为零时设备直接给出零面力。
+#[test]
+fn unfinished_solutions_are_returned() {
+    let mut requests: Vec<_> = sliding().into_iter().map(|(_, r)| r).collect();
+    requests.push(creeping());
+    let mut still = creeping();
+    still.creepage.ceta = 0.;
+    requests.push(still);
+    assert_eq!(requests.len(), 4);
+    let mut solutions = CudaDevice::new().unwrap().tangential(&requests);
+    assert_eq!(solutions.len(), requests.len(), "设备响应数");
+    let still = solutions.pop().unwrap();
+    for i in 0..requests.len() - 1 {
+        assert!(
+            matches!(solutions.get(i), Some(None)),
+            "第 {i} 项应交回主机"
+        );
+    }
+    let (sol, work) = still.expect("零蠕滑").unwrap();
+    assert_still(requests.last().unwrap(), &sol);
+    assert_eq!(work, 0.);
 }

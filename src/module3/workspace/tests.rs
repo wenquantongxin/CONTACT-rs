@@ -1,8 +1,4 @@
-use crate::{
-    influence::Convolution,
-    module3::*,
-    tangential::{GdParams, RollingAlgorithm},
-};
+use crate::{influence::Convolution, module3::*, tangential::RollingAlgorithm};
 
 fn problem(h: &[f64]) -> PatchProblem<'_> {
     PatchProblem {
@@ -185,10 +181,7 @@ fn gd_fft_rebuilds_active_offsets_after_grid_and_support_changes() {
     let h = gaps();
     let mut p = problem(&h);
     let mut w = ContactWorkspace::new(2, 1);
-    w.algorithm = RollingAlgorithm::GdSteady(GdParams {
-        convolution: Convolution::Fft,
-        ..GdParams::performance()
-    });
+    w.algorithm = RollingAlgorithm::GdSteady(Convolution::Fft);
     for pen in [0.02, 0.004, 0.02, 0.017, 0.02] {
         p.control = NormalControl::Penetration(pen);
         assert_cold(&p, &mut w);
@@ -214,10 +207,7 @@ fn interleaved_directions_materials_and_tail_contacts_match_fresh_workspaces() {
         ContactWorkspace::with_shared_normals(2, pool.clone()),
         ContactWorkspace::with_shared_normals(1, pool),
     ];
-    let gd = RollingAlgorithm::GdSteady(GdParams {
-        convolution: Convolution::Fft,
-        ..GdParams::performance()
-    });
+    let gd = RollingAlgorithm::GdSteady(Convolution::Fft);
     // 同一网格下，接触区依次移出和移入两侧边界。近零角也要重建 csv。
     for (center, chi, nu) in [
         (6., 0., 0.28),
@@ -290,7 +280,7 @@ fn batch_passes_all_normals_but_keeps_both_convex_paths_on_host() {
     }
     let mut works = problems.map(|_| ContactWorkspace::default());
     works[2].algorithm = CONVEX;
-    works[3].algorithm = RollingAlgorithm::GdSteady(GdParams::default());
+    works[3].algorithm = RollingAlgorithm::GdSteady(Convolution::Direct);
     let mut recorder = Recorder::default();
     let batch = in_batches(&mut recorder, &mut works, |i, w| {
         solve_patch_with_workspace(&problems[i], w).unwrap()

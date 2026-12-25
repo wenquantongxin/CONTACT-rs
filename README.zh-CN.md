@@ -31,7 +31,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | 成批求解 | 一组车轮的法向、切向问题成批交给一个设备 | 设备在主机上求解且切向算法相同时，与逐轮求解逐位相同 |
 | CUDA 上的求解器 | GPU 上的 NormCG 与 GDsteady，成批求解，可选 | GDsteady 对照 Fortran 库；两者都对照主机上的同一种方法；整轮结果对照 SteadyGS |
 
-主机与 GPU 上的 GDsteady 都逐步复现编译好的 Fortran 库的迭代。在含轮轨接触斑的 40 次运行上，GPU 得到的粘着区与滑动区与库相同，面力的相对差一般在 1e-14 量级，依据见 [GDsteady 的验证档案](docs/migration/dossiers/gdsteady.md)。
+在含轮轨接触斑的 41 次运行上，GPU 上的 GDsteady 得到的粘着区与滑动区与编译好的 Fortran 库相同，其中 39 次的迭代步数也相同，面力的相对差一般在 1e-14 量级，依据见 [GDsteady 的验证档案](docs/migration/dossiers/gdsteady.md)。
 
 ## 验证
 
@@ -39,13 +39,15 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 
 - **椭圆积分**：与 Fortran 库相差不超过 4 ulp，与 50 位 mpmath 值相差不超过 1 ulp。
 - **影响系数**：与 Fortran 库的差不超过系数峰值的 1.3e-13（13 种网格，共 32,112 个系数）。
-- **法向与切向求解器**：逐单元复现库的接触区与滑动区。压力和面力的相对差一般在 1e-13 量级。少数较大的差别出现在病态输入上，可达 1e-9 量级；这些情形下，输入扰动 1 ulp 引起的 Fortran 解自身的变化更大。
-- **GDsteady**：收敛的解还要逐单元核对粘着与滑移条件。Fortran 求解器在少数问题上会停在错误的解而不加提示，这项核对把它们找出来，交给 SteadyGS 求解。
+- **NormCG、TangCG、SteadyGS 与 ConvexGS**：在与库对照的基准算例中，逐单元复现库的接触区与滑动区。压力和面力的相对差一般在 1e-13 量级。这批算例中较大的差别都小于 1e-8，出现在病态输入和一个 ConvexGS 算例上，后者的库解在滑移单元收敛之前就停止了。
+- **GDsteady**：43 次运行中，主机得到的粘着区与滑动区都与库相同，42 次的迭代步数也相同。其中 38 次没有改由其他求解器接续，解又不受舍入影响（有一次到迭代上限为止），对它们逐步核对了库的日志：凡更新量在日志精度以上的步都作了比较，共 2,634 步，粘着与滑移的单元数全部相同。GPU 对照的是解与迭代步数。Fortran 求解器在几类问题上会停在错误的解而不加提示。移植版在收敛时另作核对，没有通过的问题由 SteadyGS 求解；参照数据中的 7 个这类问题都得到正确的解。
 - **轮轨 module 1**，在 166 个轮对状态上：
   - 接触斑、单元划分、求解迭代次数，以及轮对高度迭代的全部 737 个迭代点，都与库相同；
   - 最终的轮对高度相差不超过 7.4e-13 mm；
   - CONTACT 自带的 Manchester 基准算例（mbench_a22）共 42 个工况，全部与官方参考输出一致到打印精度。
-- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 57 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
+- **Fortran 代码中的发现**：[台账](docs/migration/LEDGER.md)记录了 68 条，包括潜在缺陷与稳健性问题、精度与代码卫生问题，以及编译后的二进制与源码不一致之处。
+
+**稳态滚动的精度**。整车仿真中的轮轨接触斑用纵横等步长的网格验证。横向步长远小于纵向步长时，合力差很小，局部面力差仍可能较大。需要局部面力且尾缘列没有接触时，优先用 SteadyGS。也可收紧容差，例如取 `eps = 1e-6`，并检查收敛标志。收敛时的核对限制的是合力误差的估计值，实际误差可以略大。参照面力峰值低于 1e-6 MPa 时按绝对误差比较。见[台账 L-065 至 L-068](docs/migration/LEDGER.md)和[四例回归](tests/rolling_limits.rs)。
 
 测试只用 `tests/data` 中的小型数据子集。完整的参照数据可以用 `tools/fortran_ref` 中的脚本重新生成，这需要本机编译好的 Fortran 库。
 
@@ -54,7 +56,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 - **FFT 卷积**：在 96 × 96 网格上，法向求解比直接求和快 23 倍，平移问题快 17 倍。
 - **平移问题**：在 24 × 24 至 192 × 192 网格上，端到端耗时是 Fortran 库的 0.9 至 2.4 倍。
 - **稳态滚动**：速度是 Fortran 库的两倍以上，例如 192 × 192 网格上 24 s 对 62 s（单线程）。
-- **GDsteady**：约 24,000 个接触单元的稳态滚动（192 × 192 网格，容差 1e-5），主机单线程用 2.3 s，RTX 4090 D 用 0.46 s，SteadyGS 用 13.6 s。
+- **GDsteady**：约 24,000 个接触单元的稳态滚动（192 × 192 网格，容差 1e-5），主机单线程用 FFT 卷积时需 2.3 s，RTX 4090 D 用 0.46 s，SteadyGS 用 13.6 s。
 
 ## 示例：IAVSD 2011 论文的算例 2
 
@@ -137,6 +139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 输出为 `Fn = 80000 N, Fx = -4215 N, Fy = -23238 N` 和 `pmax = 622 N/mm², contact area = 193.7 mm²`。由型面和轮对状态计算轮轨接触，见 `wheelrail::solve_vertical_force` 和 [examples/paper_case2/main.rs](examples/paper_case2/main.rs)。
+
+迭代到达上限时也会返回当时的解，由 `patch.normal_converged` 和 `patch.tangential_converged` 说明是否达到容差。
 
 ## 构建与测试
 

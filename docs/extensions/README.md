@@ -17,7 +17,7 @@
 - 成批入口只改变求解的组织方式。设备在主机上求解、切向算法也相同时，它与逐轮求解逐位相同。
 - CUDA 上的两个求解器是另一套数值实现，与主机上同一种方法作数值对照，差别由验收测试实测并记录。其中切向的 GDsteady 还直接对照 Fortran 库。
 
-切向问题的梯度下降法（GDsteady）来自 Fortran 的 `gdsteady.f90`。主机与 GPU 上的实现都逐步复现库的迭代，依据见[验证档案](../migration/dossiers/gdsteady.md)。[GPU_SOLVERS.md](GPU_SOLVERS.md) 说明它与缺省的 SteadyGS 的区别，以及 GPU 上的实现与主机实现的差别。
+切向问题的梯度下降法（GDsteady）来自 Fortran 的 `gdsteady.f90`。主机与 GPU 上的实现都直接与库对照，粘滑划分相同，依据见[验证档案](../migration/dossiers/gdsteady.md)。[GPU_SOLVERS.md](GPU_SOLVERS.md) 说明它与缺省的 SteadyGS 的区别，以及 GPU 上的实现与主机实现的差别。
 
 ## 约定
 

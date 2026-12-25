@@ -5,8 +5,11 @@
 //!
 //! 容差（规格）：‖FFT(x) − DFT(x)‖∞ ≤ 8·log2(n)·ε·‖x‖₁；往返误差 ≤ 8·log2(n)·ε·‖x‖∞。
 
+mod support;
+
 use contact_rs::fft::{fft, fft2, ifft, ifft2, Complex64};
 use std::f64::consts::PI;
+use support::{gap, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -60,10 +63,11 @@ fn dft(x: &[Complex64], inverse: bool) -> Vec<Complex64> {
 }
 
 fn max_abs_diff(a: &[Complex64], b: &[Complex64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "两列数的长度");
     a.iter()
         .zip(b)
-        .map(|(x, y)| (x.re - y.re).abs().max((x.im - y.im).abs()))
-        .fold(0.0, f64::max)
+        .map(|(x, y)| worst(gap(x.re, y.re), gap(x.im, y.im)))
+        .fold(0.0, worst)
 }
 
 fn norm1(x: &[Complex64]) -> f64 {
@@ -81,7 +85,7 @@ fn one_dimensional_lengths_match_direct_dft() {
         1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 25, 30, 41, 49, 64, 77, 82, 97, 128, 210, 256,
         1000, 1024,
     ];
-    let mut worst = 0.0f64;
+    let mut most = 0.0f64;
     for n in lengths {
         let x = rng.sample(n);
         for inverse in [false, true] {
@@ -94,7 +98,7 @@ fn one_dimensional_lengths_match_direct_dft() {
             let reference = dft(&x, inverse);
             let bound = 8.0 * log2n(n) * EPS * norm1(&x);
             let err = max_abs_diff(&y, &reference);
-            worst = worst.max(err / bound);
+            most = worst(most, err / bound);
             assert!(
                 err <= bound,
                 "n={n} inverse={inverse}: 误差 {err:e} 超过 {bound:e}"
@@ -114,13 +118,13 @@ fn one_dimensional_lengths_match_direct_dft() {
         let xmax = x
             .iter()
             .map(|v| v.re.abs().max(v.im.abs()))
-            .fold(0.0, f64::max);
+            .fold(0.0, worst);
         assert!(
             max_abs_diff(&back, &x) <= 8.0 * log2n(n) * EPS * xmax,
             "n={n}: 往返"
         );
     }
-    println!("一维：误差/容差 的最大比值 {worst:.3}");
+    println!("一维：误差/容差 的最大比值 {most:.3}");
 }
 
 #[test]
@@ -159,7 +163,7 @@ fn two_dimensional_shapes_match_separable_direct_dft() {
         let xmax = x
             .iter()
             .map(|v| v.re.abs().max(v.im.abs()))
-            .fold(0.0, f64::max);
+            .fold(0.0, worst);
         assert!(
             max_abs_diff(&back, &x) <= 8.0 * log2n(nx * ny) * EPS * xmax,
             "{nx}x{ny}: 往返"

@@ -31,7 +31,7 @@ The following stands on the kernels of the table above and leaves them unchanged
 | Batched solves | The normal and tangential problems of a set of wheels go to a device in batches | Solving wheel by wheel, bit for bit, where the device solves on the host with the same tangential algorithm |
 | Solvers on CUDA | NormCG and GDsteady on a GPU, solving in batches; optional | GDsteady against the Fortran library; both against the same method on the host; whole wheels against SteadyGS |
 
-On the host and on the GPU, GDsteady reproduces the iterations of the compiled Fortran library step by step. On 40 runs, wheel–rail patches included, the GPU finds the same stick and slip areas as the library, and the tractions typically agree to 1e-14 relative. The [GDsteady dossier](docs/migration/dossiers/gdsteady.md) (in Chinese) has the evidence.
+On 41 runs, wheel–rail patches included, GDsteady on the GPU finds the same stick and slip areas as the compiled Fortran library, with the same number of iterations in 39 of them, and the tractions typically agree to 1e-14 relative. The [GDsteady dossier](docs/migration/dossiers/gdsteady.md) (in Chinese) has the evidence.
 
 ## Verification
 
@@ -39,13 +39,15 @@ Every kernel listed under “What is ported” has a specification, an independe
 
 - **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
 - **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
-- **Normal and tangential solvers** reproduce the library's contact and slip areas element by element. Pressures and tractions typically agree to 1e-13 relative. The few larger differences, up to a few 1e-9, occur for ill-conditioned inputs, where a 1-ulp perturbation of the input moves the Fortran solution itself by more.
-- **GDsteady** checks every converged solution against the stick and slip conditions, element by element. This catches the rare problems in which the Fortran solver stops at a wrong solution without a message; they are handed to SteadyGS.
+- **NormCG, TangCG, SteadyGS and ConvexGS** reproduce the library's contact and slip areas element by element in the reference cases used for comparison. Relative differences in pressures and tractions are typically around 1e-13. The larger differences in these cases stay below 1e-8. They occur on ill-conditioned inputs and in a ConvexGS case where the library stops before the slipping elements have converged.
+- **GDsteady** on the host ends with the library's stick and slip areas in all 43 runs and takes the same number of iterations in 42 of them. In the 38 runs that need no other solver and do not depend on rounding (one of them stops at its iteration limit), every iteration whose update the library's log resolves was compared, 2,634 in all: the numbers of sticking and slipping elements are the same. The version for GPUs is compared through its solutions and iteration counts. In a few kinds of problems the Fortran solver stops at a wrong solution without a message. The port adds a check at convergence and solves the problems that fail it with SteadyGS; all seven such problems of the reference data are solved correctly.
 - **Wheel–rail module 1**, on 166 wheelset states:
   - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
   - the final wheelset height agrees to 7.4e-13 mm;
   - all 42 cases of CONTACT's Manchester benchmark example (mbench_a22) reproduce the official reference output to print precision.
-- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 57 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
+- **Findings in the Fortran code**: the [ledger](docs/migration/LEDGER.md) records 68 entries, among them latent bugs and robustness issues, accuracy and hygiene notes, and the places where the compiled binary differs from its source.
+
+**Accuracy of steady rolling.** The wheel–rail patches from vehicle simulations were checked on grids with equal spacing in both directions. On cells much narrower laterally than longitudinally, small force differences can coexist with larger local traction errors. For local tractions, prefer SteadyGS if the trailing column is free of contact, or try a tighter tolerance such as `eps = 1e-6` and check convergence. The check at convergence limits an estimate of the force error; the error itself can be slightly larger. For peak reference tractions below 1e-6 MPa, compare absolute errors. See [L-065 to L-068](docs/migration/LEDGER.md) and the [four regression cases](tests/rolling_limits.rs).
 
 The tests run on small data subsets in `tests/data`. The full reference data sets are regenerated with the scripts in `tools/fortran_ref`, which need a local build of the Fortran library.
 
@@ -54,7 +56,7 @@ The tests run on small data subsets in `tests/data`. The full reference data set
 - **FFT convolution**: on a 96 × 96 grid, the normal and shift solvers are 23 and 17 times faster than with direct summation.
 - **Shift problems**: end to end they take 0.9 to 2.4 times as long as the Fortran library on 24 × 24 to 192 × 192 grids.
 - **Steady rolling**: about twice as fast as the Fortran library or better, for example 24 s against 62 s on a 192 × 192 grid (one thread).
-- **GDsteady**: for steady rolling with 24,000 contact elements (192 × 192 grid, tolerance 1e-5), it takes 2.3 s on one host thread and 0.46 s on an RTX 4090 D, against 13.6 s with SteadyGS.
+- **GDsteady**: for steady rolling with 24,000 contact elements (192 × 192 grid, tolerance 1e-5), it takes 2.3 s on one host thread with FFT convolution and 0.46 s on an RTX 4090 D, against 13.6 s with SteadyGS.
 
 ## Example: the IAVSD 2011 paper, test case 2
 
@@ -137,6 +139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 This prints `Fn = 80000 N, Fx = -4215 N, Fy = -23238 N` and `pmax = 622 N/mm², contact area = 193.7 mm²`. For wheel–rail contact from profiles and wheelset states, see `wheelrail::solve_vertical_force` and [examples/paper_case2/main.rs](examples/paper_case2/main.rs).
+
+A patch is also returned when an iteration stops at its limit. `patch.normal_converged` and `patch.tangential_converged` say whether the tolerance was reached.
 
 ## Building and testing
 

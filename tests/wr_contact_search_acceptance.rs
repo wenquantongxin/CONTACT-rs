@@ -7,6 +7,8 @@
 //! 判据与容差依据见 `docs/migration/specs/wr_contact_search.md` 第 4 节。
 //! 运行 `cargo test --release --test wr_contact_search_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::profile::{read_simpack_file, Profile, ProfileOptions};
 use contact_rs::wheelrail::{
     contact_search, place, planform_mask, SearchParams, Side, TrackParams, WheelsetParams,
@@ -14,6 +16,7 @@ use contact_rs::wheelrail::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use support::{gap, worst};
 
 /// (状态, 接触斑号) → [(ix, iy, h)]
 type HRows = HashMap<(String, usize), Vec<(usize, usize, f64)>>;
@@ -263,6 +266,7 @@ fn t_s1_to_s4_contact_search() {
                     }
                     Some(pf) => {
                         let m = planform_mask(f, pf, s.side);
+                        assert_eq!(m.len(), planform_ref.len(), "{tag}#{k}：单元数");
                         let diff = m.iter().zip(&planform_ref).filter(|(a, b)| a != b).count();
                         if diff > 0 {
                             errs.push(format!("{tag}#{k}: 平面形状掩码有 {diff} 个单元不同"));
@@ -279,9 +283,9 @@ fn t_s1_to_s4_contact_search() {
                 let d = mine_ref
                     .iter()
                     .zip(&theirs)
-                    .map(|(a, b)| (a - b).abs())
-                    .fold(0.0, f64::max);
-                w_ref = w_ref.max(d);
+                    .map(|(a, b)| gap(*a, *b))
+                    .fold(0.0, worst);
+                w_ref = worst(w_ref, d);
                 // 标定（规格附录）：5e-12 mm 或 rad，同 wr_patch_geometry 的 T-H2。轮对旋转矩阵的三角函数与库相差
                 // 不到 4.4e-16，经间隙函数、加权中心与接触角放大；换用库的旋转矩阵后差异回到 8.4e-13 以内，
                 // sep 组逐位相同。原生实测最大 2.7e-12（S6.50b）
@@ -292,6 +296,7 @@ fn t_s1_to_s4_contact_search() {
                 let g = cp
                     .geometry(&pl, &rail, &wheelset(), &s.state, 1.0)
                     .unwrap_or_else(|e| panic!("{tag}#{k}: {e:?}"));
+                assert_eq!(g.h.len(), r.h.len(), "{tag}#{k}：单元数");
                 let n_mask =
                     g.h.iter()
                         .zip(&r.h)
@@ -304,17 +309,17 @@ fn t_s1_to_s4_contact_search() {
                     g.h.iter()
                         .zip(&r.h)
                         .filter(|(_, &v)| v < 1e29)
-                        .map(|(a, b)| (a - b).abs())
-                        .fold(0.0, f64::max);
-                let dpen = (g.pen - r.pen).abs();
-                w_h = w_h.max(dh);
-                w_pen = w_pen.max(dpen);
+                        .map(|(a, b)| gap(*a, *b))
+                        .fold(0.0, worst);
+                let dpen = gap(g.pen, r.pen);
+                w_h = worst(w_h, dh);
+                w_pen = worst(w_pen, dpen);
                 if dh > 1e-12 || dpen > 1e-12 {
                     errs.push(format!("{tag}#{k}: max|Δh| {dh:e}，|Δpen| {dpen:e}"));
                 }
-                let dv = (g.veloc - r.creep[0]).abs() / r.creep[0].abs();
-                let dk = (g.cksi - r.creep[1]).abs().max((g.ceta - r.creep[2]).abs());
-                let dp = (g.cphi - r.creep[3]).abs();
+                let dv = gap(g.veloc, r.creep[0]) / r.creep[0].abs();
+                let dk = worst(gap(g.cksi, r.creep[1]), gap(g.ceta, r.creep[2]));
+                let dp = gap(g.cphi, r.creep[3]);
                 // cphi 标定为 2e-15 rad/mm：参考角由 Rust 自己算出，误差约 2e-13 rad，按 vpitch·Δδ/veloc
                 // 传到 cphi 约 5e-16（原生实测最大 4.4e-16）；wr_patch_geometry 的 1e-16 以库的参考角为输入，不适用于此
                 if dv > 1e-13 || dk > 1e-13 || dp > 2e-15 {

@@ -8,6 +8,8 @@
 //! 判据与容差依据见 `docs/migration/specs/wr_patch_replay.md` 第 4 节。
 //! 运行 `cargo test --release --test wr_patch_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
 };
@@ -21,6 +23,7 @@ use contact_rs::tangential::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{assert_full, difference, exceeds, gap, worst};
 
 const EPS: f64 = f64::EPSILON;
 /// module 1 用 h = 1e30 标出平面形状之外的单元（`m_sdis.f90:466-473`，IPLAN = 4）。
@@ -312,6 +315,7 @@ fn solve(p: &Patch, h: &[f64], cf: &InfluenceMatrix) -> Solution {
         },
     })
     .unwrap_or_else(|e| panic!("{}: 稳态滚动求解失败: {e}", p.tag()));
+    assert_full(&roll, p.n());
     Solution { normal, roll }
 }
 
@@ -321,13 +325,6 @@ fn state_code(s: ElementState) -> u8 {
         ElementState::Adhesion => 1,
         ElementState::Slip => 2,
     }
-}
-
-fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
 }
 
 /// 接触单元到滚动方向原点与自旋中心的最大距离，用于 Mz 的容差。
@@ -361,29 +358,32 @@ fn compare(
     let states = (0..n)
         .filter(|&i| state_code(sol.roll.state[i]) != f.el[i])
         .count();
-    let pmax = f.pn.iter().cloned().fold(0.0, f64::max);
-    let dpn = max_abs_diff(&sol.normal.pressure, &f.pn);
-    let dq = max_abs_diff(&sol.roll.px, &f.px).max(max_abs_diff(&sol.roll.py, &f.py));
+    let pmax = f.pn.iter().cloned().fold(0.0, worst);
+    let dpn = difference(&sol.normal.pressure, &f.pn);
+    let dq = difference(&sol.roll.px, &f.px).max(difference(&sol.roll.py, &f.py));
     if states != 0 {
         errs.push(format!("{tag}: {states} 个单元状态不同"));
     }
-    if dpn > 100.0 * p.eps * pmax {
+    if exceeds(dpn, 100.0 * p.eps * pmax) {
         errs.push(format!("{tag}: |Δpn|/pmax = {:e}", dpn / pmax));
     }
-    if dq > 100.0 * p.eps * p.mu * pmax {
+    if exceeds(dq, 100.0 * p.eps * p.mu * pmax) {
         errs.push(format!("{tag}: |Δq|/(μ·pmax) = {:e}", dq / (p.mu * pmax)));
     }
     let tf = 100.0 * p.eps * p.mu * s.fn_;
-    if (sol.normal.fn_total - s.fn_).abs() > 100.0 * p.eps * s.fn_ {
+    if exceeds(gap(sol.normal.fn_total, s.fn_), 100.0 * p.eps * s.fn_) {
         errs.push(format!("{tag}: Fn {} vs {}", sol.normal.fn_total, s.fn_));
     }
-    if (sol.roll.fx - s.fx).abs() > tf {
+    if exceeds(gap(sol.roll.fx, s.fx), tf) {
         errs.push(format!("{tag}: Fx {} vs {}", sol.roll.fx, s.fx));
     }
-    if (sol.roll.fy - s.fy).abs() > tf {
+    if exceeds(gap(sol.roll.fy, s.fy), tf) {
         errs.push(format!("{tag}: Fy {} vs {}", sol.roll.fy, s.fy));
     }
-    if (sol.roll.mz - s.mz).abs() > tf * r_max(p, &sol.normal.in_contact) {
+    if exceeds(
+        gap(sol.roll.mz, s.mz),
+        tf * r_max(p, &sol.normal.in_contact),
+    ) {
         errs.push(format!("{tag}: Mz {} vs {}", sol.roll.mz, s.mz));
     }
     Diff {
@@ -514,29 +514,33 @@ fn t_w3_contact_conditions_independent() {
         let con = &sol.normal.in_contact;
         let u = displacement(p, &cf, pn);
         // 变形后间隙 e = h − pen + u：接触单元 e = 0，外部单元 e ≥ 0
-        let (mut e_con, mut e_ext): (f64, f64) = (0.0, f64::INFINITY);
+        let (mut e_con, mut e_ext): (f64, f64) = (0.0, f64::NEG_INFINITY);
         for i in 0..p.n() {
             let e = h[i] - p.pen + u[i];
             if con[i] {
-                e_con = e_con.max(e.abs());
-                if pn[i] <= 0.0 {
+                e_con = worst(e_con, e.abs());
+                if pn[i].is_nan() || pn[i] <= 0.0 {
                     errs.push(format!("{tag}: 接触单元 {i} 压力 {}", pn[i]));
                 }
             } else {
-                e_ext = e_ext.min(e);
+                e_ext = if e.is_nan() {
+                    f64::INFINITY
+                } else {
+                    e_ext.max(-e)
+                };
                 if pn[i] != 0.0 || sol.roll.px[i] != 0.0 || sol.roll.py[i] != 0.0 {
                     errs.push(format!("{tag}: 外部单元 {i} 面力非零"));
                 }
             }
         }
         let tol_e = 100.0 * p.eps * p.pen;
-        if e_con > tol_e || e_ext < -tol_e {
+        if exceeds(e_con, tol_e) || exceeds(e_ext, tol_e) {
             errs.push(format!(
-                "{tag}: 间隙 max|e|接触 {e_con:e}，min e外部 {e_ext:e}，限值 {tol_e:e}"
+                "{tag}: 间隙 max|e|接触 {e_con:e}，max(−e)外部 {e_ext:e}，限值 {tol_e:e}"
             ));
         }
         let fsum: f64 = pn.iter().sum::<f64>() * p.dx * p.dy;
-        if (fsum - sol.normal.fn_total).abs() > 16.0 * EPS * fsum {
+        if exceeds(gap(fsum, sol.normal.fn_total), 16.0 * EPS * fsum) {
             errs.push(format!(
                 "{tag}: Fn {} 与 Σpn·dA {fsum} 不符",
                 sol.normal.fn_total
@@ -548,18 +552,18 @@ fn t_w3_contact_conditions_independent() {
             let q = sol.roll.px[i].hypot(sol.roll.py[i]);
             let g = p.mu * pn[i];
             match sol.roll.state[i] {
-                ElementState::Slip => bound = bound.max((q - g).abs() / g),
-                ElementState::Adhesion => adh = adh.max(q / g),
+                ElementState::Slip => bound = worst(bound, (q - g).abs() / g),
+                ElementState::Adhesion => adh = worst(adh, q / g),
                 ElementState::Exterior => errs.push(format!("{tag}: 接触单元 {i} 切向状态为外部")),
             }
         }
-        if bound > 8.0 * EPS || adh > 1.0 + 8.0 * EPS {
+        if exceeds(bound, 8.0 * EPS) || exceeds(adh, 1.0 + 8.0 * EPS) {
             errs.push(format!(
                 "{tag}: 滑移区 ||q|-μp|/(μp) {bound:e}，粘着区 |q|/(μp) {adh}"
             ));
         }
         println!(
-            "{tag:10} 间隙 |e|接触/pen {:.1e}  min e外部/pen {:.1e}  滑移区偏差 {bound:.1e}  粘着区 |q|/(μp) {adh:.4}",
+            "{tag:10} 间隙 |e|接触/pen {:.1e}  max(−e)外部/pen {:.1e}  滑移区偏差 {bound:.1e}  粘着区 |q|/(μp) {adh:.4}",
             e_con / p.pen,
             e_ext / p.pen
         );

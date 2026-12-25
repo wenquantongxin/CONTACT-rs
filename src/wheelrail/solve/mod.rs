@@ -144,6 +144,10 @@ pub struct PatchSolution {
     pub frictional_power: f64,
     /// 弹性接触求解的计数。
     pub counts: SolverCounts,
+    /// 法向迭代是否在上限内达到容差。无接触时为 `true`。
+    pub normal_converged: bool,
+    /// 切向迭代是否在上限内达到容差且划分稳定。无需切向求解时为 `true`。
+    pub tangential_converged: bool,
 }
 /// 一侧车轮的求解结果，返回时已删除空斑（m_wr_totforce.f90:203–257）。
 #[derive(Clone, Debug)]

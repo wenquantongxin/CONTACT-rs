@@ -119,8 +119,10 @@ pub fn solve_steady_rolling_from(
 }
 
 /// 选择稳态求解算法，可提供初值。GDsteady 要求尾缘和前缘均有护带。
-/// 显式选择 ConvexGS 优先。其他算法遇尾缘接触改用 ConvexGS，否则 GDsteady 遇前缘接触或反向滚动改用 SteadyGS。
-/// 停滞时从当前面力和划分继续 SteadyGS，数值失败则从本轮入口初值重试。
+/// 显式选择 ConvexGS 优先。其他算法遇尾缘接触改用 ConvexGS，否则 GDsteady 遇前缘接触
+/// 或反向滚动时改用 SteadyGS。
+/// 初值始终检查。实际启动 GDsteady 时首轮从零面力、全粘着开始，其余算法沿用初值。
+/// 累积修正过大或数值失败时 SteadyGS 从本轮入口初值重算，其他停滞从当前面力和划分继续。
 /// [`GdStats`] 在调用间累加，`history` 和 `inner_iterations` 只计入每轮最终采用的求解器。
 pub fn solve_steady_rolling_with_algorithm(
     p: &SteadyRollingProblem<'_>,
@@ -172,15 +174,19 @@ impl RollingChoice {
     ) -> Result<Self, TangentialError> {
         use RollingAlgorithm::*;
         let dir = Direction::from_angle(p.chi)?;
-        let touches = |col: usize| p.in_contact.chunks_exact(p.grid.mx).any(|row| row[col]);
+        let grid = p.grid;
+        let touches = |col: usize| p.in_contact.chunks_exact(grid.mx).any(|row| row[col]);
         let algorithm = match requested {
             ConvexGs { omegah, omegas } => {
-                if [omegah, omegas].iter().any(|v| !v.is_finite() || *v <= 0.) {
+                if [omegah, omegas]
+                    .into_iter()
+                    .any(|v| !(0.001..=1.9).contains(&v))
+                {
                     return Err(TangentialError::InvalidSolverParams);
                 }
                 requested
             }
-            _ if touches(dir.tail(p.grid.mx)) => {
+            _ if touches(dir.tail(grid.mx)) => {
                 let ncon = p.in_contact.iter().filter(|&&v| v).count();
                 let omega = if ncon <= 25 { 1. } else { 0.5 };
                 ConvexGs {
@@ -188,7 +194,7 @@ impl RollingChoice {
                     omegas: omega,
                 }
             }
-            GdSteady(_) if dir != Direction::Forward || touches(p.grid.mx - 1) => SteadyGs,
+            GdSteady(_) if dir != Direction::Forward || touches(grid.mx - 1) => SteadyGs,
             _ => requested,
         };
         Ok(Self { dir, algorithm })
@@ -206,9 +212,6 @@ pub(crate) fn steady_rolling_algorithm(
     stats: &mut GdStats,
     work: &mut RollingWorkspace,
 ) -> Result<(TangentialSolution, f64), TangentialError> {
-    if let RollingAlgorithm::GdSteady(gd) = algorithm {
-        gd.validate()?;
-    }
     let data = ContactData::from(p);
     let c = p.creepage;
     let params = p.solver;
@@ -263,7 +266,9 @@ pub(crate) fn steady_rolling_algorithm(
     let kernel = Kernel::new(&data)?;
     let unit = kernel.unit_displacement();
     let mut fields = Fields::new(kernel.sites.len());
-    if let Some(v) = initial {
+    // 只在 TANG 首轮前选择初值。外层重试继续使用上一轮的面力与划分。
+    if let Some(v) = initial.filter(|_| !matches!(choice.algorithm, RollingAlgorithm::GdSteady(_)))
+    {
         for (j, site) in kernel.sites.iter().enumerate() {
             let i = site.index;
             fields.state[j] = v.state[i];
@@ -272,8 +277,8 @@ pub(crate) fn steady_rolling_algorithm(
     }
     let convex =
         convex_data.map(|(omega, planes)| ConvexSweep::new(p, &kernel, dir, omega, planes));
-    let mut gradient = if let RollingAlgorithm::GdSteady(gd) = choice.algorithm {
-        let fft = if gd.convolution == Convolution::Fft {
+    let mut gradient = if let RollingAlgorithm::GdSteady(convolution) = choice.algorithm {
+        let fft = if convolution == Convolution::Fft {
             GdFft::prepare(&mut work.gd, p, &kernel)?;
             work.gd.as_mut()
         } else {
@@ -282,7 +287,6 @@ pub(crate) fn steady_rolling_algorithm(
         Some(Gradient {
             problem: p,
             kernel: &kernel,
-            params: gd,
             stats,
             fft,
         })
@@ -300,10 +304,10 @@ pub(crate) fn steady_rolling_algorithm(
             .as_mut()
             .and_then(|g| g.run(&mut fields, call, &mut sol.history));
         let used_gd = gd_stop.is_some();
-        let stop = if let Some(convex) = &convex {
+        let (stop, checks_passed) = if let Some(convex) = &convex {
             convex.run(&kernel, &mut fields, params, call, &mut sol.history)
         } else if let Some(stop) = gd_stop {
-            stop
+            (stop, true)
         } else {
             sweep
                 .get_or_insert_with(|| Sweep::new(p, &kernel, dir))
@@ -320,8 +324,10 @@ pub(crate) fn steady_rolling_algorithm(
         );
         sol.err = stop.dif;
         sol.tang_iterations = call;
-        sol.converged =
-            ready && (stop.dif < stop.difid || (used_gd && stop.dif == stop.difid)) && !diverged;
+        sol.converged = ready
+            && checks_passed
+            && (stop.dif < stop.difid || (used_gd && stop.dif == stop.difid))
+            && !diverged;
         if ready {
             break;
         }

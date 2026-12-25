@@ -7,6 +7,8 @@
 //! 容差依据见 `docs/migration/dossiers/normal_normcg.md`。
 //! 运行 `cargo test --release --test normal_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::hertz::{self, Geometry, Hertz3dInput, NormalLoad};
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
@@ -17,6 +19,7 @@ use contact_rs::normal::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{difference, exceeds, worst};
 
 const G: f64 = 82000.0;
 const NU: f64 = 0.28;
@@ -188,18 +191,10 @@ fn normcg_vs_fortran() {
         let cf = influence(&c);
         let s = solve(&c, &cf);
         let reference = &f0[&c.name];
-        let pmax = reference
-            .iter()
-            .map(|x| x.0)
-            .fold(0.0, f64::max)
-            .max(1e-300);
-        let dp0 = s
-            .pressure
-            .iter()
-            .zip(reference)
-            .map(|(a, b)| (a - b.0).abs())
-            .fold(0.0, f64::max);
-        let same_set = s.in_contact.iter().zip(reference).all(|(a, b)| *a == b.1);
+        let pmax = reference.iter().map(|x| x.0).fold(0.0, worst).max(1e-300);
+        let (pressure, in_contact): (Vec<f64>, Vec<bool>) = reference.iter().copied().unzip();
+        let dp0 = difference(&s.pressure, &pressure);
+        let same_set = s.in_contact == in_contact;
         let pen0 = t.f(&c.row, "f0_pen");
         let it0 = t.u(&c.row, "f0_itcg");
         let rel_pen0 = if pen0 == 0.0 {
@@ -218,7 +213,7 @@ fn normcg_vs_fortran() {
             s.converged
         );
         let tol = 100.0 * c.solver.eps;
-        if dp0 > tol * pmax || !same_set || rel_pen0 > tol || s.iterations != it0 {
+        if exceeds(dp0, tol * pmax) || !same_set || exceeds(rel_pen0, tol) || s.iterations != it0 {
             fails.push(format!("{}: 对 F0 超出 T-N1（Δp {:.2e}，接触集相同 {same_set}，pen {:.2e}，迭代 {} / {it0}）",
                 c.name, dp0 / pmax, rel_pen0, s.iterations));
         }
@@ -231,7 +226,7 @@ fn normcg_vs_fortran() {
                 (s.pen / pen1 - 1.0).abs()
             };
             let ncon = s.in_contact.iter().filter(|&&b| b).count();
-            if rel_pen1 > 1e-7 || ncon != ncon1 {
+            if exceeds(rel_pen1, 1e-7) || ncon != ncon1 {
                 fails.push(format!(
                     "{}: 对 F1 超出 T-N2（pen {rel_pen1:.2e}，接触数 {ncon}/{ncon1}）",
                     c.name
@@ -366,7 +361,10 @@ fn preconditioned_vs_fortran_production() {
             }
         };
         let ncon8 = s8.in_contact.iter().filter(|&&b| b).count();
-        if ncon8 != ncon1 || s8.iterations.abs_diff(it1) > 1 || rel(s8.pen, pen1) > 100.0 * 1e-8 {
+        if ncon8 != ncon1
+            || s8.iterations.abs_diff(it1) > 1
+            || exceeds(rel(s8.pen, pen1), 100.0 * 1e-8)
+        {
             fails.push(format!(
                 "{} eps=1e-8: 接触数 {ncon8}/{ncon1}，迭代 {}/{it1}，pen {:.2e}",
                 c.name,
@@ -382,25 +380,17 @@ fn preconditioned_vs_fortran_production() {
         };
         let s12 = solve_with(&c, &cf, fft12);
         let reference = &f2[&c.name];
-        let pmax = reference
-            .iter()
-            .map(|x| x.0)
-            .fold(0.0, f64::max)
-            .max(1e-300);
-        let dp = s12
-            .pressure
-            .iter()
-            .zip(reference)
-            .map(|(a, b)| (a - b.0).abs())
-            .fold(0.0, f64::max);
-        let same_set = s12.in_contact.iter().zip(reference).all(|(a, b)| *a == b.1);
+        let pmax = reference.iter().map(|x| x.0).fold(0.0, worst).max(1e-300);
+        let (pressure, in_contact): (Vec<f64>, Vec<bool>) = reference.iter().copied().unzip();
+        let dp = difference(&s12.pressure, &pressure);
+        let same_set = s12.in_contact == in_contact;
         let (pen2, it2) = (t.f(&c.row, "f2_pen"), t.u(&c.row, "f2_itcg"));
         println!("{}: eps=1e-8 迭代 Rust {} / F1 {it1}；eps=1e-12 迭代 Rust {} / F2 {it2}，max|Δp|/pmax {:.2e}，pen {:.2e}",
             c.name, s8.iterations, s12.iterations, dp / pmax, rel(s12.pen, pen2));
         if !same_set
-            || dp > 1e-10 * pmax
+            || exceeds(dp, 1e-10 * pmax)
             || s12.iterations.abs_diff(it2) > 1
-            || rel(s12.pen, pen2) > 1e-10
+            || exceeds(rel(s12.pen, pen2), 1e-10)
         {
             fails.push(format!(
                 "{} eps=1e-12: 接触集相同 {same_set}，Δp {:.2e}，迭代 {}/{it2}，pen {:.2e}",

@@ -169,7 +169,8 @@ template <int N> __device__ Sums<N> reduce(Sums<N> v) {
         shared[t / 32] = v;
     __syncthreads();
     if (t < 32) {
-        v = t < threads / 32 ? shared[t] : Sums<N>{};
+        // project 用 128 个线程，finish_step 等用 256 个。未参与的 warp 补零。
+        v = t < blockDim.x / 32 ? shared[t] : Sums<N>{};
 #pragma unroll
         for (int off = threads / 64; off > 0; off >>= 1)
 #pragma unroll

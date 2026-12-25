@@ -49,11 +49,10 @@ impl Element {
     }
 
     // m_solvpt.f90:2993–3166，先在库仑圆上解滑移方向，再对方向作松弛。
-    fn sliding(&self, eps: f64, omega: f64) -> (Update, bool) {
+    fn sliding(&self, norm: f64, eps: f64, omega: f64) -> (Update, bool) {
         let [[a, b], [c, d]] = self.coef;
         let [x, y] = self.free_slip;
         let g = self.bound;
-        let norm = length(self.free_slip);
         let mut p = [-g * x / norm, -g * y / norm];
         let mut si = self.slip_at(p);
         // 第一次 Newton 更新必做。奇异的雅可比保留本次 p 和 si。
@@ -137,7 +136,12 @@ pub(super) fn solve_element(
             }
             Trial::Slip => {
                 trial = Trial::Plastic;
-                el.sliding(eps, omega[1])
+                // 自由滑移的模长为零（含平方下溢）时没有可归一化的方向，转入 P、H。
+                let norm = length(el.free_slip);
+                if norm == 0. {
+                    continue;
+                }
+                el.sliding(norm, eps, omega[1])
             }
             Trial::Plastic => {
                 trial = Trial::Adhesion;
@@ -148,7 +152,8 @@ pub(super) fn solve_element(
             return update;
         }
     }
-    unreachable!("从粘着或滑移出发，第四次尝试一定给出弹性解")
+    // 第四次若仍是无方向的 S，保留上一次 H 的弹性解。
+    el.adhesion(s, omega[0]).0
 }
 
 #[cfg(test)]
@@ -186,6 +191,23 @@ mod tests {
             (h.state, h.traction, h.slip),
             (Adhesion, [1.0, 0.0], [1.0, 0.0])
         );
+    }
+
+    #[test]
+    fn underflowed_free_slip_norm_cannot_define_a_sliding_direction() {
+        let update = solve_element(
+            Slip,
+            [5., 0.],
+            [10., 1e-200],
+            [[2., 0.], [0., 3.]],
+            5.,
+            1e-6,
+            [1.; 2],
+        );
+        assert_eq!(update.state, Adhesion);
+        assert_eq!(update.traction[0], 0.);
+        assert!((update.traction[1] * 3. + 1e-200).abs() < 1e-215);
+        assert!(update.slip.iter().all(|s| s.is_finite()));
     }
 
     #[test]

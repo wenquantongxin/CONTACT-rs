@@ -28,6 +28,7 @@ pub(super) struct Evaluation {
 
 /// 给定轮对高度，搜索、求解并按库的定义汇总一侧车轮的力与力矩
 /// （m_wr_totforce.f90:88–100、203–257，m_wr_solvecp.f90:40–182）。
+/// `Ok` 也可能包含达到迭代上限的解，须逐斑检查 `normal_converged` 和 `tangential_converged`。
 pub fn solve_at_position(
     problem: &WheelRailProblem<'_>,
 ) -> Result<PositionSolution, WheelRailError> {
@@ -36,6 +37,7 @@ pub fn solve_at_position(
 
 /// 给定位姿，复用单斑算子及完全匹配的法向解。切向算法由工作区指定。
 /// 求解保持冷启动语义，不继承上次试算的切向初值。
+/// `Ok` 也可能包含达到迭代上限的解，须逐斑检查 `normal_converged` 和 `tangential_converged`。
 pub fn solve_at_position_with_workspace(
     problem: &WheelRailProblem<'_>,
     work: &mut ContactWorkspace,
@@ -46,6 +48,7 @@ pub fn solve_at_position_with_workspace(
 /// 搜索给定位置的真实斑，按库编号对每一斑指定法向力（N）。
 /// 几何和子斑取自 module 1，接触斑问题按 RE 83 的 module 3 约定求解
 /// （m_wr_solvecp.f90:40–182、m_scontc.f90:37–200）。力数须与真实斑数相同。
+/// `Ok` 也可能包含达到迭代上限的解，须逐斑检查 `normal_converged` 和 `tangential_converged`。
 pub fn solve_at_position_with_patch_forces(
     problem: &WheelRailProblem<'_>,
     forces: &[f64],
@@ -84,6 +87,10 @@ pub struct PatchLoads {
     pub counts: SolverCounts,
     /// 潜在网格边界上的接触单元数，非零时应复查网格范围。
     pub edge_contacts: usize,
+    /// 法向迭代是否在上限内达到容差。无接触时为 `true`。
+    pub normal_converged: bool,
+    /// 切向迭代是否在上限内达到容差且划分稳定。无需切向求解时为 `true`。
+    pub tangential_converged: bool,
 }
 
 /// 给定位姿的轻量输出。收敛与回退计数见 [`ContactWorkspace::stats`]。
@@ -97,6 +104,7 @@ pub struct PositionLoads {
 
 /// 只求动力学所需的力、力矩和计数，省略储能卷积、磨耗与场量输出。
 /// 搜索、法向和稳态切向求解与 [`solve_at_position_with_workspace`] 完全相同。
+/// `Ok` 也可能包含达到迭代上限的解，须逐斑检查 `normal_converged` 和 `tangential_converged`。
 pub fn solve_at_position_loads(
     problem: &WheelRailProblem<'_>,
     work: &mut ContactWorkspace,
@@ -113,6 +121,8 @@ pub fn solve_at_position_loads(
                 contact_forces: solved.contact_forces,
                 counts: solved.grid.counts,
                 edge_contacts: solved.grid.edge_contacts(),
+                normal_converged: solved.grid.normal_converged(),
+                tangential_converged: solved.grid.tangential_converged(),
             });
         }
     }
@@ -387,6 +397,8 @@ impl SolvedPatch<'_> {
             frictional_power: result.frictional_power,
             wear: result.wear,
             counts: result.counts,
+            normal_converged: result.normal_converged,
+            tangential_converged: result.tangential_converged,
         };
         Ok(sol)
     }

@@ -1,10 +1,11 @@
 //! ConvexGS（`m_solvpt.f90:1947–2322`）。逐个更新面力，尾缘不需要额外的外部单元。
 //! dq = dx 时前缘单元的 facdt = 1，无须修正滑移（`m_leadedge.f90:92–394`）。
+use super::audit::Audit;
 use super::element::{solve_element, Coefficients};
 use super::operators::{rms, Kernel, Planes, RollingRows};
 use super::rolling::{RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
 use super::solve::Fields;
-use super::sweep::{Direction, Stop};
+use super::sweep::{length_factor, Direction, Stop};
 use super::{ElementState, Pair, TangentialError, TangentialIteration};
 use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceError};
 
@@ -64,6 +65,7 @@ pub(super) struct ConvexSweep<'a> {
     reverse: bool,
     visits: Vec<(usize, Pair)>,
     facnel: f64,
+    length_factor: f64,
 }
 
 impl<'a> ConvexSweep<'a> {
@@ -93,6 +95,7 @@ impl<'a> ConvexSweep<'a> {
             coef: [[xx, xy], [yx, yy]],
             omega,
             reverse,
+            length_factor: length_factor(p.grid.mx, p.in_contact),
             facnel: f64::from(((kernel.npot as f32) / (visits.len() as f32)).sqrt()),
             visits,
         }
@@ -105,21 +108,30 @@ impl<'a> ConvexSweep<'a> {
         params: SteadyRollingSolverParams,
         call: usize,
         history: &mut Vec<TangentialIteration>,
-    ) -> Stop {
+    ) -> (Stop, bool) {
         let mut p = vec![[0.; 2]; kernel.npot];
         for (j, site) in kernel.sites.iter().enumerate() {
             p[site.index] = fields.traction[j];
         }
         let mut rows = RollingRows::with_planes(kernel, self.reverse, self.planes);
-        let (mut dif, mut difid, mut first) = (2., 1., 0.);
+        // 小松弛量会按比例缩小更新量。停止判据同步收紧，history 仍记录原始 difid。
+        let factor = (self.omega[0].min(self.omega[1]) / 0.1).min(1.);
+        let (mut dif, mut threshold, mut first) = (2., 1., 0.);
         let mut iteration = 0;
-        while dif >= difid && iteration < params.maxgs {
+        let mut slip_dif = 0.;
+        let mut before = vec![([0.; 2], [0.; 2]); self.visits.len()];
+        let mut passed = true;
+        while (dif >= threshold || !passed) && iteration < params.maxgs {
             iteration += 1;
+            let skip = iteration > 1000 && iteration % 2 == 1;
+            // 下一次跳过的恰好是本次完整扫描结束时的滑移单元，只需保留一个均方根。
+            let track_slip = iteration >= 1000 && !skip;
+            let mut slip_sum = 0.;
             dif = 0.;
             let mut adhesion = 0;
             for &(j, rhs) in &self.visits {
                 // 跳过的滑移单元仍计入 nslip，保留其面力和上次的滑移。
-                if iteration > 1000 && iteration % 2 == 1 && fields.state[j] == ElementState::Slip {
+                if skip && fields.state[j] == ElementState::Slip {
                     continue;
                 }
                 let site = &kernel.sites[j];
@@ -128,10 +140,12 @@ impl<'a> ConvexSweep<'a> {
                     None => kernel.rolling_displacement(site, &p, self.planes),
                 };
                 let old = p[site.index];
+                let slip = [rhs[0] + u[0], rhs[1] + u[1]];
+                before[j] = (old, slip);
                 let update = solve_element(
                     fields.state[j],
                     old,
-                    [rhs[0] + u[0], rhs[1] + u[1]],
+                    slip,
                     self.coef,
                     site.bound,
                     params.eps,
@@ -139,13 +153,35 @@ impl<'a> ConvexSweep<'a> {
                 );
                 adhesion += usize::from(update.state == ElementState::Adhesion);
                 let [px, py] = update.traction;
-                dif = dif + (old[0] - px).powi(2) + (old[1] - py).powi(2);
+                let dx2 = (old[0] - px).powi(2);
+                let dy2 = (old[1] - py).powi(2);
+                dif = dif + dx2 + dy2;
+                if track_slip && update.state == ElementState::Slip {
+                    slip_sum = slip_sum + dx2 + dy2;
+                }
                 p[site.index] = update.traction;
                 fields.state[j] = update.state;
                 fields.slip[j] = update.slip;
             }
             dif = (dif / (2 * self.visits.len()) as f64).sqrt();
-            difid = params.eps * (self.facnel * rms(&p, kernel.npot)).max(1e-6);
+            let scale = self.facnel * rms(&p, kernel.npot);
+            let difid = params.eps * scale.max(1e-6);
+            threshold = difid * self.length_factor * factor;
+            if track_slip {
+                slip_dif = (slip_sum / (2 * self.visits.len()) as f64).sqrt();
+            }
+            passed = !skip || slip_dif < threshold;
+            if passed && dif < threshold {
+                passed = Audit::sweep(
+                    kernel,
+                    self.reverse,
+                    params.eps,
+                    scale,
+                    &before,
+                    &p,
+                    |j, _| fields.state[j],
+                );
+            }
             if iteration == 1 {
                 first = dif;
             }
@@ -161,6 +197,9 @@ impl<'a> ConvexSweep<'a> {
         for (j, site) in kernel.sites.iter().enumerate() {
             fields.traction[j] = p[site.index];
         }
-        Stop::after_sweeps(dif, difid, first, iteration, params.maxgs)
+        (
+            Stop::after_sweeps(dif, threshold, first, iteration, params.maxgs),
+            passed,
+        )
     }
 }

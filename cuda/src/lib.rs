@@ -1,13 +1,13 @@
 //! CONTACT-rs 的 CUDA 批设备：NormCG 和稳态滚动的 GDsteady 在 GPU 上成批求解。
 //!
-//! [`CudaDevice`] 实现主库的 [`BatchDevice`]，交给 `solve_wheels_in_batches` 一类的成批入口使用。
+//! `CudaDevice` 实现主库的 `BatchDevice`，交给 `solve_wheels_in_batches` 一类的成批入口使用。
 //! 核的源码在 `kernels/`，由 `build.rs` 用 nvcc 编译；本文件只做请求与 C 任务之间的转换。
 //!
 //! 设备只接影响系数是零平移、无材料耦合的分片常数弹性核的问题，成批入口给出的都是这一种。
 //! 此外不接、由主机求解的：法向不是给定压入量、不用 FFT 的预条件和卷积、不多于 400 格或一维
 //! 超过 768 格的；切向不是正向滚动、接触区贴着网格的 x 两端、活动窗口高于 256 行或一维超过
-//! 320 格、接触集与正压力的单元不一致的。接下的切向问题在迭代中停滞、线搜索失败或出现非有限值
-//! 时也交回主机求解，同主机上的 GDsteady 在这些情形下改用 SteadyGS 一样。
+//! 320 格、接触集与正压力的单元不一致的。接下的切向问题在迭代中停滞、
+//! 线搜索失败或出现非有限值时也交回主机求解，同主机上的 GDsteady 在这些情形下改用 SteadyGS 一样。
 //!
 //! 一个斑的 FFT 尺寸只由它自己的网格（切向是活动窗口）决定，同批里尺寸相同的斑才合成一组，
 //! 所以同一个问题的解与同批的其他问题无关。
@@ -265,8 +265,9 @@ impl BatchDevice for CudaDevice {
         let mut fields = Vec::new();
         let mut jobs = Vec::new();
         for (i, r) in requests.iter().enumerate() {
+            let grid = r.grid;
             let lengths = [r.normal_pressure.len(), r.in_contact.len()];
-            let Some([mx, my]) = extent(r.grid, &r.influence, r.poisson, lengths) else {
+            let Some([mx, my]) = extent(grid, &r.influence, r.poisson, lengths) else {
                 continue;
             };
             // 核把压力为正的单元当作接触集。两者不一致的问题留给主机。
@@ -396,4 +397,126 @@ fn normal_solution(
         err: job.err,
         converged,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
+    use contact_rs::tangential::{Creepage, SteadyRollingSolverParams};
+    use std::sync::Arc;
+
+    fn strip(pn: Vec<f64>, dy: f64, creepage: Creepage, eps: f64) -> TangentialRequest {
+        let grid = UniformGrid {
+            mx: pn.len(),
+            my: 1,
+            dx: 0.1,
+            dy,
+        };
+        let influence = elastic_piecewise_constant(
+            ElasticParams { ak: 0., nu: 0.28 },
+            GridSpec {
+                mx: grid.mx,
+                my: grid.my,
+                dx: grid.dx,
+                dy: grid.dy,
+                xshift: 0.,
+                yshift: 0.,
+            },
+        )
+        .unwrap();
+        TangentialRequest {
+            grid,
+            x0: -0.5 * (grid.mx - 1) as f64 * grid.dx,
+            y0: 0.,
+            influence: Arc::new(influence),
+            shear_modulus: 82_000.,
+            poisson: 0.28,
+            in_contact: pn.iter().map(|&v| v > 0.).collect(),
+            normal_pressure: pn,
+            friction: 0.3,
+            creepage,
+            chi: 0.,
+            solver: SteadyRollingSolverParams {
+                maxgs: 999,
+                maxin: 100,
+                eps,
+            },
+        }
+    }
+
+    #[test]
+    fn rounded_spin_returns_to_host_when_the_corrections_accumulate() {
+        let mut pn = vec![900.; 130];
+        pn[0] = 0.;
+        pn[129] = 0.;
+        let request = strip(
+            pn,
+            0.01,
+            Creepage {
+                cksi: -1.029e-5,
+                ceta: 0.,
+                cphi: 4.82e-6,
+            },
+            1e-3,
+        );
+        // 同一网格的零蠕滑问题可由设备解出，排除因尺寸或输入检查被拒。
+        let mut control = request.clone();
+        control.creepage = Creepage {
+            cksi: 0.,
+            ceta: 0.,
+            cphi: 0.,
+        };
+        let out = CudaDevice::new().unwrap().tangential(&[control, request]);
+        assert!(out[0].as_ref().unwrap().as_ref().unwrap().0.converged);
+        assert!(out[1].is_none());
+    }
+
+    #[test]
+    fn sliding_direction_and_zero_step_are_checked_in_the_same_batch() {
+        let pn = (0..242)
+            .map(|i| {
+                if i == 0 {
+                    0.
+                } else {
+                    800. * (241 - i) as f64 / 240.
+                }
+            })
+            .collect();
+        let square = strip(
+            pn,
+            0.1,
+            Creepage {
+                cksi: -6.29e-5,
+                ceta: 1.258e-9,
+                cphi: 0.,
+            },
+            1e-5,
+        );
+        let mut pn = vec![900.; 320];
+        pn[0] = 0.;
+        pn[319] = 0.;
+        let zero = strip(
+            pn,
+            0.01,
+            Creepage {
+                cksi: 0.,
+                ceta: 0.,
+                cphi: 0.,
+            },
+            1e-3,
+        );
+        let mut tiny = zero.clone();
+        tiny.creepage.ceta = -1.44e-14;
+        let out = CudaDevice::new().unwrap().tangential(&[square, zero, tiny]);
+        assert!(out[0].is_none());
+        let control = &out[1].as_ref().unwrap().as_ref().unwrap().0;
+        assert!(control.converged && control.inner_iterations == 0);
+        // 设备可以把数值退化的问题交回主机，但不能把非零响应当作零步收敛。
+        if let Some(result) = &out[2] {
+            let sol = &result.as_ref().unwrap().0;
+            assert!(sol.converged && sol.inner_iterations > 0);
+            assert!((sol.fy - 1.48196762e-7).abs() < 1e-10);
+        }
+    }
 }

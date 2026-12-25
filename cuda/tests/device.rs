@@ -16,7 +16,7 @@ use contact_rs::module3::{
 };
 use contact_rs::normal::{NormalControl, NormalError, NormalSolution};
 use contact_rs::profile::{from_points, ProfileKind, ProfileOptions};
-use contact_rs::tangential::{GdParams, RollingAlgorithm, TangentialError};
+use contact_rs::tangential::{RollingAlgorithm, TangentialError};
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
 use contact_rs::wheelrail::{
     solve_at_markers, solve_wheels_in_batches, MarkerModel, MarkerPatch, MarkerSettings, Side,
@@ -122,13 +122,10 @@ fn problems(model: &MarkerModel, wheels: &[WheelMarkers]) -> Recorder {
     recorder
 }
 
-/// 主机上 FFT 卷积的 GDsteady，参数同设备上的核。
+/// 主机上 FFT 卷积的 GDsteady，迭代与设备上的核相同。
 fn gdsteady() -> HostDevice {
     HostDevice {
-        algorithm: RollingAlgorithm::GdSteady(GdParams {
-            convolution: Convolution::Fft,
-            ..GdParams::performance()
-        }),
+        algorithm: RollingAlgorithm::GdSteady(Convolution::Fft),
     }
 }
 
@@ -141,10 +138,17 @@ fn solved<T, E: std::fmt::Debug>(result: &Option<Result<T, E>>) -> &T {
 }
 
 fn largest(values: impl IntoIterator<Item = f64>) -> f64 {
-    values.into_iter().fold(0., |m, v| m.max(v.abs()))
+    values.into_iter().fold(0., |m, v| {
+        if v.is_nan() {
+            f64::INFINITY
+        } else {
+            m.max(v.abs())
+        }
+    })
 }
 
 fn difference(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "两列数的长度");
     largest(a.iter().zip(b).map(|(a, b)| a - b))
 }
 

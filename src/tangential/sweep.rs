@@ -1,3 +1,4 @@
+use super::audit::Audit;
 use super::element::{solve_element, Coefficients};
 use super::operators::{length, rms, Kernel, RollingRows};
 use super::rolling::{relaxation, RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
@@ -53,6 +54,21 @@ impl Direction {
     }
 }
 
+// GS 在长接触段中只靠单元自身的改变量容易过早停止。按最长的连续接触段收紧门槛，
+// 不跨空隙或行界。接触集在 TANG 各轮间不变，构造扫描器时只算一次。
+pub(super) fn length_factor(mx: usize, in_contact: &[bool]) -> f64 {
+    if mx <= 512 {
+        return 1.;
+    }
+    let longest = in_contact
+        .chunks_exact(mx)
+        .flat_map(|row| row.split(|&inside| !inside))
+        .map(<[bool]>::len)
+        .max()
+        .unwrap_or(0);
+    512. / longest.max(512) as f64
+}
+
 struct Visit {
     site: usize,
     tail: usize,
@@ -67,6 +83,7 @@ pub(super) struct Sweep {
     coef: Vec<Coefficients>,
     omega: Pair,
     facnel: f64,
+    length_factor: f64,
 }
 
 pub(super) struct Stop {
@@ -178,6 +195,7 @@ impl Sweep {
             bounds,
             coef,
             omega: relaxation(ncon, dq / p.grid.dy),
+            length_factor: length_factor(mx, p.in_contact),
             facnel: f64::from(((kernel.npot as f32) / (ncon as f32)).sqrt()),
         }
     }
@@ -190,12 +208,14 @@ impl Sweep {
         params: SteadyRollingSolverParams,
         call: usize,
         history: &mut Vec<TangentialIteration>,
-    ) -> Stop {
+    ) -> (Stop, bool) {
         let mut work = SweepFields::new(kernel, fields, self.mx, self.dir);
         let mut rows = RollingRows::new(kernel, self.dir == Direction::Reverse);
-        let (mut dif, mut difid, mut first) = (2.0, 1.0, 0.0);
+        let (mut dif, mut threshold, mut first) = (2.0, 1.0, 0.0);
         let mut iteration = 0;
-        while dif >= difid && iteration < params.maxgs {
+        let mut before = vec![([0.; 2], [0.; 2]); self.visits.len()];
+        let mut passed = true;
+        while (dif >= threshold || !passed) && iteration < params.maxgs {
             iteration += 1;
             dif = 0.0;
             let mut adhesion = 0;
@@ -208,10 +228,12 @@ impl Sweep {
                     None => kernel.difference_displacement(site, &work.dp),
                 };
                 let old = work.p[i];
+                let slip = [visit.rhs[0] + u[0], visit.rhs[1] + u[1]];
+                before[visit.site] = (old, slip);
                 let update = solve_element(
                     work.state[i],
                     old,
-                    [visit.rhs[0] + u[0], visit.rhs[1] + u[1]],
+                    slip,
                     self.coef[i.abs_diff(j)],
                     site.bound,
                     params.eps,
@@ -227,7 +249,20 @@ impl Sweep {
                 work.propagate(i, visit.tail, self.dir, &self.bounds);
             }
             dif = (dif / (2 * self.visits.len()) as f64).sqrt();
-            difid = params.eps * (self.facnel * rms(&work.p, kernel.npot)).max(1e-6);
+            let scale = self.facnel * rms(&work.p, kernel.npot);
+            let difid = params.eps * scale.max(1e-6);
+            threshold = difid * self.length_factor;
+            if dif < threshold {
+                passed = Audit::sweep(
+                    kernel,
+                    self.dir == Direction::Reverse,
+                    params.eps,
+                    scale,
+                    &before,
+                    &work.p,
+                    |_, i| work.state[i],
+                );
+            }
             if iteration == 1 {
                 first = dif;
             }
@@ -244,7 +279,10 @@ impl Sweep {
             fields.traction[j] = work.p[site.index];
             fields.state[j] = work.state[site.index];
         }
-        Stop::after_sweeps(dif, difid, first, iteration, params.maxgs)
+        (
+            Stop::after_sweeps(dif, threshold, first, iteration, params.maxgs),
+            passed,
+        )
     }
 }
 

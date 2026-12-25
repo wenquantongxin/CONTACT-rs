@@ -2,20 +2,21 @@
 """Golden data for steady rolling with GDsteady, T=3, G=5 (tests/data/gdsteady/).
 
 GDsteady (gdsteady.f90) is CONTACT's gradient descent solver for steady rolling. The cases run it through
-the library API with explicit parameters [KDOWFB, FDECAY, BETATH, D_IFC, D_LIN, D_CNS, D_SLP, POW_S]:
+the library API with the parameters of CONTACT's performance tests (perfc_test/tang_problm_*.inp), E_trl among
+them, which are the only ones in the Rust port:
 
-  A*  E_trl with the parameters of CONTACT's performance tests (perfc_test/tang_problm_*.inp), from the
-      linear regime to full slip, 2D and 3D, with gaps inside the rows; A14 and A15 bracket the scaling at
-      which an element with reversed slip may return to adhesion. The strips have a lateral creepage of
-      1e-8, so that their lateral tractions are not made of rounding errors
-  B*  other projections and scalings: E_down(3), E_keep(0.9), E_down(2) as fall-back at beta < 0.2, and the
-      scaling of perfc_test/tang_parall_*.inp
+  A*  from the linear regime to full slip, 2D and 3D, with gaps inside the rows; A14 and A15 bracket the
+      scaling at which an element with reversed slip may return to adhesion; A16 switches to E_down in every
+      other iteration for long stretches. The strips have a lateral creepage of 1e-8, so that their lateral
+      tractions are not made of rounding errors
   C*  few iterations allowed: GDsteady reports stagnation and the library continues with SteadyGS (C1, C2), or
       returns the solution at the limit without a message (C3)
-  E*  contact at the leading edge, where GDsteady keeps the first column free of traction (LEDGER L-053)
+  E*  contact at the leading edge, where GDsteady keeps the first column free of traction (LEDGER L-053); the Rust
+      port solves these problems with SteadyGS
   P*  strips with purely longitudinal creepage: rounding errors in the lateral tractions steer the iteration
-  S*  problems in which GDsteady returns a wrong solution without any message (LEDGER L-055). S1 to S5:
-      an element that returned to adhesion is still scaled by almost zero; S6: the last step is zero
+  S*  problems in which GDsteady returns a wrong solution without any message: S1 to S5, an element that returned to
+      adhesion is still scaled by almost zero (LEDGER L-055); S6 and S7, contacts with many columns and few rows, in
+      which the small residual slips of the elements add up along the rows (L-061)
   W*  wheel-rail contact (module 1, D=2): the right wheel S1002 on the rail UIC60 of the Manchester benchmark,
       with the wheelset height found for 10 kN; one case per contact patch
 
@@ -23,7 +24,7 @@ For the E and S cases the solution of the default solver SteadyGS (G=0) is the r
 checks that GDsteady differs from it; for the others it checks that they agree.
 
 Set-up as gen_convexgs_golden.py: I=0, P=2, F=0, L=0, M=0, maxout=1, chi=0, dq=dx, flow=6 logs, one process
-per run; runs r0: eps=1e-5, r1: eps=1e-8, r2: eps=1e-12. Five runs with the input moved by one ulp (h per
+per run; runs r0: eps=1e-5, r1: eps=1e-8, r2: eps=1e-12. Five runs in which the input changes by 2^-52 of its value (h per
 element; for W the height and the pitch velocity of the wheelset) measure how far the library's own solution
 and iteration count depend on rounding.
 
@@ -51,70 +52,58 @@ from gen_convexgs_golden import R920, STRIP, build_h, centred, grid  # noqa: E40
 from gen_tang_golden import diff_stats, fmt, library_identity  # noqa: E402
 from gen_wr_patch_golden import PROFILES, VPITCH  # noqa: E402
 
-ULP = 2.0 ** -52
+ULP = 2.0 ** -52  # relative change; the nearest double or the one after it
 EPS = {"r0": 1e-5, "r1": 1e-8, "r2": 1e-12}
 MAXIN = 100
-PERF = [1, 1.0, 0.05, 2.0, -1.0, 1.0, 2.6, 1.0]
-DOWN3 = [1, -3.0, 0.05, 2.0, -1.0, 1.0, 2.6, 1.0]
-KEEP = [1, 0.9, 0.05, 2.0, -1.0, 1.0, 2.6, 1.0]
-FALLBACK = [2, 1.0, 0.2, 2.0, -1.0, 1.0, 2.6, 1.0]
-PARALL = [1, 1.0, 0.05, 1.0, 0.0, 1.0, 1.0, 0.9]
+PERF = [1, 1.0, 0.05, 2.0, -1.0, 1.0, 2.6, 1.0]  # KDOWFB, FDECAY, BETATH, D_IFC, D_LIN, D_CNS, D_SLP, POW_S
 
 CARTER = grid(55, 1, 0.04, 200.0, -1.05, 0.0, STRIP)
 CIRCLE = centred(24, 24, 0.2857529255958418)
 FINE = centred(48, 48, 0.1428764627979209)
 ELLIPSE = grid(30, 20, 0.26, 0.21, -3.72, -2.025, [(R920, 1.0 / 300.0, 0.0, 0.0, 0.0)])
-DXDY6 = grid(9, 36, 0.6, 0.1, -2.4, -1.75, [(R920, R920, 0.0, 0.0, 0.0)])
+DXDY4 = grid(9, 24, 0.6, 0.15, -2.4, -1.725, [(R920, R920, 0.0, 0.0, 0.0)])
 SMALL = grid(9, 9, 0.6, 0.6, -2.4, -2.4, [(R920, R920, 0.0, 0.0, 0.0)])
 GAPS = grid(40, 30, 0.25, 0.3, -4.9, -4.4,
             [(1.0 / 500.0, R920, -2.2, 0.3, 0.0), (1.0 / 400.0, 1.0 / 500.0, 2.3, 0.6, 0.002)])
 LEAD = grid(23, 26, 0.3, 0.3, -3.75, -3.75, [(R920, R920, 0.0, 0.0, 0.0)])
 LEAD_CUT = grid(20, 26, 0.3, 0.3, -3.75, -3.75, [(R920, R920, 0.0, 0.0, 0.0)])
+NARROW = grid(284, 3, 0.05, 0.015, -7.075, -0.015, [(0.0007, 0.0056, 0.0, 0.0, 0.0)])
+CYLINDER = grid(265, 5, 0.1, 0.17, -13.2, -0.34, [(0.00022, 0.0, 0.0, 0.0, 0.0)])
 RELEASED = grid(18, 20, 0.261, 0.326, -2.2185, -3.097, [(0.000591, 0.000699, 0.0, 0.0, 0.0)])
 KEPT = grid(20, 18, 0.333, 0.236, -3.1635, -2.006, [(0.000932, 0.00101, 0.0, 0.0, 0.0)])
+SHORT_STEPS = grid(18, 7, 0.25, 0.17, -2.125, -0.51, [(0.0012, 0.024, 0.0, 0.0, 0.0)])
 MIXED = (0.001, 0.0005, 0.0002)
 
-# name, geometry, control, mu, (cksi, ceta, cphi), parameters, maxgs, runs, note
+# name, geometry, control, mu, (cksi, ceta, cphi), maxgs, runs, note
 CASES = [
-    ("A1_carter064", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 1e-8, 0.0), PERF, 999, ("r0", "r2"),
-     "Carter; partial slip"),
-    ("A2_carter091", CARTER, ("fn", 35780.0), 0.3, (-0.00042, 1e-8, 0.0), PERF, 999, ("r0", "r2"),
-     "Carter; near full slip"),
-    ("A3_carter_full", CARTER, ("fn", 35780.0), 0.3, (-0.00072, 1e-8, 0.0), PERF, 999, ("r0", "r2"),
-     "Carter; full slip"),
-    ("A4_xi", CIRCLE, ("fn", 1e4), 0.3, (0.0005, 0.0, 0.0), PERF, 999, ("r0", "r2"), "circle; longitudinal creepage"),
-    ("A5_mixed", CIRCLE, ("fn", 1e4), 0.3, MIXED, PERF, 999, ("r0", "r1", "r2"), "circle; creepages and spin"),
-    ("A6_full", CIRCLE, ("fn", 1e4), 0.3, (0.004, 0.0, 0.0), PERF, 999, ("r0", "r2"), "circle; full slip"),
-    ("A7_spin", CIRCLE, ("fn", 1e4), 0.3, (0.0, 0.0, 0.0004), PERF, 999, ("r0", "r2"), "circle; spin"),
-    ("A8_ellipse", ELLIPSE, ("fn", 1e4), 0.25, (0.0008, -0.0004, 0.0001), PERF, 999, ("r0", "r2"), "ellipse"),
-    ("A9_dxdy6", DXDY6, ("fn", 1e3), 0.3, (0.0003, 0.0001, 0.0), PERF, 999, ("r0", "r2"), "dx/dy = 6"),
-    ("A10_small", SMALL, ("fn", 1e3), 0.3, (0.0003, 0.0, 0.0), PERF, 999, ("r0", "r2"), "21 contact elements"),
-    ("A11_linear", CIRCLE, ("fn", 1e4), 0.3, (1e-6, 0.0, 0.0), PERF, 999, ("r0", "r2"), "linear regime"),
-    ("A12_fine", FINE, ("fn", 1e4), 0.3, MIXED, PERF, 999, ("r0",), "circle on 48 x 48"),
-    ("A13_gaps", GAPS, ("pen", 0.02), 0.35, (-0.0012, 0.0006, -0.0003), PERF, 999, ("r0", "r2"),
+    ("A1_carter064", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 1e-8, 0.0), 999, ("r0", "r2"), "Carter; partial slip"),
+    ("A2_carter091", CARTER, ("fn", 35780.0), 0.3, (-0.00042, 1e-8, 0.0), 999, ("r0", "r2"), "Carter; near full slip"),
+    ("A3_carter_full", CARTER, ("fn", 35780.0), 0.3, (-0.00072, 1e-8, 0.0), 999, ("r0", "r2"), "Carter; full slip"),
+    ("A4_xi", CIRCLE, ("fn", 1e4), 0.3, (0.0005, 0.0, 0.0), 999, ("r0", "r2"), "circle; longitudinal creepage"),
+    ("A5_mixed", CIRCLE, ("fn", 1e4), 0.3, MIXED, 999, ("r0", "r1", "r2"), "circle; creepages and spin"),
+    ("A6_full", CIRCLE, ("fn", 1e4), 0.3, (0.004, 0.0, 0.0), 999, ("r0", "r2"), "circle; full slip"),
+    ("A7_spin", CIRCLE, ("fn", 1e4), 0.3, (0.0, 0.0, 0.0004), 999, ("r0", "r2"), "circle; spin"),
+    ("A8_ellipse", ELLIPSE, ("fn", 1e4), 0.25, (0.0008, -0.0004, 0.0001), 999, ("r0", "r2"), "ellipse"),
+    ("A9_dxdy4", DXDY4, ("fn", 1e3), 0.3, (0.0003, 0.0001, 0.0), 999, ("r0", "r2"), "dx/dy = 4"),
+    ("A10_small", SMALL, ("fn", 1e3), 0.3, (0.0003, 0.0, 0.0), 999, ("r0", "r2"), "21 contact elements"),
+    ("A11_linear", CIRCLE, ("fn", 1e4), 0.3, (1e-6, 0.0, 0.0), 999, ("r0", "r2"), "linear regime"),
+    ("A12_fine", FINE, ("fn", 1e4), 0.3, MIXED, 999, ("r0",), "circle on 48 x 48"),
+    ("A13_gaps", GAPS, ("pen", 0.02), 0.35, (-0.0012, 0.0006, -0.0003), 999, ("r0", "r2"),
      "two contact areas side by side in the same rows"),
-    ("A14_released", RELEASED, ("pen", 0.00244), 0.357, (-0.000406, 0.000392, 0.000048), PERF, 999, ("r1",),
+    ("A14_released", RELEASED, ("pen", 0.00244), 0.357, (-0.000406, 0.000392, 0.000048), 999, ("r1",),
      "an element with reversed slip and a scaling between 0.001 and 0.01 returns to adhesion"),
-    ("A15_kept", KEPT, ("pen", 0.00736), 0.413, (-0.000247, -0.00107, 0.000166), PERF, 999, ("r1",),
+    ("A15_kept", KEPT, ("pen", 0.00736), 0.413, (-0.000247, -0.00107, 0.000166), 999, ("r1",),
      "an element with reversed slip and a scaling below 0.001 stays in the slip area"),
-    ("B1_down3", CIRCLE, ("fn", 1e4), 0.3, MIXED, DOWN3, 999, ("r1",), "E_down(3)"),
-    ("B2_keep", CIRCLE, ("fn", 1e4), 0.3, MIXED, KEEP, 999, ("r1",), "E_keep(0.9)"),
-    ("B3_parall", CIRCLE, ("fn", 1e4), 0.3, MIXED, PARALL, 999, ("r1",), "scaling of tang_parall"),
-    ("B4_fallback", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 1e-8, 0.0), FALLBACK, 999, ("r1",),
-     "E_down(2) at beta < 0.2"),
-    ("B5_fallback", ELLIPSE, ("fn", 1e4), 0.25, (0.0008, -0.0004, 0.0001), FALLBACK, 999, ("r1",),
-     "E_down(2) at beta < 0.2"),
-    ("B6_down3_gaps", GAPS, ("pen", 0.02), 0.35, (-0.0012, 0.0006, -0.0003), DOWN3, 999, ("r1",),
-     "E_down(3) with gaps"),
-    ("C1_changing", CIRCLE, ("fn", 1e4), 0.3, MIXED, PERF, 30, ("r1",),
-     "maxgs = 30: the element division still changes"),
-    ("C2_stagnation", CIRCLE, ("fn", 1e4), 0.3, MIXED, PERF, 50, ("r1",), "maxgs = 50: residual slip too large"),
-    ("C3_limit", CIRCLE, ("fn", 1e4), 0.3, MIXED, PERF, 80, ("r1",), "maxgs = 80: stops at the limit; no message"),
-    ("E1_lead", LEAD, ("pen", 0.0186), 0.3, MIXED, PERF, 999, ("r1",), "contact touches the leading column"),
-    ("E2_lead_cut", LEAD_CUT, ("pen", 0.0186), 0.3, MIXED, PERF, 999, ("r1",), "contact cut at the leading edge"),
-    ("P1_pure", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 0.0, 0.0), PERF, 999, ("r0", "r2"),
+    ("A16_short_steps", SHORT_STEPS, ("pen", 0.00524), 0.3, (-0.00034, -0.000032, -0.000065), 999, ("r1",),
+     "70 of 190 iterations with E_down(1)"),
+    ("C1_changing", CIRCLE, ("fn", 1e4), 0.3, MIXED, 30, ("r1",), "maxgs = 30: the element division still changes"),
+    ("C2_stagnation", CIRCLE, ("fn", 1e4), 0.3, MIXED, 50, ("r1",), "maxgs = 50: residual slip too large"),
+    ("C3_limit", CIRCLE, ("fn", 1e4), 0.3, MIXED, 80, ("r1",), "maxgs = 80: stops at the limit; no message"),
+    ("E1_lead", LEAD, ("pen", 0.0186), 0.3, MIXED, 999, ("r1",), "contact touches the leading column"),
+    ("E2_lead_cut", LEAD_CUT, ("pen", 0.0186), 0.3, MIXED, 999, ("r1",), "contact cut at the leading edge"),
+    ("P1_pure", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 0.0, 0.0), 999, ("r0", "r2"),
      "as A1 without lateral creepage"),
-    ("P2_pure_full", CARTER, ("fn", 35780.0), 0.3, (-0.00072, 0.0, 0.0), PERF, 999, ("r0", "r2"),
+    ("P2_pure_full", CARTER, ("fn", 35780.0), 0.3, (-0.00072, 0.0, 0.0), 999, ("r0", "r2"),
      "as A3 without lateral creepage"),
 ]
 
@@ -131,7 +120,7 @@ WHEEL_RAIL = [
 for name, y, yaw, pitch, (d_sep, d_comb), patch, runs, note in WHEEL_RAIL:
     state = dict(side=1, y_ws=y, roll_ws=0.0, yaw_ws=yaw, vpitch=VPITCH[0] * pitch, d_sep=d_sep, d_comb=d_comb,
                  dx=0.3, ds=0.3, **PROFILES)
-    CASES.append((name, dict(state=state, patch=patch), ("wheel", None), 0.3, None, PERF, 999, runs,
+    CASES.append((name, dict(state=state, patch=patch), ("wheel", None), 0.3, None, 999, runs,
                   "wheel-rail; " + note))
 
 
@@ -160,15 +149,19 @@ for name, seed, note in (("S1_strip", 669, "strip; longitudinal creepage"),
                          ("S5_lateral", 161, "ellipse; lateral creepage")):
     g_, ctl_, creep_, eps_ = symmetric(seed)
     EPS[name.split("_")[0].lower()] = eps_
-    CASES.append((name, g_, ctl_, 0.3, creep_, PERF, 999, (name.split("_")[0].lower(),), note))
-CASES.append(("S6_zero_step", CARTER, ("fn", 35780.0), 0.3, (-0.00024, 1e-10, 0.0), FALLBACK, 999, ("r2",),
-              "as B4 with a lateral creepage of 1e-10 and eps = 1e-12"))
+    CASES.append((name, g_, ctl_, 0.3, creep_, 999, (name.split("_")[0].lower(),), note))
+CASES += [
+    ("S6_narrow", NARROW, ("pen", 0.0249), 0.3, (-0.0007, -0.00063, -0.000012), 999, ("r0",),
+     "218 columns and 3 rows in contact"),
+    ("S7_cylinder", CYLINDER, ("pen", 0.029), 0.3, (-0.00011, 0.000069, 0.000035), 999, ("r0",),
+     "cylinder of finite width; 5 rows in contact"),
+]
 
 
 def library_case(c, eps, flow=6, **over):
-    name, g, ctl, mu, creep, gd, maxgs, runs, note = c
+    name, g, ctl, mu, creep, maxgs, runs, note = c
     d = dict(g=82000.0, nu=g["nu"], fstat=mu, fkin=mu, tang=3, force=0, cksi=creep[0], ceta=creep[1], cphi=creep[2],
-             chi=0.0, veloc=30000.0, g_digit=5, gd=gd, maxgs=maxgs, maxin=MAXIN, maxnr=30, maxout=1, eps=eps, flow=flow,
+             chi=0.0, veloc=30000.0, g_digit=5, gd=PERF, maxgs=maxgs, maxin=MAXIN, maxnr=30, maxout=1, eps=eps, flow=flow,
              mx=g["mx"], my=g["my"], xc1=g["x0"], yc1=g["y0"], dx=g["dx"], dy=g["dy"], dq=g["dx"], h=build_h(g))
     d.update(dict(norm=1, fn=ctl[1]) if ctl[0] == "fn" else dict(norm=0, pen=ctl[1]))
     d.update(over)
@@ -182,7 +175,7 @@ def height(state):
 
 def solve(c, eps, flow=6, seed=0, **over):
     """One library run. Returns the result, the solver's log, and the grid and creepages as in cases.csv."""
-    name, g, ctl, mu, creep, gd, maxgs, runs, note = c
+    name, g, ctl, mu, creep, maxgs, runs, note = c
     r = random.Random(seed)
 
     def move(v):
@@ -195,7 +188,7 @@ def solve(c, eps, flow=6, seed=0, **over):
     if "z_ws" not in st:
         st["z_ws"] = height(st)
     out = cntc_module1.run_isolated(dict(st, norm=0, z_ws=move(st["z_ws"]), vpitch=move(st["vpitch"]), g_digit=5,
-                                         gd=gd, maxgs=maxgs, maxin=MAXIN, eps=eps, flow=flow) | over)
+                                         gd=PERF, maxgs=maxgs, maxin=MAXIN, eps=eps, flow=flow) | over)
     p = out["patches"][g["patch"] - 1]
     p["ierror"] = out["ierror"]
     # the patches are solved in their order; the spin centre is the origin of the coordinates
@@ -256,11 +249,12 @@ def main() -> None:
         f"# fortran: CONTACT {library_identity()}; library API via python_intfc "
         "(tools/fortran_ref/cntc_module3.py and cntc_module1.py), one process per run",
         f"# flags: I=0 P=2 T=3 F=0 L=0 (fstat=fkin) M=0 G=5 maxout=1 maxin={MAXIN}; G=82000; chi=0; dq=dx",
+        "# GDsteady: KDOWFB=1 FDECAY=1 BETATH=0.05 D_IFC=2 D_LIN=-1 D_CNS=1 D_SLP=2.6 POW_S=1",
     ]
     results, fields, history, report = [], [], [], {}
     t0 = time.time()
     for c in cases:
-        name, runs = c[0], c[7]
+        name, runs = c[0], c[6]
         for run in runs:
             eps = EPS[run]
             res, text, g, creep = solve(c, eps)
@@ -311,26 +305,26 @@ def main() -> None:
             fh.writelines(",".join(r) + "\n" for r in rows)
 
     rows = []
-    for name, _, ctl, mu, _, gd, maxgs, runs, note in cases:
+    for name, _, ctl, mu, _, maxgs, runs, note in cases:
         rep = report[f"{name}/{runs[0]}"]
         g = rep["grid"]
         bumps = list(g["bumps"]) + [("",) * 5] * (2 - len(g["bumps"]))
         rows.append([name, str(g["mx"]), str(g["my"]), *(fmt(g[k]) for k in ("dx", "dy", "x0", "y0"))]
                     + [v if v == "" else fmt(v) for b in bumps for v in b]
                     + [fmt(rep["ga"]), fmt(rep["nu"]), ctl[0], "" if ctl[1] is None else fmt(ctl[1]), fmt(mu)]
-                    + [*map(fmt, rep["creep"]), str(gd[0]), *map(fmt, gd[1:]), str(maxgs), str(MAXIN), note])
+                    + [*map(fmt, rep["creep"]), str(maxgs), str(MAXIN), note])
     write("cases.csv", [
         "steady rolling cases (T=3, chi=0) solved with GDsteady (G=5). Undeformed distance: h = min over the bumps of",
         "d + a*(x-xc)*(x-xc) + b*(y-yc)*(y-yc) on x = x0 + ix*dx, y = y0 + iy*dy (x fastest). ga, nu: material constants as",
         "the library combined them; control: normal force fn [N], penetration pen [mm] or wheel: a wheel-rail contact patch,",
-        "for which only the solution is given; the coordinates start at the spin centre; kdowfb .. pow_s: GDsteady parameters"],
-        "case,mx,my,dx,dy,x0,y0,a1,b1,xc1,yc1,d1,a2,b2,xc2,yc2,d2,ga,nu,control,value,mu,cksi,ceta,cphi,kdowfb,fdecay,betath,"
-        "d_ifc,d_lin,d_cns,d_slp,pow_s,maxgs,maxin,note", rows)
+        "for which only the solution is given; the coordinates start at the spin centre"],
+        "case,mx,my,dx,dy,x0,y0,a1,b1,xc1,yc1,d1,a2,b2,xc2,yc2,d2,ga,nu,control,value,mu,cksi,ceta,cphi,"
+        "maxgs,maxin,note", rows)
     write("results.csv", [
         "per case and run: forces and penetration of the reference solution, which is SteadyGS's (G=0) for the cases E and S and",
         "GDsteady's for the others; gd_fx, gd_fy: forces of GDsteady; steps, trials: GDsteady iterations and line search trials",
-        "with their range over five runs with the input moved by one ulp; down: E_down fall-back steps; ending: per call ok,",
-        "changing, diverging or stagnation (the last three: SteadyGS takes over with gs sweeps); ittang: TANG iterations;",
+        "with their range over five runs in which the input changes by 2^-52 of its value; down: E_down fall-back steps; ending:",
+        "per call ok, changing, diverging or stagnation (the last three: SteadyGS takes over with gs sweeps); ittang: TANG iterations;",
         "pert: largest change of the tractions over the five runs, relative to their maximum"],
         "case,run,eps,fn,fx,fy,mz,pen,gd_fx,gd_fy,steps,steps_min,steps_max,trials,trials_min,trials_max,down,ending,gs,ittang,"
         "nadh,nslip,pert", results)

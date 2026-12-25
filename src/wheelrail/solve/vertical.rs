@@ -104,6 +104,7 @@ fn power_law(
 
 /// 在指定轨道系竖向力下迭代一侧轮对高度。返回最后实际评估的解和每一步的分支、
 /// 幂律项与逐斑计数（m_wr_totforce.f90:883–1235，m_wr_brentmeth.f90:659–864）。
+/// 高度迭代返回 `Ok` 时，各斑仍可能未收敛，须逐斑检查 `normal_converged` 和 `tangential_converged`。
 pub fn solve_vertical_force(
     p: &WheelRailProblem<'_>,
     fz: f64,

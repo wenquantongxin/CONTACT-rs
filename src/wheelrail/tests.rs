@@ -384,6 +384,8 @@ fn position_loads_match_full_output_for_left_and_merged_right_patch() {
         assert_eq!(full.patches.len(), 1);
         assert_eq!(compact.patches.len(), 1);
         assert_eq!(full.patches[0].counts, compact.patches[0].counts);
+        assert!(full.patches[0].normal_converged && full.patches[0].tangential_converged);
+        assert!(compact.patches[0].normal_converged && compact.patches[0].tangential_converged);
         assert_eq!(
             compact.patches[0].edge_contacts,
             full.patches[0].counts.edge_contacts
@@ -395,5 +397,18 @@ fn position_loads_match_full_output_for_left_and_merged_right_patch() {
         let merged = full.patches[0].patch.planform.is_some();
         assert_eq!(merged, side == Side::Right);
         assert_eq!(w.stats().normal_hits, usize::from(!merged));
+
+        // 使切向求解达到上限，两个出口都必须区分法向与切向的收敛状态。
+        let mut limited = p;
+        limited.params.maxgs = 50;
+        let mut slow = ContactWorkspace::default();
+        slow.algorithm = crate::tangential::RollingAlgorithm::ConvexGs {
+            omegah: 0.001,
+            omegas: 0.001,
+        };
+        let full = solve_at_position_with_workspace(&limited, &mut slow).unwrap();
+        let compact = solve_at_position_loads(&limited, &mut slow).unwrap();
+        assert!(full.patches[0].normal_converged && !full.patches[0].tangential_converged);
+        assert!(compact.patches[0].normal_converged && !compact.patches[0].tangential_converged);
     }
 }

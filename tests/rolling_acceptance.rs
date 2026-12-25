@@ -6,6 +6,8 @@
 //! 判据与容差依据见 `docs/migration/specs/steady_rolling.md` 第 6 节。
 //! 运行 `cargo test --release --test rolling_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
 };
@@ -13,11 +15,12 @@ use contact_rs::normal::{
     solve_normal, NormalControl, NormalProblem, Preconditioner, SolverParams, UniformGrid,
 };
 use contact_rs::tangential::{
-    solve_steady_rolling, Creepage, ElementState, SteadyRollingProblem, SteadyRollingSolverParams,
-    TangentialError, TangentialSolution,
+    solve_steady_rolling, solve_steady_rolling_from, Creepage, ElementState, SteadyRollingProblem,
+    SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{assert_full, check_warm_started_sliding, difference, exceeds, gap, largest, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -357,8 +360,10 @@ fn solve(
     con: &[bool],
     eps: f64,
 ) -> TangentialSolution {
-    solve_steady_rolling(&problem(p, c, cf, pn, con, eps))
-        .unwrap_or_else(|e| panic!("{}: solve_steady_rolling 失败: {e}", c.name))
+    let sol = solve_steady_rolling(&problem(p, c, cf, pn, con, eps))
+        .unwrap_or_else(|e| panic!("{}: solve_steady_rolling 失败: {e}", c.name));
+    assert_full(&sol, p.mx * p.my);
+    sol
 }
 
 fn state_code(s: ElementState) -> u8 {
@@ -449,26 +454,19 @@ fn coulomb(
         let g = mu * pn[i];
         match el[i] {
             2 => {
-                bound = bound.max((q - g).abs() / g);
-                if q > 0.0 && s > 0.0 {
-                    cos1 = cos1.max(1.0 + (px[i] * sx[i] + py[i] * sy[i]) / (q * s));
+                bound = worst(bound, (q - g).abs() / g);
+                if q != 0.0 && s != 0.0 {
+                    cos1 = worst(cos1, 1.0 + (px[i] * sx[i] + py[i] * sy[i]) / (q * s));
                 }
             }
             1 => {
-                sadh = sadh.max(s);
-                adh = adh.max(q / g);
+                sadh = worst(sadh, s);
+                adh = worst(adh, q / g);
             }
             _ => {}
         }
     }
     (cos1, sadh, bound, adh)
-}
-
-fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
 }
 
 struct Grid {
@@ -516,10 +514,10 @@ fn check_forces(
     errs: &mut Vec<String>,
 ) {
     let tol = 100.0 * res.eps * c.mu * res.fn_;
-    if (sol.fx - res.fx).abs() > tol + 4.0 * EPS * res.fx.abs() {
+    if exceeds(gap(sol.fx, res.fx), tol + 4.0 * EPS * res.fx.abs()) {
         errs.push(format!("{tag}: fx {} vs {}", sol.fx, res.fx));
     }
-    if (sol.fy - res.fy).abs() > tol + 4.0 * EPS * res.fy.abs() {
+    if exceeds(gap(sol.fy, res.fy), tol + 4.0 * EPS * res.fy.abs()) {
         errs.push(format!("{tag}: fy {} vs {}", sol.fy, res.fy));
     }
     let tolm = tol * r_max(p, con);
@@ -585,7 +583,7 @@ fn t_r1_rolling_given_fortran_normal() {
                     sol.inner_iterations, sol.tang_iterations, res.nhist, res.ittang
                 ));
             }
-            let mut qmax = c.mu * pn.iter().cloned().fold(0.0, f64::max);
+            let mut qmax = c.mu * pn.iter().cloned().fold(0.0, worst);
             let mut line = format!("{tag:22} it {:3} (F {:3})", sol.inner_iterations, res.nhist);
             if let Some(rows) = d.fields.get(&k) {
                 let f = fortran_fields(rows, n);
@@ -593,26 +591,26 @@ fn t_r1_rolling_given_fortran_normal() {
                     f.px.iter()
                         .zip(&f.py)
                         .map(|(a, b)| a.hypot(*b))
-                        .fold(0.0, f64::max)
+                        .fold(0.0, worst)
                         .max(f64::MIN_POSITIVE);
                 if (0..n).any(|i| state_code(sol.state[i]) != f.el[i]) {
                     errs.push(format!("{tag}: 单元状态不同"));
                 }
-                let dq = max_abs_diff(&sol.px, &f.px).max(max_abs_diff(&sol.py, &f.py));
-                if dq > 100.0 * res.eps * qmax {
+                let dq = difference(&sol.px, &f.px).max(difference(&sol.py, &f.py));
+                if exceeds(dq, 100.0 * res.eps * qmax) {
                     errs.push(format!("{tag}: max|Δq| = {dq:e}"));
                 }
                 let smax =
                     f.sx.iter()
                         .zip(&f.sy)
                         .map(|(a, b)| a.hypot(*b))
-                        .fold(0.0, f64::max)
+                        .fold(0.0, worst)
                         .max(rigid_max(p, c, &con));
                 let ds = (0..n)
                     .filter(|&i| f.el[i] == 2 && sol.state[i] == ElementState::Slip)
-                    .map(|i| (sol.sx[i] - f.sx[i]).abs().max((sol.sy[i] - f.sy[i]).abs()))
-                    .fold(0.0, f64::max);
-                if ds > 100.0 * res.eps * smax {
+                    .map(|i| worst(gap(sol.sx[i], f.sx[i]), gap(sol.sy[i], f.sy[i])))
+                    .fold(0.0, worst);
+                if exceeds(ds, 100.0 * res.eps * smax) {
                     errs.push(format!("{tag}: max|Δs| = {ds:e}"));
                 }
                 line += &format!(
@@ -624,6 +622,9 @@ fn t_r1_rolling_given_fortran_normal() {
             check_forces(&tag, p, c, res, &sol, &con, &mut errs);
             let mut nh = 0;
             if let Some(hist) = d.history.get(&k) {
+                if sol.history.len() != sol.inner_iterations {
+                    errs.push(format!("{tag}: 扫描记录 {} 条", sol.history.len()));
+                }
                 for (h, r) in hist.iter().zip(&sol.history) {
                     nh += 1;
                     if (r.adhesion, r.slip) != (h.nadh, h.nslip) || r.iteration != h.itgs {
@@ -633,9 +634,8 @@ fn t_r1_rolling_given_fortran_normal() {
                         ));
                     }
                     let stable = h.dif >= 1e-6 * h.difid / res.eps;
-                    if stable
-                        && (r.dif - h.dif).abs() > 0.006 * h.dif.abs() + 100.0 * res.eps * qmax
-                    {
+                    let limit = 0.006 * h.dif.abs() + 100.0 * res.eps * qmax;
+                    if stable && exceeds(gap(r.dif, h.dif), limit) {
                         errs.push(format!("{tag}: 扫描 {} dif {} vs {}", h.itgs, r.dif, h.dif));
                     }
                 }
@@ -681,9 +681,9 @@ fn t_r2_end_to_end_tight() {
             if con != fcon {
                 errs.push(format!("{tag}: 接触集不同"));
             }
-            pmax = fpn.iter().cloned().fold(0.0, f64::max);
-            dpn = max_abs_diff(&pn, &fpn);
-            if dpn > 1000.0 * res.eps * pmax {
+            pmax = fpn.iter().cloned().fold(0.0, worst);
+            dpn = difference(&pn, &fpn);
+            if exceeds(dpn, 1000.0 * res.eps * pmax) {
                 errs.push(format!("{tag}: max|Δpn| = {dpn:e}"));
             }
         }
@@ -704,13 +704,13 @@ fn t_r2_end_to_end_tight() {
                 f.px.iter()
                     .zip(&f.py)
                     .map(|(a, b)| a.hypot(*b))
-                    .fold(0.0, f64::max);
+                    .fold(0.0, worst);
             if (0..n).any(|i| state_code(sol.state[i]) != f.el[i]) {
                 errs.push(format!("{tag}: 单元状态不同"));
             }
-            let dq = max_abs_diff(&sol.px, &f.px).max(max_abs_diff(&sol.py, &f.py));
+            let dq = difference(&sol.px, &f.px).max(difference(&sol.py, &f.py));
             let limit = 100.0 * res.eps * qmax + 2.0 * c.mu * dpn;
-            if dq > limit {
+            if exceeds(dq, limit) {
                 errs.push(format!("{tag}: max|Δq| = {dq:e} > {limit:e}"));
             }
             println!(
@@ -761,16 +761,16 @@ fn t_r3_coulomb_conditions_independent() {
             if (0..n).any(|i| !con[i] && (sol.px[i] != 0.0 || sol.py[i] != 0.0)) {
                 errs.push(format!("{tag}: 外部单元面力非零"));
             }
-            if rb > 8.0 * EPS {
+            if exceeds(rb, 8.0 * EPS) {
                 errs.push(format!("{tag}: 滑移区 ||q|-μp|/(μp) = {rb:e}"));
             }
-            if ra > 1.0 + 8.0 * EPS {
+            if exceeds(ra, 1.0 + 8.0 * EPS) {
                 errs.push(format!("{tag}: 粘着区 |q|/(μp) = {ra}"));
             }
-            if rc > 2.0 * fc + 1e-12 {
+            if exceeds(rc, 2.0 * fc + 1e-12) {
                 errs.push(format!("{tag}: 滑移方向 1+cos = {rc:e}，Fortran {fc:e}"));
             }
-            if rs > 2.0 * fs + 1e-12 * wmax {
+            if exceeds(rs, 2.0 * fs + 1e-12 * wmax) {
                 errs.push(format!("{tag}: 粘着区 |s| = {rs:e}，Fortran {fs:e}"));
             }
             println!(
@@ -855,7 +855,7 @@ fn t_r4_carter_and_kalker() {
             let vf = analytic(p, c, &kind, res.fn_, res.fx, res.fy);
             let (er, ef) = ((vr - refval).abs(), (vf - refval).abs());
             println!("{:16}/{run} {kind:6}: Rust {vr:.6}  Fortran {vf:.6}  参照 {refval:.6}  偏离 {:.2e}", c.name, er / refval);
-            if er > ef + 100.0 * res.eps * refval.max(1.0) {
+            if exceeds(er, ef + 100.0 * res.eps * refval.max(1.0)) {
                 errs.push(format!(
                     "{}/{run}: 偏离 {er:e} 大于 Fortran 的 {ef:e}",
                     c.name
@@ -916,4 +916,87 @@ fn t_r5_error_paths() {
         solve_steady_rolling(&q).unwrap_err(),
         TangentialError::CouplingNotSupported
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// T-R6：很长的接触区
+
+/// 2,048 列的单行接触，冷启动。按库的判据第一次扫描后就算收敛，Fx 为 10.68 N，应为 7.02 N（LEDGER
+/// L-062）。
+#[test]
+fn t_r6_long_contact() {
+    let n = 2048;
+    let grid = UniformGrid {
+        mx: n + 2,
+        my: 1,
+        dx: 0.01,
+        dy: 0.01,
+    };
+    let influence = elastic_piecewise_constant(
+        ElasticParams { ak: 0., nu: 0.28 },
+        GridSpec {
+            mx: grid.mx,
+            my: 1,
+            dx: grid.dx,
+            dy: grid.dy,
+            xshift: 0.,
+            yshift: 0.,
+        },
+    )
+    .expect("影响系数");
+    let in_contact: Vec<bool> = (0..grid.mx).map(|i| i > 0 && i <= n).collect();
+    let pressure: Vec<f64> = in_contact
+        .iter()
+        .map(|&inside| if inside { 900. } else { 0. })
+        .collect();
+    let solve = |eps| {
+        let sol = solve_steady_rolling(&SteadyRollingProblem {
+            grid,
+            x0: -0.005 * (n + 1) as f64,
+            y0: 0.,
+            influence: &influence,
+            shear_modulus: 82_000.,
+            normal_pressure: &pressure,
+            in_contact: &in_contact,
+            friction: 0.3,
+            creepage: Creepage {
+                cksi: -2e-6,
+                ceta: 0.,
+                cphi: 0.,
+            },
+            chi: 0.,
+            solver: SteadyRollingSolverParams {
+                eps,
+                ..Default::default()
+            },
+        })
+        .expect("稳态滚动求解");
+        assert_full(&sol, grid.mx);
+        assert!(sol.converged, "eps = {eps:e}");
+        sol
+    };
+    let (sol, exact) = (solve(1e-3), solve(1e-9));
+    let error = worst(
+        difference(&sol.px, &exact.px),
+        difference(&sol.py, &exact.py),
+    ) / largest(exact.px.iter().chain(&exact.py));
+    println!(
+        "T-R6：{} 次扫描，Fx = {:.4} N，应为 {:.4} N，面力误差 {:.1} eps",
+        sol.inner_iterations,
+        sol.fx,
+        exact.fx,
+        error / 1e-3
+    );
+    assert!(!exceeds(error, 100. * 1e-3), "面力误差 {error:.1e}");
+    let off = (sol.fx - exact.fx).hypot(sol.fy - exact.fy) / exact.fx.hypot(exact.fy);
+    assert!(!exceeds(off, 0.01), "合力误差 {off:.1e}");
+}
+
+/// 整行刚好都在滑移，由另一蠕滑方向的解热启动。两端各留一个空列，用 SteadyGS。
+#[test]
+fn t_r7_sliding_direction_after_a_warm_start() {
+    check_warm_started_sliding(1, |p, initial| match initial {
+        Some(initial) => solve_steady_rolling_from(p, initial).expect("稳态滚动求解"),
+        None => solve_steady_rolling(p).expect("稳态滚动求解"),
+    });
 }

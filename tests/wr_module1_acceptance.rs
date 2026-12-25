@@ -11,6 +11,8 @@
 //! 判据与容差依据见 `docs/migration/specs/wr_module1_solve.md` 第 4 节。
 //! 运行 `cargo test --release --test wr_module1_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::profile::{read_simpack_file, Profile, ProfileOptions};
 use contact_rs::wheelrail::{
     solve_at_position, solve_vertical_force, BrentBranch, Module1Params, PositionSolution,
@@ -19,6 +21,7 @@ use contact_rs::wheelrail::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use support::{difference, worst};
 
 /// 给定的竖向力（N）。
 const FZ: f64 = 10_000.0;
@@ -420,15 +423,8 @@ fn print_ratio(v: f64, s: &str) -> f64 {
     (v - p).abs() / (half_unit(s) + 1e-12 * p.abs())
 }
 
-fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
-}
-
 fn max_abs(a: &[f64]) -> f64 {
-    a.iter().fold(0.0, |m, v| m.max(v.abs()))
+    a.iter().fold(0.0, |m, v| worst(m, v.abs()))
 }
 
 fn counts_array(c: &SolverCounts) -> [usize; 10] {
@@ -504,6 +500,7 @@ fn compare_position(
             errs.push(format!("{at}: 网格 {}x{} vs {}x{}", f.mx, f.my, r.mx, r.my));
             continue;
         }
+        assert_eq!(p.eldiv.len(), r.eldiv.len(), "{at}：单元数");
         let flips = p.eldiv.iter().zip(&r.eldiv).filter(|(a, b)| a != b).count();
         if flips > 0 {
             errs.push(format!("{at}: eldiv 有 {flips} 个单元不同"));
@@ -522,13 +519,13 @@ fn compare_position(
         // max|Δpn|/pmax 从 1.55e-10 降到 1e-13 量级（回放实验）。T-S3 允许 h 差到 1e-12 mm，
         // 为实测 2.3e-13 的 4.3 倍，按比例对应约 7e-10，故取 1e-9。实测最大：pn/px/py 1.55e-10（L02）
         let scale = max_abs(&r.pn).max(1e-300);
-        let dp = max_abs_diff(&p.pn, &r.pn)
-            .max(max_abs_diff(&p.px, &r.px))
-            .max(max_abs_diff(&p.py, &r.py));
+        let dp = difference(&p.pn, &r.pn)
+            .max(difference(&p.px, &r.px))
+            .max(difference(&p.py, &r.py));
         w.check(errs, "pn/px/py ÷ max pn", dp / scale, 1e-9, &at);
         let sscale = max_abs(&r.sx).max(max_abs(&r.sy));
         if sscale > 0.0 {
-            let ds = max_abs_diff(&p.sx, &r.sx).max(max_abs_diff(&p.sy, &r.sy));
+            let ds = difference(&p.sx, &r.sx).max(difference(&p.sy, &r.sy));
             // 原为 1e-8；依据同压力，实测最大 4.5e-11（R02）
             w.check(errs, "sx/sy ÷ max|s|", ds / sscale, 1e-9, &at);
         }
@@ -552,7 +549,7 @@ fn compare_position(
         compare_global(&at, &p.global_forces, &r.gf, w, errs);
         let dl = (14..17)
             .map(|i| (p.location[i] - r.loc[i]).abs())
-            .fold(0.0, f64::max);
+            .fold(0.0, worst);
         w.check(errs, "位置 15–17（mm）", dl, 1e-9, &at);
         for i in 0..3 {
             w.check(
@@ -735,10 +732,14 @@ fn compare_iterates(
                 ));
                 continue;
             }
-            let r1 = print_ratio(m.alpha, &t.alph)
-                .max(print_ratio(m.c, &t.c))
-                .max(print_ratio(m.fs, &t.fs))
-                .max(print_ratio(m.z_contact, &t.zshft));
+            let r1 = [
+                print_ratio(m.alpha, &t.alph),
+                print_ratio(m.c, &t.c),
+                print_ratio(m.fs, &t.fs),
+                print_ratio(m.z_contact, &t.zshft),
+            ]
+            .into_iter()
+            .fold(0.0, worst);
             w.check(errs, "幂律项（÷末位半单位）", r1, 1.0, &at);
         }
     }

@@ -4,7 +4,7 @@
 CONTACT solves steady rolling with ConvexGS (m_solvpt.f90:1947-2322) in two situations: when it is
 requested (G=2, relaxation factors given), and when the contact reaches the trailing edge of the
 potential contact area, where SteadyGS and GDsteady are replaced (m_stang.f90:176-184, default
-relaxation factors). The cases cover both, for rolling in +x and -x (chi = 0, pi):
+relaxation factors). The cases cover both, for rolling in +x and -x (chi = 0, pi) and once at chi = 0.009:
 
   A*  G=2, exterior elements at the trailing edge: SteadyGS would do as well
   B*  G=0, contact at the trailing edge: the contact just touches the column, is cut by it, a 2D strip,
@@ -14,7 +14,7 @@ relaxation factors). The cases cover both, for rolling in +x and -x (chi = 0, pi
       ones), and a diverging iteration (omega = 1.5)
 
 Set-up as gen_roll_golden.py: library API, I=0, P=2, F=0, L=0, M=0, maxout=1, dq = dx, flow=6 logs, one
-process per run, runs r1: eps=1e-8 and r2: eps=1e-12, 1-ulp perturbation runs. For every B and C case the
+process per run, runs r1: eps=1e-8 and r2: eps=1e-12, perturbation runs in which the input changes by 2^-52 of its value. For every B and C case the
 generator also checks that G=2 with omega = 0.5 (1.0 for k <= 25) and G=5 return the same bits as G=0.
 
 Usage (repository root):
@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "oracle"))
 from cntc_module3 import parse_log, run_isolated  # noqa: E402
 from gen_tang_golden import diff_stats, fmt, library_identity  # noqa: E402
 
-ULP = 2.0 ** -52
+ULP = 2.0 ** -52  # relative change; the nearest double or the one after it
 RUNS = (("r1", 1e-8), ("r2", 1e-12))
 MAXGS, MAXIN = 999, 100
 GD = [1, 1.0, 0.1, 1.0, 1.0, 1.0, 1.0, 0.9]
@@ -77,6 +77,8 @@ CASES = [
      (0.0008, -0.0004, 0.0001), 0.0, (0.7, 0.9), MAXGS, ("r2",), "ellipse; omegah = 0.7 and omegas = 0.9"),
     ("A6_dxdy6", grid(9, 36, 0.6, 0.1, -2.4, -1.75, [(R920, R920, 0.0, 0.0, 0.0)]), ("fn", 1e3), 0.3,
      (0.0003, 0.0001, 0.0), 0.0, (0.5, 0.5), MAXGS, ("r2",), "dx/dy = 6"),
+    ("A7_angle", centred(24, 24, 0.2857529255958418), ("fn", 1e4), 0.3, (0.001, 0.0005, 0.0002), 0.009, (0.5, 0.5),
+     MAXGS, ("r2",), "as A3; rolling at chi = 0.009 rad"),
     ("B1_touch", centred(26, 26, 0.3, cut=3), ("pen", 0.0186), 0.3, (0.001, 0.0005, 0.0002), 0.0, None, MAXGS,
      ("r1", "r2"), "contact touches the trailing column"),
     ("B2_cut", centred(26, 26, 0.3, cut=6), ("pen", 0.0186), 0.3, (0.001, 0.0005, 0.0002), 0.0, None, MAXGS,

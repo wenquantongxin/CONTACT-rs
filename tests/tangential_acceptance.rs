@@ -6,6 +6,8 @@
 //! 判据与容差依据见 `docs/migration/specs/tangential_shift.md` 第 6 节。
 //! 运行 `cargo test --release --test tangential_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
 };
@@ -17,6 +19,7 @@ use contact_rs::tangential::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{assert_full, difference, exceeds, gap, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -322,7 +325,7 @@ fn solve(
     eps: f64,
     pre: Preconditioner,
 ) -> TangentialSolution {
-    solve_shift(&ShiftProblem {
+    let sol = solve_shift(&ShiftProblem {
         grid: grid(p),
         x0: p.x0,
         y0: p.y0,
@@ -340,7 +343,9 @@ fn solve(
             convolution: Convolution::Fft,
         },
     })
-    .unwrap_or_else(|e| panic!("{}: solve_shift 失败: {e}", c.name))
+    .unwrap_or_else(|e| panic!("{}: solve_shift 失败: {e}", c.name));
+    assert_full(&sol, p.mx * p.my);
+    sol
 }
 
 /// 测试内独立的直接卷积：s = W + usn + (1/G)·Σ A·q，只对接触单元。
@@ -414,26 +419,19 @@ fn coulomb(
         let g = mu * pn[i];
         match el[i] {
             2 => {
-                bound = bound.max((q - g).abs() / g);
-                if q > 0.0 && s > 0.0 {
-                    cos1 = cos1.max(1.0 + (px[i] * sx[i] + py[i] * sy[i]) / (q * s));
+                bound = worst(bound, (q - g).abs() / g);
+                if q != 0.0 && s != 0.0 {
+                    cos1 = worst(cos1, 1.0 + (px[i] * sx[i] + py[i] * sy[i]) / (q * s));
                 }
             }
             1 => {
-                sadh = sadh.max(s);
-                adh = adh.max(q / g);
+                sadh = worst(sadh, s);
+                adh = worst(adh, q / g);
             }
             _ => {}
         }
     }
     (cos1, sadh, bound, adh)
-}
-
-fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
 }
 
 fn r_max(p: &Problem, con: &[bool]) -> f64 {
@@ -484,10 +482,10 @@ fn check_forces(
     errs: &mut Vec<String>,
 ) {
     let tol = 100.0 * res.eps * c.mu * res.fn_;
-    if (sol.fx - res.fx).abs() > tol + 4.0 * EPS * res.fx.abs() {
+    if exceeds(gap(sol.fx, res.fx), tol + 4.0 * EPS * res.fx.abs()) {
         errs.push(format!("{tag}: fx {} vs {}", sol.fx, res.fx));
     }
-    if (sol.fy - res.fy).abs() > tol + 4.0 * EPS * res.fy.abs() {
+    if exceeds(gap(sol.fy, res.fy), tol + 4.0 * EPS * res.fy.abs()) {
         errs.push(format!("{tag}: fy {} vs {}", sol.fy, res.fy));
     }
     let tolm = tol * r_max(p, con);
@@ -532,7 +530,8 @@ fn check_history(
             // dif 只在更新量不小于 1e-6·|Pt| 时比较（difid = eps·|Pt|）。更晚的迭代中，
             // Fortran 自身在 1 ulp 输入扰动下的 dif 就会越出三位有效数字的范围（实测，S4/r2）。
             let stable = h.dif >= 1e-6 * h.difid / eps;
-            if stable && (r.dif - h.dif).abs() > 0.006 * h.dif.abs() + 100.0 * eps * qmax {
+            let limit = 0.006 * h.dif.abs() + 100.0 * eps * qmax;
+            if stable && exceeds(gap(r.dif, h.dif), limit) {
                 errs.push(format!("{tag}: 迭代 {} dif {} vs {}", h.itcg, r.dif, h.dif));
             }
         }
@@ -597,7 +596,7 @@ fn t_t1_tangential_given_fortran_normal() {
                     .iter()
                     .zip(&fpy)
                     .map(|(a, b)| a.hypot(*b))
-                    .fold(0.0, f64::max)
+                    .fold(0.0, worst)
                     .max(f64::MIN_POSITIVE);
                 for i in 0..n {
                     if state_code(sol.state[i]) != el[i] {
@@ -607,8 +606,8 @@ fn t_t1_tangential_given_fortran_normal() {
                         ));
                     }
                 }
-                let dq = max_abs_diff(&sol.px, &fpx).max(max_abs_diff(&sol.py, &fpy));
-                if dq > 100.0 * res.eps * qmax {
+                let dq = difference(&sol.px, &fpx).max(difference(&sol.py, &fpy));
+                if exceeds(dq, 100.0 * res.eps * qmax) {
                     errs.push(format!(
                         "{tag}: max|Δq| = {dq:e} > 100·eps·qmax = {:e}",
                         100.0 * res.eps * qmax
@@ -618,13 +617,13 @@ fn t_t1_tangential_given_fortran_normal() {
                     .iter()
                     .zip(&fsy)
                     .map(|(a, b)| a.hypot(*b))
-                    .fold(0.0, f64::max);
+                    .fold(0.0, worst);
                 let sscale = smax.max(rigid_max(p, c, &con));
                 let ds = (0..n)
                     .filter(|&i| el[i] == 2 && sol.state[i] == ElementState::Slip)
-                    .map(|i| (sol.sx[i] - fsx[i]).abs().max((sol.sy[i] - fsy[i]).abs()))
-                    .fold(0.0, f64::max);
-                if ds > 100.0 * res.eps * sscale {
+                    .map(|i| worst(gap(sol.sx[i], fsx[i]), gap(sol.sy[i], fsy[i])))
+                    .fold(0.0, worst);
+                if exceeds(ds, 100.0 * res.eps * sscale) {
                     errs.push(format!("{tag}: max|Δs| = {ds:e}"));
                 }
                 line += &format!(
@@ -639,7 +638,7 @@ fn t_t1_tangential_given_fortran_normal() {
                 &d,
                 &key,
                 &sol,
-                qmax.max(c.mu * pn.iter().cloned().fold(0.0, f64::max)),
+                qmax.max(c.mu * pn.iter().cloned().fold(0.0, worst)),
                 res.eps,
                 &mut errs,
             );
@@ -699,9 +698,9 @@ fn t_t2_end_to_end_tight() {
             if nsol.in_contact != fcon {
                 errs.push(format!("{tag}: 接触集不同"));
             }
-            let pmax = fpn.iter().cloned().fold(0.0, f64::max);
-            let dp = max_abs_diff(&nsol.pressure, &fpn);
-            if dp > 100.0 * res.eps * pmax {
+            let pmax = fpn.iter().cloned().fold(0.0, worst);
+            let dp = difference(&nsol.pressure, &fpn);
+            if exceeds(dp, 100.0 * res.eps * pmax) {
                 errs.push(format!("{tag}: max|Δpn| = {dp:e}"));
             }
         }
@@ -741,12 +740,12 @@ fn t_t2_end_to_end_tight() {
                 .iter()
                 .zip(&fpy)
                 .map(|(a, b)| a.hypot(*b))
-                .fold(0.0, f64::max);
+                .fold(0.0, worst);
             if (0..n).any(|i| state_code(sol.state[i]) != el[i]) {
                 errs.push(format!("{tag}: 单元状态不同"));
             }
-            let dq = max_abs_diff(&sol.px, &fpx).max(max_abs_diff(&sol.py, &fpy));
-            if dq > 100.0 * res.eps * qmax {
+            let dq = difference(&sol.px, &fpx).max(difference(&sol.py, &fpy));
+            if exceeds(dq, 100.0 * res.eps * qmax) {
                 errs.push(format!("{tag}: max|Δq| = {dq:e}"));
             }
             println!("{tag:28} |Δq|/qmax {:.2e}", dq / qmax);
@@ -796,24 +795,24 @@ fn t_t3_coulomb_conditions_independent() {
             if (0..n).any(|i| !con[i] && (sol.px[i] != 0.0 || sol.py[i] != 0.0)) {
                 errs.push(format!("{tag}: 外部单元面力非零"));
             }
-            if rb > 8.0 * EPS {
+            if exceeds(rb, 8.0 * EPS) {
                 errs.push(format!("{tag}: 滑移区 ||q|-μp|/(μp) = {rb:e}"));
             }
-            if ra > 1.0 + 8.0 * EPS {
+            if exceeds(ra, 1.0 + 8.0 * EPS) {
                 errs.push(format!("{tag}: 粘着区 |q|/(μp) = {ra}"));
             }
-            if rc > 2.0 * fc + 1e-12 {
+            if exceeds(rc, 2.0 * fc + 1e-12) {
                 errs.push(format!("{tag}: 滑移方向 1+cos = {rc:e}，Fortran {fc:e}"));
             }
-            if rs > 2.0 * fs + 1e-12 * wmax {
+            if exceeds(rs, 2.0 * fs + 1e-12 * wmax) {
                 errs.push(format!("{tag}: 粘着区 |s| = {rs:e}，Fortran {fs:e}"));
             }
             // 输出的 sx、sy 与独立重算的滑移量一致
             let dso = (0..n)
                 .filter(|&i| el[i] == 2)
-                .map(|i| (sol.sx[i] - rsx[i]).abs().max((sol.sy[i] - rsy[i]).abs()))
-                .fold(0.0, f64::max);
-            if dso > 1e-12 * wmax.max(f64::MIN_POSITIVE) {
+                .map(|i| worst(gap(sol.sx[i], rsx[i]), gap(sol.sy[i], rsy[i])))
+                .fold(0.0, worst);
+            if exceeds(dso, 1e-12 * wmax.max(f64::MIN_POSITIVE)) {
                 errs.push(format!("{tag}: 输出滑移量与重算值相差 {dso:e}"));
             }
             println!(
@@ -897,13 +896,13 @@ fn t_t4_mindlin() {
                 c.name,
                 er / m
             );
-            if er > ef + 100.0 * res.eps {
+            if exceeds(er, ef + 100.0 * res.eps) {
                 errs.push(format!(
                     "{}/{run}: 偏离 {er:e} 大于 Fortran 的 {ef:e}",
                     c.name
                 ));
             }
-            if p.mx == 24 && er / m > 1e-3 {
+            if p.mx == 24 && exceeds(er / m, 1e-3) {
                 errs.push(format!("{}/{run}: 相对偏离 {:e} > 1e-3", c.name, er / m));
             }
             if c.name == "S5_full" && !(1.0 - 5e-4..=1.0 + 1e-12).contains(&rr) {
@@ -947,8 +946,8 @@ fn t_t5_preconditioner_none_consistent() {
                 a.px.iter()
                     .zip(&a.py)
                     .map(|(x, y)| x.hypot(*y))
-                    .fold(0.0, f64::max);
-            let dq = max_abs_diff(&a.px, &b.px).max(max_abs_diff(&a.py, &b.py));
+                    .fold(0.0, worst);
+            let dq = difference(&a.px, &b.px).max(difference(&a.py, &b.py));
             println!(
                 "{name}/{run}: Fft {} 次，None {} 次，|Δq|/qmax {:.2e}",
                 a.inner_iterations,
@@ -958,7 +957,7 @@ fn t_t5_preconditioner_none_consistent() {
             if a.state != b.state {
                 errs.push(format!("{name}/{run}: 状态不同"));
             }
-            if dq > 100.0 * res.eps * qmax {
+            if exceeds(dq, 100.0 * res.eps * qmax) {
                 errs.push(format!("{name}/{run}: |Δq| = {dq:e}"));
             }
             if !b.converged {
@@ -967,7 +966,7 @@ fn t_t5_preconditioner_none_consistent() {
             let el: Vec<u8> = b.state.iter().map(|&s| state_code(s)).collect();
             let (sx, sy) = slip_field(p, c, &cf, &pn, &con, &b.px, &b.py);
             let (_, _, rb, ra) = coulomb(&pn, c.mu, &el, &b.px, &b.py, &sx, &sy);
-            if rb > 8.0 * EPS || ra > 1.0 + 8.0 * EPS {
+            if exceeds(rb, 8.0 * EPS) || exceeds(ra, 1.0 + 8.0 * EPS) {
                 errs.push(format!("{name}/{run}: None 解不满足库仑条件"));
             }
         }

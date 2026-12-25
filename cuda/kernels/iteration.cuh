@@ -1,4 +1,4 @@
-// GdParams::performance(), 正向、常摩擦、冷启动、等材弹性。
+// GDsteady（上游性能测试参数）, 正向、常摩擦、冷启动、等材弹性。
 // 对应 src/tangential/gd/mod.rs 与 solve.rs::check_outer。
 // Adapted from CONTACT gdsteady.f90, Copyright 2020–2023 Vtech CMCC, Apache-2.0.
 #pragma once
@@ -11,21 +11,79 @@ __device__ inline void residual(Cell &c, Coef self, bool prior,
     c.scale = f >= 0 ? 2.6 * f : fmin(c.slip ? 3. : (prior ? 1. : 2.), 50 * c.scale);
     c.r = c.slip ? mul(mul(c.t, -dot(c.t, c.s)), c.scale) : mul(c.s, -c.scale);
 }
-// 整个线程块共同检查 max |p − Π(p − s/c)|。任一接触单元超限即可，无须传回最大值。
+// 库仑圆盘上的投影残差。零步候选和主循环收敛候选均须核对沿行累积值。
+__device__ inline Vec correction(const Cell &v, double diagonal) {
+    Vec trial = sub(v.p, {v.s.x / diagonal, v.s.y / diagonal});
+    double norm = sqrt(sq(trial));
+    if (!isfinite(norm) || !isfinite(v.bound))
+        return {NAN, NAN};
+    Vec projected = norm > v.bound ? mul(trial, v.bound / norm) : trial;
+    return sub(v.p, projected);
+}
+
 __device__ inline bool projection_failed(const Patch &p, const Cell *cells, double tol) {
     double diagonal = fmax(p.self.a, p.self.d);
     bool failed = false;
     for (int i = threadIdx.x; i < p.w * p.h; i += blockDim.x) {
         const Cell &v = cells[i];
-        if (!v.bound)
-            continue;
-        Vec trial = sub(v.p, {v.s.x / diagonal, v.s.y / diagonal});
-        double norm = sqrt(sq(trial));
-        Vec projected = norm > v.bound ? mul(trial, v.bound / norm) : trial;
-        if (!(sqrt(sq(sub(v.p, projected))) <= tol)) {
+        if (v.bound && !(sqrt(sq(correction(v, diagonal))) <= tol)) {
             failed = true;
             break;
         }
+    }
+    return __syncthreads_or(failed);
+}
+
+// 每个线程从前缘向后扫描一行。明显滑移时只传递沿摩擦圆切线的方向变化。
+__device__ inline bool corrections_failed(const Patch &p, const Cell *cells, double peak,
+                                          double rms) {
+    double eps = fmin(p.eps, 2.e-5);
+    double limit = 150. * eps * peak;
+    double diagonal = fmax(p.self.a, p.self.d);
+    bool failed = !isfinite(p.eps) || !isfinite(rms) || !isfinite(peak) ||
+                  !isfinite(diagonal) || diagonal <= 0.;
+    Sums<4> totals{}; // |a|²、a 的两个分量和摩擦上限，均对全斑求和。
+    for (int y = threadIdx.x; y < p.h; y += blockDim.x) {
+        Vec sum{};
+        for (int x = p.w - 1; x >= 0; --x) {
+            const Cell &v = cells[p.at(x, y)];
+            if (!v.bound) {
+                sum = {};
+                continue;
+            }
+            double slip = v.slip ? sqrt(sq(v.s)) / diagonal : 0.;
+            Vec delta = correction(v, diagonal);
+            if (slip > limit) {
+                double norm = sqrt(sq(v.p));
+                double denom = v.bound + slip;
+                if (!isfinite(norm) || !isfinite(denom)) {
+                    failed = true;
+                    break;
+                }
+                if (norm > 0.) {
+                    Vec t = {-v.p.y / norm, v.p.x / norm};
+                    sum = mul(t, (v.bound / denom) * dot(sum, t));
+                } else {
+                    sum = {};
+                }
+            }
+            sum = add(sum, delta);
+            double d2 = sq(sum);
+            if (!isfinite(slip) || !isfinite(d2) || sqrt(d2) > limit) {
+                failed = true;
+                break;
+            }
+            totals.x[0] += d2;
+            totals.x[1] += sum.x;
+            totals.x[2] += sum.y;
+            totals.x[3] += v.bound;
+        }
+    }
+    totals = reduce(totals);
+    if (!threadIdx.x) {
+        Vec total = {totals.x[1], totals.x[2]};
+        failed |= !(sqrt(totals.x[0] / (2 * p.nc)) <= 40. * eps * fmax(1.e-6, rms));
+        failed |= !isfinite(totals.x[3]) || !(sqrt(sq(total)) <= 25. * eps * totals.x[3]);
     }
     return __syncthreads_or(failed);
 }
@@ -70,7 +128,8 @@ __global__ void project(const Patch *patches, Cell *all, State *states, Shape g,
         bool nonzero = false;
         for (int i = y; i < p.w * p.h; i += blockDim.x)
             nonzero |= !(fabs(c[i].r.x) < tiny && fabs(c[i].r.y) < tiny);
-        if (!__syncthreads_or(nonzero) && !projection_failed(p, c, 5. * p.eps * 1.e-6)) {
+        if (!__syncthreads_or(nonzero) && !projection_failed(p, c, 5. * p.eps * 1.e-6) &&
+            !corrections_failed(p, c, 1.e-6, 0.)) {
             if (!y) {
                 st.status = Converged;
                 st.difid = 1.;
@@ -184,6 +243,29 @@ __global__ void scale_cells(const Patch *patches, Cell *all, const State *states
     if (c[i].bound && !c[i].slip)
         residual(c[i], p.self, i >= p.h && c[i - p.h].bound && !c[i - p.h].slip);
 }
+// 仅在收敛候选上归约面力最大分量，不增加每步四项求和的开销。
+__device__ inline double peak_traction(const Cell *cells, int n) {
+    int t = threadIdx.x;
+    double q = 1.e-6;
+    for (int i = t; i < n; i += threads) {
+        const Cell &v = cells[i];
+        if (v.bound)
+            q = fmax(q, fmax(fabs(v.p.x), fabs(v.p.y)));
+    }
+#pragma unroll
+    for (int off = 16; off; off /= 2)
+        q = fmax(q, __shfl_down_sync(0xffffffff, q, off));
+    __shared__ double peaks[threads / 32];
+    if (t % 32 == 0)
+        peaks[t / 32] = q;
+    __syncthreads();
+    q = peaks[0];
+#pragma unroll
+    for (int w = 1; w < threads / 32; ++w)
+        q = fmax(q, peaks[w]);
+    return q;
+}
+
 __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shape g) {
     int k = blockIdx.x, t = threadIdx.x;
     State &st = states[k];
@@ -205,13 +287,14 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
     }
     sums = reduce(sums);
     __shared__ bool stop;
-    __shared__ double projection_tol;
+    __shared__ double traction_rms;
     if (!t) {
         ++st.it;
         ++st.steps;
         double fac = st.beta >= 0.1 ? 1. : (st.beta >= 0.001 ? 0.1 / st.beta : 100.);
         st.dif = p.facnel * sqrt(sums.x[0] / (2 * p.pot)) * fac;
-        st.difid = p.eps * fmax(1.e-6, p.facnel * sqrt(sums.x[1] / (2 * p.pot)));
+        double rms = p.facnel * sqrt(sums.x[1] / (2 * p.pot));
+        st.difid = p.eps * fmax(1.e-6, rms);
         if (st.it == 1)
             st.first = st.dif;
         stop = (sums.x[3] == 0 && st.dif <= st.difid) || st.it >= p.maxgs;
@@ -233,14 +316,14 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
             else if (st.dif > st.difid)
                 st.status = Limit;
             else
-                projection_tol = 10. * tau;
+                traction_rms = rms;
         }
     }
     __syncthreads();
     if (!stop || st.status)
         return;
     // 此处仅剩划分不变且 dif ≤ difid 的收敛候选。达到上限但未收敛时不作此检查。
-    if (projection_failed(p, c, projection_tol)) {
+    if (corrections_failed(p, c, peak_traction(c, n), traction_rms)) {
         if (!t)
             st.status = Stalled;
         return;

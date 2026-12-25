@@ -6,11 +6,14 @@
 //!
 //! 运行 `cargo test --test hertz3d_acceptance -- --nocapture` 可以看到各组误差的统计。
 
+mod support;
+
 use contact_rs::hertz::{
     self, elliptic, Geometry, Hertz3dInput, Hertz3dSolution, NormalLoad, PENMIN,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{exceeds, worst};
 
 const EPS: f64 = f64::EPSILON;
 const KEYS: [&str; 8] = ["a1", "b1", "aa", "bb", "pen", "fn", "cp", "rho"];
@@ -149,10 +152,10 @@ fn h0_assoc_bd_vs_oracle_and_fortran() {
         let vo = [ulps(b, t.f(r, "oracle_b")), ulps(d, t.f(r, "oracle_d"))];
         let vf = [ulps(b, t.f(r, "fortran_b")), ulps(d, t.f(r, "fortran_d"))];
         for i in 0..2 {
-            worst_o[i] = worst_o[i].max(vo[i]);
-            worst_f[i] = worst_f[i].max(vf[i]);
+            worst_o[i] = worst(worst_o[i], vo[i]);
+            worst_f[i] = worst(worst_f[i], vf[i]);
         }
-        if vo[0] > 4.0 || vo[1] > 4.0 || vf[0] > 16.0 || vf[1] > 16.0 {
+        if exceeds(worst(vo[0], vo[1]), 4.0) || exceeds(worst(vf[0], vf[1]), 16.0) {
             fails.push(format!(
                 "{} mc={mc:e}: oracle ulps {vo:?}, fortran ulps {vf:?}",
                 t.s(r, "case")
@@ -173,7 +176,7 @@ fn h0_assoc_bd_vs_oracle_and_fortran() {
 fn h0_eli_vs_oracle_and_fortran() {
     let t = Table::read("eli.csv");
     let mut fails = Vec::new();
-    let mut worst = [0.0f64; 3];
+    let mut most = [0.0f64; 3];
     for r in &t.rows {
         let k = t.f(r, "k");
         let e = hertz::eli(k);
@@ -187,15 +190,15 @@ fn h0_eli_vs_oracle_and_fortran() {
             ulps(e.ellipe, t.f(r, "oracle_e")),
             ulps(e.ellipe, t.f(r, "fortran_e")),
         ];
-        worst[0] = worst[0].max(d_eli_f);
-        worst[1] = worst[1].max(uk[1]);
-        worst[2] = worst[2].max(ue[1]);
-        if d_eli_o > 8.0
-            || d_eli_f > 16.0
-            || uk[0] > 8.0
-            || uk[1] > 16.0
-            || ue[0] > 8.0
-            || ue[1] > 16.0
+        most[0] = worst(most[0], d_eli_f);
+        most[1] = worst(most[1], uk[1]);
+        most[2] = worst(most[2], ue[1]);
+        if exceeds(d_eli_o, 8.0)
+            || exceeds(d_eli_f, 16.0)
+            || exceeds(uk[0], 8.0)
+            || exceeds(uk[1], 16.0)
+            || exceeds(ue[0], 8.0)
+            || exceeds(ue[1], 16.0)
         {
             fails.push(format!(
                 "k={k:e}: |Δeli|/ε o={d_eli_o:.1} f={d_eli_f:.1}, K ulps {uk:?}, E ulps {ue:?}"
@@ -211,9 +214,9 @@ fn h0_eli_vs_oracle_and_fortran() {
     println!(
         "H0 eli ({} 点): 对 Fortran 最大 |Δeli|/ε={:.1}, K {:.0} ulp, E {:.0} ulp",
         t.rows.len(),
-        worst[0],
-        worst[1],
-        worst[2]
+        most[0],
+        most[1],
+        most[2]
     );
     assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));
 }
@@ -261,8 +264,8 @@ fn h1_h6_hertz3d_vs_fortran_and_truth() {
             all_equal &= u == 0.0;
             if same_path {
                 let w = worst_f.entry(k).or_insert(0.0);
-                *w = w.max(u);
-                if u > 16.0 {
+                *w = worst(*w, u);
+                if exceeds(u, 16.0) {
                     fails.push(format!(
                         "{id} {k}: 对 Fortran {u:.0} ulp（同判定序列，T1 限 16）"
                     ));
@@ -272,8 +275,8 @@ fn h1_h6_hertz3d_vs_fortran_and_truth() {
                 let allowed = 1.05 * band + 32.0 * EPS;
                 let ratio = rel(v, vt) / allowed;
                 let w = worst_t.entry(k).or_insert(0.0);
-                *w = w.max(ratio);
-                if ratio > 1.0 {
+                *w = worst(*w, ratio);
+                if exceeds(ratio, 1.0) {
                     fails.push(format!(
                         "{id} {k}: 对真值相对差 {:.3e} 超出 {allowed:.3e}",
                         rel(v, vt)
@@ -311,7 +314,7 @@ fn h1_h6_hertz3d_vs_fortran_and_truth() {
 #[test]
 fn h1_h6_arithmetic_vs_oracle_at_same_intermediates() {
     let t = Table::read("cases.csv");
-    let mut worst: HashMap<&str, f64> = HashMap::new();
+    let mut most: HashMap<&str, f64> = HashMap::new();
     let mut fails = Vec::new();
     for r in &t.rows {
         let id = t.s(r, "case");
@@ -322,14 +325,14 @@ fn h1_h6_arithmetic_vs_oracle_at_same_intermediates() {
         for k in KEYS {
             let want = t.f(r, &format!("a_{k}"));
             let u = ulps(get(&sol, k), want);
-            let w = worst.entry(k).or_insert(0.0);
-            *w = w.max(u);
-            if u > 8.0 {
+            let w = most.entry(k).or_insert(0.0);
+            *w = worst(*w, u);
+            if exceeds(u, 8.0) {
                 fails.push(format!("{id} {k}: 对同中间量精确值 {u:.0} ulp（T3' 限 8）"));
             }
         }
     }
-    let mut keys: Vec<_> = worst.iter().collect();
+    let mut keys: Vec<_> = most.iter().collect();
     keys.sort_by(|a, b| a.0.cmp(b.0));
     println!("T3' 对同中间量精确值的最大 ulp: {keys:?}");
     assert!(fails.is_empty(), "超出容差:\n{}", fails.join("\n"));

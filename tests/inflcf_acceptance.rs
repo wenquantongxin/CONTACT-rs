@@ -9,9 +9,12 @@
 //! 容差依据见 `docs/migration/dossiers/inflcf_elastic.md`。运行
 //! `cargo test --test inflcf_acceptance -- --nocapture` 可以看到统计结果。
 
+mod support;
+
 use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use support::{exceeds, gap, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -110,6 +113,10 @@ fn coefficients_vs_fortran_and_truth() {
             }
             continue;
         }
+        if v.is_nan() {
+            fails.push(format!("{tag}: Rust 为 NaN，Fortran 为 {fv:e}"));
+            continue;
+        }
         if v == fv {
             e.1 += 1;
         }
@@ -125,15 +132,15 @@ fn coefficients_vs_fortran_and_truth() {
         let rf = d_f / (EPS * s);
         let rt = (v - tv).abs() / (EPS * s);
         let ft = (fv - tv).abs() / (EPS * s);
-        e.2 = e.2.max(rf);
-        e.3 = e.3.max(rt);
+        e.2 = worst(e.2, rf);
+        e.3 = worst(e.3, rt);
         e.4 = e.4.max(ft);
-        if rf > 8.0 {
+        if exceeds(rf, 8.0) {
             fails.push(format!(
                 "{tag}: 对 Fortran {d_f:.3e} = {rf:.1}·ε·s（T1 限 8）"
             ));
         }
-        if (v - tv).abs() > (fv - tv).abs() + 8.0 * EPS * s {
+        if exceeds(gap(v, tv), (fv - tv).abs() + 8.0 * EPS * s) {
             fails.push(format!(
                 "{tag}: 对真值 {:.3e} 超出 |f−t|+8εs = {:.3e}",
                 (v - tv).abs(),

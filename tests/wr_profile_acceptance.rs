@@ -5,10 +5,13 @@
 //! 判据与容差依据见 `docs/migration/specs/wr_profile.md` 第 4 节。
 //! 运行 `cargo test --release --test wr_profile_acceptance -- --nocapture` 查看统计结果。
 
+mod support;
+
 use contact_rs::profile::{gauge_point, read_simpack_file, Profile, ProfileOptions};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::path::PathBuf;
+use support::{exceeds, worst};
 
 const EPS: f64 = f64::EPSILON;
 /// 标定后的容差（规格附录）：s、y、z 与轨距点逐位相同；倾角 ≤ 2 ulp(π)，
@@ -180,7 +183,7 @@ fn wrap(d: f64) -> f64 {
 }
 
 fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0, |m, x| m.max(x.abs()))
+    v.iter().fold(0.0, |m, x| worst(m, x.abs()))
 }
 
 #[derive(Default)]
@@ -209,12 +212,12 @@ fn compare_sampling(
     let sy = max_abs(&f.y).max(max_abs(&f.z));
     for i in 0..pos.len() {
         if pos[i] != f.s[i] {
-            w.s = w.s.max(ulps(pos[i], f.s[i], ss));
+            w.s = worst(w.s, ulps(pos[i], f.s[i], ss));
         }
         let (y, z) = p.values_at(pos[i]);
-        w.yz = w.yz.max(ulps(y, f.y[i], sy)).max(ulps(z, f.z[i], sy));
+        w.yz = worst(w.yz, worst(ulps(y, f.y[i], sy), ulps(z, f.z[i], sy)));
         let a = p.inclination_at(pos[i]);
-        w.angle = w.angle.max(wrap(a - f.angle[i]).abs() / (EPS * PI));
+        w.angle = worst(w.angle, wrap(a - f.angle[i]).abs() / (EPS * PI));
     }
     // T-PF1、T-PF2：s（含节点上的弧长）与采样位置逐位相同
     if w.s > 0.0 {
@@ -309,9 +312,7 @@ fn t_pf4_gauge_point() {
         ];
         let f = d.gauge[&c.name];
         let scale = max_abs(&f[..3]).max(14.0);
-        let worst = (0..6)
-            .map(|j| ulps(mine[j], f[j], scale))
-            .fold(0.0, f64::max);
+        let worst = (0..6).map(|j| ulps(mine[j], f[j], scale)).fold(0.0, worst);
         if worst > 0.0 {
             errs.push(format!("{}: 轨距点 {mine:?} vs {f:?}", c.name));
         }
@@ -354,7 +355,7 @@ fn t_pf5_spline_and_processing_properties() {
             .iter()
             .chain(az.iter())
             .map(|a| (2.0 * a[2]).abs())
-            .fold(0.0, f64::max);
+            .fold(0.0, worst);
         let (mut worst_c1, mut worst_c2, mut worst_end): (f64, f64, f64) = (0.0, 0.0, 0.0);
         for sec in p.sections.windows(2) {
             let (i0, i1) = (sec[0], sec[1]);
@@ -366,13 +367,15 @@ fn t_pf5_spline_and_processing_properties() {
                     // 右侧的 a1 由右段 Δf/h 算出：舍入按相邻两段中较短的一段放大
                     let hmin = h.min(p.s[k + 1] - p.s[k]);
                     let lim1 = 16.0 * EPS * (scale / hmin + a[k][1].abs());
-                    worst_c1 = worst_c1.max((c1 - a[k][1]).abs() / lim1);
-                    worst_c2 = worst_c2.max((c2 - 2.0 * a[k][2]).abs() / s2.max(f64::MIN_POSITIVE));
+                    worst_c1 = worst(worst_c1, (c1 - a[k][1]).abs() / lim1);
+                    worst_c2 = worst(
+                        worst_c2,
+                        (c2 - 2.0 * a[k][2]).abs() / s2.max(f64::MIN_POSITIVE),
+                    );
                 }
                 let h = p.s[i1] - p.s[i1 - 1];
-                worst_end = worst_end
-                    .max(a[i0][2].abs())
-                    .max((6.0 * a[i1 - 1][3] * h + 2.0 * a[i1 - 1][2]).abs() * h);
+                let end = (6.0 * a[i1 - 1][3] * h + 2.0 * a[i1 - 1][2]).abs() * h;
+                worst_end = worst(worst_end, worst(a[i0][2].abs(), end));
             }
         }
         if worst_c1 > 1.0 || worst_c2 > 1e-12 || worst_end > 1e-12 {
@@ -389,7 +392,7 @@ fn t_pf5_spline_and_processing_properties() {
                     let ds = ((p.y[i + 1] - p.y[i]).powi(2) + (p.z[i + 1] - p.z[i]).powi(2)).sqrt();
                     ulps(p.s[i + 1] - p.s[i], ds, smax)
                 })
-                .fold(0.0, f64::max);
+                .fold(0.0, worst);
             if worst > 8.0 {
                 errs.push(format!("{}: s 差与弦长相差 {worst:.1} ulp", c.name));
             }
@@ -421,11 +424,15 @@ fn t_pf5_spline_and_processing_properties() {
     let sh = get("rail_shift");
     for i in 0..base.y.len() {
         let sc = base.y[i].abs().max(base.z[i].abs()).max(1.0);
-        if ulps(s2.y[i], 2.0 * base.y[i], sc) > 4.0 || ulps(s2.z[i], 2.0 * base.z[i], sc) > 4.0 {
+        if exceeds(ulps(s2.y[i], 2.0 * base.y[i], sc), 4.0)
+            || exceeds(ulps(s2.z[i], 2.0 * base.z[i], sc), 4.0)
+        {
             errs.push(format!("rail_scale2: 节点 {i} 不是两倍"));
             break;
         }
-        if ulps(sh.y[i], base.y[i] + 1.5, sc) > 4.0 || ulps(sh.z[i], base.z[i] - 0.25, sc) > 4.0 {
+        if exceeds(ulps(sh.y[i], base.y[i] + 1.5, sc), 4.0)
+            || exceeds(ulps(sh.z[i], base.z[i] - 0.25, sc), 4.0)
+        {
             errs.push(format!("rail_shift: 节点 {i} 未平移"));
             break;
         }

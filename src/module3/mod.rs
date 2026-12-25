@@ -191,6 +191,10 @@ pub struct PatchResult {
     pub wear: Wear,
     /// 初始与最终划分、法切迭代次数（m_snorm.f90:131–203、m_stang.f90:380–387、701–702）。
     pub counts: SolverCounts,
+    /// 法向迭代是否在上限内达到容差。无接触时为 `true`。
+    pub normal_converged: bool,
+    /// 切向迭代是否在上限内达到容差且划分稳定。无需切向求解时为 `true`。
+    pub tangential_converged: bool,
 }
 /// 单斑输入、Hertz 几何或数值求解错误（m_scontc.f90:37–200）。
 #[derive(Debug, PartialEq)]
@@ -312,6 +316,7 @@ mod tests {
             h: &[0.; 6],
         });
         let out = solve_patch(&p).unwrap();
+        assert!(out.normal_converged && out.tangential_converged);
         assert_eq!(out.areas, [0.; 3]);
         assert_eq!(out.wear.creep_density, [0.; 2]);
         assert_eq!(out.wear.slip_density, [0.; 2]);
@@ -324,6 +329,39 @@ mod tests {
             let wy = -((x + grid.dx * (1. / 6.)) * p.creepage.cphi + p.creepage.ceta);
             assert_eq!(out.wy[i], wy);
         }
+    }
+
+    #[test]
+    fn iteration_limits_are_reported_separately_on_success() {
+        let mut p = problem(PotentialContact::Hertz {
+            geometry: HertzGeometry::SemiAxes { aa: 2., bb: 1. },
+            mx: 9,
+            my: 9,
+            scale: 1.5,
+        });
+        p.control = NormalControl::Force(1000.);
+        p.maxgs = 1;
+        let limited = solve_patch(&p).unwrap();
+        assert!(!limited.normal_converged);
+        assert!(!limited.tangential_converged);
+        p.maxgs = 999;
+        let full = solve_patch(&p).unwrap();
+        assert!(full.normal_converged && full.tangential_converged);
+        // 只使切向求解达到扫描上限。
+        let mut work = ContactWorkspace::default();
+        work.algorithm = crate::tangential::RollingAlgorithm::ConvexGs {
+            omegah: 0.001,
+            omegas: 0.001,
+        };
+        p.maxgs = 50;
+        p.creepage = Creepage {
+            cksi: 1e-5,
+            ceta: 0.,
+            cphi: 0.,
+        };
+        let slow = solve_patch_with_workspace(&p, &mut work).unwrap();
+        assert!(slow.normal_converged);
+        assert!(!slow.tangential_converged);
     }
 
     #[test]

@@ -30,13 +30,23 @@ struct Update {
     bool sliding;
 };
 
+__device__ inline Update adhesion(double2 old, double2 s, double2 free, Coef k) {
+    const double inv = 1. / (k.a * k.d - k.b * k.c);
+    const double2 adh = make_double2(old.x + (-k.d * s.x + k.b * s.y) * inv,
+                                     old.y + (k.c * s.x - k.a * s.y) * inv);
+    return {adh, slip_at(free, k, adh), false};
+}
+
 // 旧状态为滑动，局部容差 1e-6、松弛系数为 1。M=0 的尝试序列为 S、P、H、S。
 // 塑性尝试必失败且不改变数据，第四次的滑动解等于第一次的解。
 __device__ inline Update solve(double2 old, double2 s, double g, Coef k) {
     const double x = s.x - k.a * old.x - k.b * old.y;
     const double y = s.y - k.c * old.x - k.d * old.y;
     const double2 free = make_double2(x, y);
+    // 与 solve_element 一致。模长为零（含平方下溢）时 S 没有方向，P 无效，直接取 H。
     const double norm = sqrt(dot2(free, free));
+    if (norm == 0.)
+        return adhesion(old, s, free, k);
     double2 p = make_double2(-g * x / norm, -g * y / norm);
     double2 si = slip_at(free, k, p);
     for (int it = 0; it < 10; ++it) {
@@ -65,11 +75,9 @@ __device__ inline Update solve(double2 old, double2 s, double g, Coef k) {
     p = make_double2(g * cos(a0 + delta), g * sin(a0 + delta));
     const double direction = fabs(p.x) > fabs(p.y) ? p.x * si.x : p.y * si.y;
     if (direction > 0.) {
-        const double inv = 1. / (k.a * k.d - k.b * k.c);
-        const double2 adh = make_double2(old.x + (-k.d * s.x + k.b * s.y) * inv,
-                                         old.y + (k.c * s.x - k.a * s.y) * inv);
-        if (sqrt(dot2(adh, adh)) <= g)
-            return {adh, slip_at(free, k, adh), false};
+        const auto adh = adhesion(old, s, free, k);
+        if (sqrt(dot2(adh.traction, adh.traction)) <= g)
+            return adh;
     }
     return {p, si, true};
 }

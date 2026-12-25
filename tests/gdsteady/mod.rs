@@ -5,17 +5,20 @@
 //! 库接口生成。E、S 两组以库的 SteadyGS 为参照，其余以库的 GDsteady 为参照。
 #![allow(dead_code)] // 两处验收各用其中一部分
 
-use contact_rs::influence::{
-    elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
-};
+#[path = "../support/mod.rs"]
+mod support;
+
+use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
 use contact_rs::module3::{TangentialRequest, UniformGrid};
 use contact_rs::tangential::{
-    solve_steady_rolling, Creepage, ElementState, GdParams, GdProjection, SteadyRollingProblem,
-    SteadyRollingSolverParams, TangentialSolution,
+    solve_steady_rolling, Creepage, ElementState, SteadyRollingProblem, SteadyRollingSolverParams,
+    TangentialSolution,
 };
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+pub use support::{assert_balance, assert_full, difference, gap, largest, worst};
+use support::{load_error, sliding_limits};
 
 pub type Row = HashMap<String, String>;
 
@@ -49,14 +52,6 @@ pub fn f(r: &Row, c: &str) -> f64 {
 pub fn u(r: &Row, c: &str) -> usize {
     r[c].parse()
         .unwrap_or_else(|e| panic!("列 {c} = {:?}: {e}", r[c]))
-}
-
-pub fn largest<'a>(v: impl IntoIterator<Item = &'a f64>) -> f64 {
-    v.into_iter().fold(0., |a, x| x.abs().max(a))
-}
-
-pub fn difference(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).fold(0., |m, (x, y)| (x - y).abs().max(m))
 }
 
 fn elastic(g: UniformGrid, nu: f64) -> InfluenceMatrix {
@@ -166,27 +161,6 @@ impl Run {
         }
     }
 
-    pub fn params(&self, convolution: Convolution) -> GdParams {
-        let fdecay = f(&self.case, "fdecay");
-        GdParams {
-            projection: if fdecay >= 0.999 {
-                GdProjection::Trailing
-            } else if fdecay <= 0.001 {
-                GdProjection::Down((-fdecay).round().max(1.) as usize)
-            } else {
-                GdProjection::Keep(fdecay)
-            },
-            betath: f(&self.case, "betath"),
-            kdowfb: u(&self.case, "kdowfb"),
-            d_ifc: f(&self.case, "d_ifc"),
-            d_lin: f(&self.case, "d_lin"),
-            d_cns: f(&self.case, "d_cns"),
-            d_slp: f(&self.case, "d_slp"),
-            pow_s: f(&self.case, "pow_s"),
-            convolution,
-        }
-    }
-
     /// 以库的正压力与接触集为输入的切向问题。
     pub fn request(&self) -> TangentialRequest {
         let nu = f(&self.case, "nu");
@@ -210,7 +184,7 @@ impl Run {
         }
     }
 
-    /// 库的解随 1 ulp 输入扰动的变化，相对于最大面力。
+    /// 输入有 2⁻⁵² 的相对扰动时，库的解的变化，相对于最大面力。
     pub fn spread(&self) -> f64 {
         f(&self.result, "pert")
     }
@@ -220,7 +194,7 @@ impl Run {
         1e-11 + 3. * self.spread()
     }
 
-    /// 步数在库的输入有 1 ulp 扰动时的范围内。eps = 1e-12 时末尾几步只有舍入误差，再放宽 3 步。
+    /// 步数在库的输入受扰动时的范围内。eps = 1e-12 时末尾几步只有舍入误差，再放宽 3 步。
     pub fn assert_steps(&self, steps: usize) {
         let slack = if self.eps <= 1e-12 { 3 } else { 0 };
         let [low, high] = ["steps_min", "steps_max"].map(|c| u(&self.result, c));
@@ -234,36 +208,36 @@ impl Run {
     /// 对照参照解：单元状态相同，面力、滑移与合力的相对差不超过 `limit`。返回面力的相对差。
     pub fn compare(&self, sol: &TangentialSolution, limit: f64) -> f64 {
         let tag = &self.tag;
-        let changed = sol
-            .state
-            .iter()
-            .zip(&self.el)
-            .filter(|(&s, &e)| code(s) != e)
-            .count();
+        assert_full(sol, self.el.len());
+        let state: Vec<_> = sol.state.iter().map(|&s| code(s)).collect();
+        let changed = state.iter().zip(&self.el).filter(|(a, b)| a != b).count();
         assert_eq!(changed, 0, "{tag}：{changed} 个单元的状态不同");
         let [_, px, py, sx, sy] = &self.fields;
         let qmax = largest(px.iter().chain(py));
-        let dq = difference(&sol.px, px).max(difference(&sol.py, py)) / qmax;
         let g = self.grid;
         let reach = 0.5 * (g.mx as f64 * g.dx).hypot(g.my as f64 * g.dy);
         let c = self.creepage();
         let rigid = c.cksi.abs().max(c.ceta.abs()) + reach * c.cphi.abs();
-        let smax = largest(sx.iter().chain(sy)).max(rigid);
-        let ds = difference(&sol.sx, sx).max(difference(&sol.sy, sy)) / smax;
+        let smax = worst(largest(sx.iter().chain(sy)), rigid);
         let friction = f(&self.case, "mu") * f(&self.result, "fn");
-        let df = (sol.fx - f(&self.result, "fx"))
-            .abs()
-            .max((sol.fy - f(&self.result, "fy")).abs())
-            / friction;
-        for (what, value) in [("面力", dq), ("滑移", ds), ("力", df)] {
+        let dq = worst(difference(&sol.px, px), difference(&sol.py, py)) / qmax;
+        let ds = worst(difference(&sol.sx, sx), difference(&sol.sy, sy)) / smax;
+        for (what, value) in [
+            ("面力", dq),
+            ("滑移", ds),
+            ("Fx", gap(sol.fx, f(&self.result, "fx")) / friction),
+            ("Fy", gap(sol.fy, f(&self.result, "fy")) / friction),
+        ] {
             assert!(
                 value <= limit,
-                "{tag}：{what}相差 {value:e}，容差 {limit:e}"
+                "{tag}：{what} 相差 {value:e}，容差 {limit:e}"
             );
         }
-        // 库把很小的力矩输出为零
-        let dm = (sol.mz - f(&self.result, "mz")).abs() / (friction * reach);
-        assert!(dm <= limit.max(0.5 * self.eps), "{tag}：力矩相差 {dm:e}");
+        let mz = f(&self.result, "mz");
+        let dm = gap(sol.mz, mz) / (friction * reach);
+        // 库把小于 0.5·eps·μFn 的力矩输出为零
+        let zeroed = if mz == 0. { 0.5 * self.eps / reach } else { 0. };
+        assert!(dm <= limit + zeroed, "{tag}：力矩相差 {dm:e}");
         dq
     }
 }
@@ -314,22 +288,18 @@ pub enum Kind {
     Strip,
 }
 
-/// 只用停滞判据的前三条时，收敛到错误解的问题：种类，是否取随机参数，种子。前八个中转回粘着的
-/// 单元缩放系数接近零，后五个的末步为零。
-pub const HARD: [(Kind, bool, u64); 13] = [
-    (Kind::Symmetric, false, 155),
-    (Kind::Strip, false, 111),
-    (Kind::Strip, false, 1031),
-    (Kind::Strip, false, 1386),
-    (Kind::Symmetric, true, 1358),
-    (Kind::Symmetric, true, 1527),
-    (Kind::Strip, true, 243),
-    (Kind::Strip, true, 396),
-    (Kind::General, true, 26_432),
-    (Kind::General, true, 30_245),
-    (Kind::Strip, true, 3595),
-    (Kind::Strip, true, 8417),
-    (Kind::Strip, true, 8901),
+/// 只用停滞判据的前三条时，收敛到错误解的问题。前四个的投影缺陷远大于 τ，后五个较难发现，是 τ 的
+/// 34 至 430 倍。
+pub const HARD: [(Kind, u64); 9] = [
+    (Kind::Symmetric, 2_067_644),
+    (Kind::Strip, 111),
+    (Kind::Strip, 1031),
+    (Kind::Strip, 1386),
+    (Kind::Strip, 2_058_721),
+    (Kind::Strip, 2_052_844),
+    (Kind::Strip, 2_074_943),
+    (Kind::Symmetric, 2_081_686),
+    (Kind::Symmetric, 2_009_573),
 ];
 
 /// 随机的切向问题，网格两端各留一列空单元。eps 在 1e-9 与 1e-4 之间。
@@ -418,8 +388,139 @@ pub fn random_request(r: &mut Random, kind: Kind) -> TangentialRequest {
     }
 }
 
+/// 接触集由 `inside(列, 行)` 给出的问题，单元边长 0.1 × dy，网格左右各留一列空单元，eps = 1e-5。压力沿
+/// 滚动方向按半椭圆分布，横向不变。
+fn shaped(
+    (nx, ny): (usize, usize),
+    dy: f64,
+    [cksi, ceta, cphi]: [f64; 3],
+    inside: impl Fn(usize, usize) -> bool,
+) -> TangentialRequest {
+    let grid = UniformGrid {
+        mx: nx + 2,
+        my: ny,
+        dx: 0.1,
+        dy,
+    };
+    let middle = 0.5 * (grid.mx - 1) as f64;
+    let normal_pressure: Vec<f64> = (0..grid.mx * grid.my)
+        .map(|i| {
+            let (ix, iy) = (i % grid.mx, i / grid.mx);
+            let x = (ix as f64 - middle) / (0.5 * nx as f64);
+            if (1..=nx).contains(&ix) && inside(ix - 1, iy) {
+                900. * (1. - x * x).sqrt()
+            } else {
+                0.
+            }
+        })
+        .collect();
+    TangentialRequest {
+        grid,
+        x0: -middle * grid.dx,
+        y0: -0.5 * dy * (ny - 1) as f64,
+        influence: Arc::new(elastic(grid, 0.28)),
+        shear_modulus: 82_000.,
+        poisson: 0.28,
+        in_contact: normal_pressure.iter().map(|&p| p > 0.).collect(),
+        normal_pressure,
+        friction: 0.3,
+        creepage: Creepage { cksi, ceta, cphi },
+        chi: 0.,
+        solver: SteadyRollingSolverParams {
+            maxgs: 999,
+            maxin: 100,
+            eps: 1e-5,
+        },
+    }
+}
+
+/// 列数多、行数少的接触区，由几条窄带或细长尾巴组成的接触区，以及作对照的普通形状。依次为名称、
+/// 残余滑移是否沿行累积到门槛以上（这时停滞）、问题。
+pub fn shapes() -> Vec<(String, bool, TangentialRequest)> {
+    let mut all = vec![];
+    for (nx, ny, dy, creepage, stalls) in [
+        (253, 5, 0.27, [3e-5, 1e-4, -8e-5], true),
+        (250, 6, 0.33, [-3e-5, -1e-5, -2e-5], true),
+        (163, 9, 0.17, [-6e-5, 7e-6, 3e-5], true),
+        (60, 20, 0.1, [-2e-4, 1e-4, 0.], false),
+        (20, 60, 0.1, [-2e-4, 1e-4, 0.], false),
+        (40, 1, 0.1, [-2e-4, 1e-4, 0.], false),
+        (1, 1, 0.1, [-2e-4, 1e-4, 0.], false),
+    ] {
+        let request = shaped((nx, ny), dy, creepage, |_, _| true);
+        all.push((format!("{nx} × {ny}"), stalls, request));
+    }
+    let tail = |ix: usize, iy: usize| ix < 30 || (8..12).contains(&iy);
+    let request = shaped((200, 20), 0.1, [-4e-5, -1e-5, -1e-5], tail);
+    all.push(("带尾巴的矩形".into(), true, request));
+    // 五条三行的带，分开或由一个单元相连
+    for joined in [false, true] {
+        let bands = |ix: usize, iy: usize| iy % 4 != 3 || (joined && ix == 80);
+        let request = shaped((160, 19), 0.06, [3e-5, -4e-5, 7e-5], bands);
+        all.push((format!("五条窄带，相连 {joined}"), true, request));
+    }
+    all
+}
+
+/// 单行接触，首尾各留一个空列。压力由 `pressure(i)` 给出，i 从 1 数到 `n`。
+fn row(
+    n: usize,
+    dy: f64,
+    creepage: [f64; 2],
+    eps: f64,
+    pressure: impl Fn(usize) -> f64,
+) -> TangentialRequest {
+    let mut r = shaped((n, 1), dy, [creepage[0], creepage[1], 0.], |_, _| true);
+    for (i, p) in r.normal_pressure.iter_mut().enumerate().take(n + 1).skip(1) {
+        *p = pressure(i);
+    }
+    r.solver.eps = eps;
+    r
+}
+
+/// 刚好全部滑移的单行接触，横向蠕滑率远小于纵向。库的 GDsteady 停止时横向力的符号相反（LEDGER L-063）。
+pub fn sliding() -> Vec<(String, TangentialRequest)> {
+    let wedge = |i: usize| 800. * (241 - i) as f64 / 240.;
+    [
+        (0.1, [-6.29e-5, 1.258e-9], 1e-5),
+        (0.05, [-8.75e-5, 2.625e-7], 1e-3),
+    ]
+    .map(|(dy, creepage, eps)| {
+        let tag = format!("240 × 1，δy = {dy}，eps = {eps:e}");
+        (tag, row(240, dy, creepage, eps, wedge))
+    })
+    .into()
+}
+
+/// 蠕滑率小到初始残差低于 1e-12 的单行接触。逐个单元看不出面力还没有求解，沿行累积才看得出。
+pub fn creeping() -> TangentialRequest {
+    row(318, 0.01, [0., -1.44e-14], 1e-3, |_| 900.)
+}
+
+/// 零蠕滑率、冷启动，接触单元全部粘着，零步返回完整的零场。
+pub fn assert_still(r: &TangentialRequest, sol: &TangentialSolution) {
+    assert_balance(&problem(r), sol);
+    assert!(sol.converged);
+    assert_eq!(sol.inner_iterations, 0);
+    for field in [&sol.px, &sol.py, &sol.sx, &sol.sy] {
+        assert!(field.iter().all(|&x| x == 0.));
+    }
+    assert!(!sol.state.contains(&ElementState::Slip));
+}
+
+/// 面力误差与合力误差都在全滑移长条的验收标准之内。
+pub fn within_limits(r: &TangentialRequest, (field, load): (f64, f64)) -> bool {
+    let limits = sliding_limits(r.solver.eps);
+    field <= limits.0 && load <= limits.1
+}
+
 /// 解的误差，以 SteadyGS 在 eps = 1e-12 下的解为准，相对于最大面力。
 pub fn error(r: &TangentialRequest, sol: &TangentialSolution) -> f64 {
+    errors(r, sol).0
+}
+
+/// 面力误差同 [`error`]；合力误差相对于摩擦力上限，力矩以接触区的半长为臂。
+pub fn errors(r: &TangentialRequest, sol: &TangentialSolution) -> (f64, f64) {
     let exact = solve_steady_rolling(&SteadyRollingProblem {
         solver: SteadyRollingSolverParams {
             maxgs: 9999,
@@ -430,26 +531,17 @@ pub fn error(r: &TangentialRequest, sol: &TangentialSolution) -> f64 {
     })
     .expect("SteadyGS");
     assert!(exact.converged);
-    let qmax = largest(exact.px.iter().chain(&exact.py)).max(1e-300);
-    difference(&sol.px, &exact.px).max(difference(&sol.py, &exact.py)) / qmax
-}
-
-/// 随机的求解参数，粘着单元的缩放系数恒为正。
-pub fn random_params(r: &mut Random) -> GdParams {
-    let d_ifc = r.range(1., 3.);
-    GdParams {
-        projection: match r.int(0, 2) {
-            0 => GdProjection::Trailing,
-            1 => GdProjection::Down(r.int(2, 6)),
-            _ => GdProjection::Keep(r.range(0.8, 0.97)),
-        },
-        betath: r.range(0., 0.2),
-        kdowfb: r.int(1, 3),
-        d_ifc,
-        d_lin: r.range(-1., 0.7) * d_ifc,
-        d_cns: r.range(0.7, 3.),
-        d_slp: r.range(1., 3.),
-        pow_s: r.range(0.8, 1.),
-        convolution: Convolution::Direct,
+    assert_full(sol, r.in_contact.len());
+    for (state, &inside) in sol.state.iter().zip(&r.in_contact) {
+        assert_eq!(*state != ElementState::Exterior, inside, "接触集");
     }
+    let qmax = worst(1e-300, largest(exact.px.iter().chain(&exact.py)));
+    let field = worst(
+        difference(&sol.px, &exact.px),
+        difference(&sol.py, &exact.py),
+    ) / qmax;
+    let g = r.grid;
+    let bound = r.friction * r.normal_pressure.iter().sum::<f64>() * g.dx * g.dy;
+    let arm = 0.5 * (g.mx as f64 * g.dx).hypot(g.my as f64 * g.dy);
+    (field, load_error(sol, &exact, bound, arm))
 }
