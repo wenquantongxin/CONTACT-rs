@@ -1,5 +1,5 @@
 //! C 接口与主库的直接调用逐位相同，失败时带回原因。成批的两个入口配上在主机上求解的批设备，与
-//! 逐轮的两个入口逐位相同。
+//! 逐轮的两个入口逐位相同。带整斑下降摩擦律的构造入口同样与主库逐位相同。
 use super::*;
 use contact_rs::module3::{HostDevice, NormalRequest, TangentialOutcome, TangentialRequest};
 use contact_rs::normal::{NormalError, NormalSolution};
@@ -263,6 +263,35 @@ fn bits(p: &Patch) -> Vec<u64> {
         .collect()
 }
 
+/// 主库对同一个车轮的直接调用所得各斑的位模式，次序同 [`bits`]。
+fn direct_bits(model: &MarkerModel, w: &Wheel) -> Vec<Vec<u64>> {
+    solve_at_markers(
+        model,
+        &WheelMarkers {
+            side: if w.side == 0 { Side::Left } else { Side::Right },
+            rail: marker(w.rail_origin, w.rail_rotation),
+            wheel: marker(w.wheel_origin, w.wheel_rotation),
+            velocity: vector(w.wheel_velocity),
+            angular_velocity: vector(w.wheel_angular_velocity),
+        },
+        &mut ContactWorkspace::default(),
+    )
+    .unwrap()
+    .iter()
+    .map(|d| {
+        let [x, y, z] = d.frame.rotation.columns;
+        [d.frame.origin, d.force, d.moment, x, y, z]
+            .into_iter()
+            .flat_map(components)
+            .chain(d.creepage)
+            .chain([d.speed])
+            .chain(d.step)
+            .map(f64::to_bits)
+            .collect()
+    })
+    .collect()
+}
+
 #[test]
 fn the_c_interface_returns_the_bits_of_the_direct_call() {
     let wheels = wheels(profiles().2);
@@ -271,35 +300,80 @@ fn the_c_interface_returns_the_bits_of_the_direct_call() {
 
     let model = direct_model();
     for (i, w) in wheels.iter().enumerate() {
-        let direct = solve_at_markers(
-            &model,
-            &WheelMarkers {
-                side: if w.side == 0 { Side::Left } else { Side::Right },
-                rail: marker(w.rail_origin, w.rail_rotation),
-                wheel: marker(w.wheel_origin, w.wheel_rotation),
-                velocity: vector(w.wheel_velocity),
-                angular_velocity: vector(w.wheel_angular_velocity),
-            },
-            &mut ContactWorkspace::default(),
-        )
-        .unwrap();
+        let direct = direct_bits(&model, w);
         assert_eq!((got.patches[i].len(), direct.len()), (2, 2));
-        for (p, d) in got.patches[i].iter().zip(&direct) {
-            let [x, y, z] = d.frame.rotation.columns;
-            let want: Vec<u64> = [d.frame.origin, d.force, d.moment, x, y, z]
-                .into_iter()
-                .flat_map(components)
-                .chain(d.creepage)
-                .chain([d.speed])
-                .chain(d.step)
-                .map(f64::to_bits)
-                .collect();
-            assert_eq!(bits(p), want, "wheel {i}");
+        for (p, want) in got.patches[i].iter().zip(&direct) {
+            assert_eq!(&bits(p), want, "wheel {i}");
         }
     }
     // 左轮是右轮的镜像：力的横向分量反号，其余两个分量相同。
     let (right, left) = (got.patches[0][0].force, got.patches[1][0].force);
     assert_eq!(left, [right[0], -right[1], right[2]]);
+}
+
+/// 带整斑下降摩擦律的构造入口建的模型，与主库里取同样两个参数的模型逐位相同，不同于常数摩擦的；
+/// 参数不在定义域内时带回原因。
+#[test]
+fn a_model_created_with_a_patch_friction_law_returns_the_bits_of_the_direct_one() {
+    const LAW: [f64; 2] = [0.4, 0.55];
+    let (rail, wheel, origin) = profiles();
+    let wheels = wheels(origin);
+    let mut patches = [Patch::default(); 8];
+    let mut counts = [0; 2];
+    let mut error = [0; 200];
+    let create = |[fraction, decay]: [f64; 2], error: &mut [c_char; 200]| {
+        // SAFETY: 各指针指向上面的局部对象，长度相符。
+        unsafe {
+            contact_rs_model_create_with_exponential_patch_friction(
+                &settings(),
+                fraction,
+                decay,
+                rail.as_ptr().cast(),
+                rail.len(),
+                wheel.as_ptr().cast(),
+                wheel.len(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        }
+    };
+    let model = create(LAW, &mut error);
+    assert!(!model.is_null());
+    // SAFETY: 模型和工作区刚建好，输出缓冲区够两个车轮各四个斑。
+    let status = unsafe {
+        let workspace = contact_rs_workspace_create();
+        let status = contact_rs_solve(
+            model,
+            workspace,
+            wheels.as_ptr(),
+            wheels.len(),
+            patches.as_mut_ptr(),
+            4,
+            counts.as_mut_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        contact_rs_workspace_destroy(workspace);
+        contact_rs_model_destroy(model);
+        status
+    };
+    assert_eq!((status, counts), (0, [2; 2]));
+
+    let falling = direct_model()
+        .with_exponential_patch_friction(LAW[0], LAW[1])
+        .unwrap();
+    let constant = direct_model();
+    for (i, w) in wheels.iter().enumerate() {
+        let got: Vec<_> = patches[4 * i..4 * i + 2].iter().map(bits).collect();
+        assert_eq!(got, direct_bits(&falling, w), "wheel {i}");
+        assert_ne!(got, direct_bits(&constant, w), "wheel {i}");
+    }
+
+    assert!(create([1.5, LAW[1]], &mut error).is_null());
+    // SAFETY: 失败的调用写了以零结尾的原因。
+    assert!(!unsafe { CStr::from_ptr(error.as_ptr()) }
+        .to_bytes()
+        .is_empty());
 }
 
 /// 接收函数收到的一个斑的场，数组已拷出。

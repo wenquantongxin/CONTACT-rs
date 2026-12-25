@@ -178,6 +178,37 @@ pub unsafe extern "C" fn contact_rs_model_create(
     error: *mut c_char,
     error_capacity: usize,
 ) -> *mut Model {
+    // SAFETY: 同一组指针原样交出，调用方已保证。比例取 1 就是常数摩擦。
+    unsafe {
+        contact_rs_model_create_with_exponential_patch_friction(
+            settings,
+            1.,
+            0.,
+            rail_points,
+            rail_point_count,
+            wheel_points,
+            wheel_point_count,
+            error,
+            error_capacity,
+        )
+    }
+}
+
+/// # Safety
+/// 同 [`contact_rs_model_create`]。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn contact_rs_model_create_with_exponential_patch_friction(
+    settings: *const Settings,
+    limiting_fraction: f64,
+    decay_seconds_per_meter: f64,
+    rail_points: *const f64,
+    rail_point_count: usize,
+    wheel_points: *const f64,
+    wheel_point_count: usize,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut Model {
     // SAFETY: 调用方保证各指针与长度相符。
     let (s, rail, wheel) = unsafe {
         (
@@ -211,6 +242,7 @@ pub unsafe extern "C" fn contact_rs_model_create(
             profile(rail, ProfileKind::Rail)?,
             profile(wheel, ProfileKind::Wheel)?,
         )
+        .and_then(|m| m.with_exponential_patch_friction(limiting_fraction, decay_seconds_per_meter))
         .map_err(|e| e.to_string())
     })();
     match model {
@@ -224,7 +256,8 @@ pub unsafe extern "C" fn contact_rs_model_create(
 }
 
 /// # Safety
-/// `model` 须来自 [`contact_rs_model_create`] 且尚未释放，或为空。
+/// `model` 须来自 [`contact_rs_model_create`] 或
+/// [`contact_rs_model_create_with_exponential_patch_friction`] 且尚未释放，或为空。
 #[no_mangle]
 pub unsafe extern "C" fn contact_rs_model_destroy(model: *mut Model) {
     if !model.is_null() {

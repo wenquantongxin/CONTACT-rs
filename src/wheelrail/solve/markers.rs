@@ -3,10 +3,10 @@
 //! 输入输出用 SI 单位，在调用方的轨道系里表达：x 向前，y 向右，z 向下。标记的旋转矩阵把局部分量
 //! 变到轨道系，速度是相对惯性空间的运动在轨道系里的分量。求解在以钢轨切向为 x 的局部轨道系里进行，
 //! 钢轨在其中等截面，轮对系取在车轮型面标记上。搜索和逐斑求解与给定位姿的入口相同。左右镜像、
-//! 作用侧、蠕滑率的符号和单位在这里换好。
+//! 作用侧、蠕滑率的符号和单位在这里换好。摩擦系数缺省是常数；只有本入口可改按整斑下降律逐斑取值。
 use super::super::search::{search, SearchMode};
 use super::{
-    position::{solve_patch, SolvedPatch},
+    position::{solve_patch, PatchFriction, SolvedPatch},
     *,
 };
 use crate::module3::{in_batches, BatchDevice, ContactWorkspace};
@@ -22,7 +22,8 @@ pub struct MarkerSettings {
     pub youngs_modulus: f64,
     /// 两体的泊松比。
     pub poisson: f64,
-    /// 常数摩擦系数。
+    /// 摩擦系数。模型取整斑下降律时，是滑动速度为零时的摩擦系数，见
+    /// [`MarkerModel::with_exponential_patch_friction`]。
     pub friction: f64,
     /// 潜在网格的纵向步长（m）。
     pub dx: f64,
@@ -39,7 +40,7 @@ pub struct MarkerSettings {
     pub npot_max: usize,
 }
 
-/// 一种轮轨配对：型面与换成库内单位的设置。构造后不变，可供多个工作区同时使用。
+/// 一种轮轨配对：型面、换成库内单位的设置和摩擦系数的取法。构造后不变，可供多个工作区同时使用。
 #[derive(Clone, Debug)]
 pub struct MarkerModel {
     rail: Profile,
@@ -47,6 +48,7 @@ pub struct MarkerModel {
     wheelset: WheelsetParams,
     search: SearchParams,
     params: Module1Params,
+    friction: PatchFriction,
 }
 
 impl MarkerModel {
@@ -91,7 +93,34 @@ impl MarkerModel {
                 ..Default::default()
             },
             params,
+            friction: PatchFriction::Constant,
         })
+    }
+
+    /// 改取整斑的指数下降摩擦律：每个求解斑各取一个摩擦系数
+    /// μ = μ₀·[(1 − A)·e^(−B·w) + A]，斑内各单元都用它。μ₀ 是 [`MarkerSettings::friction`]，A 是
+    /// `limiting_fraction`（0 到 1），B 是 `decay_seconds_per_meter`（s/m，不小于零）。w 是该斑的
+    /// 参考速度 [`MarkerPatch::speed`] 乘纵向、横向蠕滑率的模长（m/s）；自旋蠕滑率不计入，静止时
+    /// w 为零。μ₀ 和按上式算出的 μ 小于 1e-6 时都取 1e-6，同常数摩擦的下限。A 为 1 或 B 为零
+    /// 就是常数摩擦。
+    pub fn with_exponential_patch_friction(
+        mut self,
+        limiting_fraction: f64,
+        decay_seconds_per_meter: f64,
+    ) -> Result<Self, WheelRailError> {
+        let (a, b) = (limiting_fraction, decay_seconds_per_meter);
+        if !((0. ..=1.).contains(&a) && b.is_finite() && b >= 0.) {
+            return Err(WheelRailError::InvalidInput);
+        }
+        self.friction = if a == 1. || b == 0. {
+            PatchFriction::Constant
+        } else {
+            PatchFriction::Exponential {
+                limiting_fraction: a,
+                decay_seconds_per_meter: b,
+            }
+        };
+        Ok(self)
     }
 }
 
@@ -376,7 +405,16 @@ fn solve_patches<T>(
     let axial = |v: Vec3| Vec3::new(s * v.x, v.y, s * v.z);
     let mut patches = Vec::with_capacity(found.patches.len());
     for patch in found.patches {
-        let solved = solve_patch(&problem, &state, &placement, patch, None, None, work)?;
+        let solved = solve_patch(
+            &problem,
+            &state,
+            &placement,
+            patch,
+            None,
+            None,
+            model.friction,
+            work,
+        )?;
         if !solved.grid.converged() {
             return Err(WheelRailError::NotConverged);
         }

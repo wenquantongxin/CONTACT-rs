@@ -7,6 +7,8 @@
 //! x 轴、左右镜像、换工作区、不接触、静止和未收敛。带观测的入口 `observe_at_markers` 另查三件事：
 //! 各斑的作用与不带观测时逐位相同；场与给定位姿入口的场一致；场在接触系里积分得回该斑的力和力矩。
 //! 成批的两个入口 `solve_wheels_in_batches`、`observe_wheels_in_batches` 与逐轮求解逐位相同。
+//! 整斑下降摩擦律没有 Fortran 库的对照：每个斑按公开的参考速度和蠕滑率另算出摩擦系数，与取该系数的
+//! 常数摩擦模型对照，各斑的作用逐位相同。
 //!
 //! 运行 `cargo test --release --test wr_markers_acceptance -- --nocapture` 查看统计结果。
 
@@ -389,7 +391,7 @@ fn observations_keep_the_patches_and_their_fields_integrate_to_the_loads() {
                 "{name}: 峰值即场的最大值"
             );
 
-            assert_field_integrates_to_the_loads(&name, &o.patch, field);
+            assert_field_integrates_to_the_loads(&name, &o.patch, field, FRICTION);
             elements += field.pressure.len();
             regions.push(o.pressure_regions);
         }
@@ -417,12 +419,17 @@ fn observations_keep_the_patches_and_their_fields_integrate_to_the_loads() {
         let field = o.field.as_ref().unwrap();
         assert!(field.mx * field.my < LIMIT, "{name}: 放粗后的单元数");
         assert!(o.patch.step.iter().any(|step| *step >= 2e-3 * STEP));
-        assert_field_integrates_to_the_loads(&name, &o.patch, field);
+        assert_field_integrates_to_the_loads(&name, &o.patch, field, FRICTION);
     }
 }
 
 /// 在接触系里对场独立积分：钢轨对车轮的单元力，和它对斑参考点的力矩，应是该斑的力和力矩。
-fn assert_field_integrates_to_the_loads(name: &str, p: &MarkerPatch, field: &MarkerField) {
+fn assert_field_integrates_to_the_loads(
+    name: &str,
+    p: &MarkerPatch,
+    field: &MarkerField,
+    friction: f64,
+) {
     let area = p.step[0] * p.step[1];
     let (mut force, mut moment) = (Vec3::default(), Vec3::default());
     for (k, pressure) in field.pressure.iter().enumerate() {
@@ -436,7 +443,7 @@ fn assert_field_integrates_to_the_loads(name: &str, p: &MarkerPatch, field: &Mar
         moment = moment + at.cross(element);
     }
     // 库把容差以内的自旋力矩取零（m_soutpt.f90，库内单位 N·mm）。
-    if moment.z.abs() < 0.5e-3 * EPS * FRICTION * -force.z {
+    if moment.z.abs() < 0.5e-3 * EPS * friction * -force.z {
         moment.z = 0.;
     }
     let load = norm(p.force);
@@ -709,4 +716,187 @@ fn a_normal_solution_of_the_device_stays_out_of_the_host_cache() {
         (second.stats().normal_solves, second.stats().normal_hits),
         (0, 1)
     );
+}
+
+/// 整斑下降律的两个形状参数：滑动速度无限大时所余的比例，和衰减系数（s/m）。
+const LIMITING_FRACTION: f64 = 0.4;
+const DECAY: f64 = 0.55;
+
+/// 一个斑按下降律应取的摩擦系数，只由它公开的参考速度和纵向、横向蠕滑率算出。
+fn falling_friction(p: &MarkerPatch) -> f64 {
+    let w = p.speed * p.creepage[0].hypot(p.creepage[1]);
+    FRICTION * ((1. - LIMITING_FRACTION) * (-DECAY * w).exp() + LIMITING_FRACTION)
+}
+
+fn model_with_friction(friction: f64) -> MarkerModel {
+    let (rail, wheel) = profiles();
+    MarkerModel::new(
+        &MarkerSettings {
+            friction,
+            ..settings()
+        },
+        rail,
+        wheel,
+    )
+    .unwrap()
+}
+
+/// 取整斑下降律的模型里，每个求解斑是取它自己那个摩擦系数的常数摩擦问题：作用与常数摩擦模型的
+/// 同一个斑逐位相同，观测量和场逐项相等。同一车轮的两个斑各取各的系数，自旋蠕滑率不进入系数。
+#[test]
+fn a_patch_friction_law_solves_each_patch_at_the_coefficient_of_its_own_sliding() {
+    let (rail, wheel) = profiles();
+    let constant = model();
+    let falling = model()
+        .with_exponential_patch_friction(LIMITING_FRACTION, DECAY)
+        .unwrap();
+    let mut work = ContactWorkspace::default();
+    let (mut patches, mut apart, mut slipping, mut changed) = (0, 0, 0, 0);
+    for (name, side, state) in states() {
+        let (input, _) = markers(&rail, &wheel, side, &state);
+        let plain = observe_at_markers(&constant, &input, &mut work, true).unwrap();
+        let got = observe_at_markers(&falling, &input, &mut work, true).unwrap();
+        assert_eq!(got.len(), plain.len(), "{name}: 斑数");
+        let wanted: Vec<f64> = plain.iter().map(|o| falling_friction(&o.patch)).collect();
+        if wanted.len() == 2 && wanted[0] != wanted[1] {
+            apart += 1;
+        }
+        for (j, (o, &friction)) in got.iter().zip(&wanted).enumerate() {
+            assert!(friction < FRICTION, "{name}: 斑 {j} 有滑动速度");
+            let alone = observe_at_markers(&model_with_friction(friction), &input, &mut work, true)
+                .unwrap();
+            assert_eq!(
+                bits(&[o.patch]),
+                bits(&[alone[j].patch]),
+                "{name}: 斑 {j} 的作用"
+            );
+            assert_eq!(o, &alone[j], "{name}: 斑 {j} 的观测量和场");
+            let field = o.field.as_ref().unwrap();
+            assert_field_integrates_to_the_loads(&name, &o.patch, field, friction);
+            patches += 1;
+            if o.slip_elements > 0 && o.patch.creepage[2] != 0. {
+                slipping += 1;
+            }
+            if bits(&[o.patch]) != bits(&[plain[j].patch]) {
+                changed += 1;
+            }
+        }
+        assert_eq!(
+            bits(&solve_at_markers(&falling, &input, &mut work).unwrap()),
+            bits(&got.iter().map(|o| o.patch).collect::<Vec<_>>()),
+            "{name}: 不带观测"
+        );
+
+        // 比例为 1 或衰减为零就是常数摩擦。
+        for (a, b) in [(1., DECAY), (LIMITING_FRACTION, 0.)] {
+            let same = model().with_exponential_patch_friction(a, b).unwrap();
+            assert_eq!(
+                bits(&solve_at_markers(&same, &input, &mut work).unwrap()),
+                bits(&plain.iter().map(|o| o.patch).collect::<Vec<_>>()),
+                "{name}: 常数特例"
+            );
+        }
+    }
+    println!(
+        "下降律：{patches} 个斑，{apart} 个车轮的两个斑系数不同，\
+         {slipping} 个斑有滑动且有自旋，{changed} 个斑的作用不同于常数摩擦"
+    );
+    assert!(apart > 0 && slipping > 0 && changed > 0);
+
+    for (a, b) in [(-0.1, DECAY), (1.1, DECAY), (LIMITING_FRACTION, -1.)] {
+        assert!(matches!(
+            model().with_exponential_patch_friction(a, b),
+            Err(WheelRailError::InvalidInput)
+        ));
+    }
+}
+
+/// 在主机上求解的批设备，记下交来的各个切向问题的摩擦系数，并把其中一个交回。
+struct Recording {
+    host: HostDevice,
+    frictions: Vec<f64>,
+    hands_back: usize,
+}
+
+impl BatchDevice for Recording {
+    fn normal(
+        &mut self,
+        requests: &[NormalRequest],
+    ) -> Vec<Option<Result<NormalSolution, NormalError>>> {
+        self.host.normal(requests)
+    }
+
+    fn tangential(
+        &mut self,
+        requests: &[TangentialRequest],
+    ) -> Vec<Option<Result<TangentialOutcome, TangentialError>>> {
+        let mut solved = self.host.tangential(requests);
+        for (request, result) in requests.iter().zip(&mut solved) {
+            if self.frictions.len() == self.hands_back {
+                *result = None;
+            }
+            self.frictions.push(request.friction);
+        }
+        solved
+    }
+}
+
+/// 摩擦系数随这一次的运动而定。位姿不动、速度和角速度加倍：蠕滑率不变，滑动速度加倍，法向问题
+/// 不变，仍可取用求过的法向解；静止的车轮取零滑动速度时的系数。成批求解时各个切向问题带着各自的
+/// 系数，交回主机的那个也用它自己的。
+#[test]
+fn the_coefficient_follows_the_speed_through_the_cache_and_the_batches() {
+    let (rail, wheel) = profiles();
+    let falling = model()
+        .with_exponential_patch_friction(LIMITING_FRACTION, DECAY)
+        .unwrap();
+    let (_, side, state) = states().swap_remove(0);
+    let (input, _) = markers(&rail, &wheel, side, &state);
+    let doubled = WheelMarkers {
+        velocity: input.velocity * 2.,
+        angular_velocity: input.angular_velocity * 2.,
+        ..input
+    };
+    let standing = WheelMarkers {
+        velocity: Vec3::default(),
+        angular_velocity: Vec3::default(),
+        ..input
+    };
+    let inputs = [input, doubled, standing];
+
+    let mut work = ContactWorkspace::default();
+    let one_by_one: Vec<Vec<MarkerPatch>> = inputs
+        .iter()
+        .map(|w| solve_at_markers(&falling, w, &mut work).unwrap())
+        .collect();
+    // 同一个法向问题求了一次，其后两次取用。
+    assert_eq!(
+        (work.stats().normal_solves, work.stats().normal_hits),
+        (1, 2)
+    );
+    let [slow, fast, still] = [0, 1, 2].map(|i| one_by_one[i][0]);
+    assert_eq!(fast.creepage, slow.creepage);
+    assert_eq!(fast.speed, 2. * slow.speed);
+    let frictions = [slow, fast, still].map(|p| falling_friction(&p));
+    assert!(frictions[1] < frictions[0] && frictions[0] < FRICTION);
+    assert_eq!(frictions[2], FRICTION);
+    for ((w, got), friction) in inputs.iter().zip(&one_by_one).zip(frictions) {
+        let alone = solve_at_markers(&model_with_friction(friction), w, &mut work).unwrap();
+        assert_eq!(bits(got), bits(&alone));
+    }
+    assert_ne!(bits(&[fast])[3..9], bits(&[slow])[3..9], "力和力矩随速度变");
+
+    for hands_back in [usize::MAX, 1] {
+        let mut device = Recording {
+            host: HostDevice::default(),
+            frictions: Vec::new(),
+            hands_back,
+        };
+        let mut works: Vec<_> = inputs.iter().map(|_| ContactWorkspace::default()).collect();
+        let batched = solve_wheels_in_batches(&falling, &inputs, &mut works, &mut device);
+        for (got, want) in batched.iter().zip(&one_by_one) {
+            assert_eq!(bits(got.as_ref().unwrap()), bits(want));
+        }
+        assert_eq!(device.frictions, frictions);
+    }
 }

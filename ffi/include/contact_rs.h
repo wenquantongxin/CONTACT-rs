@@ -36,6 +36,7 @@ typedef struct contact_rs_settings {
     /* Both bodies, Pa. */
     double youngs_modulus;
     double poisson_ratio;
+    /* Constant, or that at no sliding where the model is created with a patch friction law. */
     double friction_coefficient;
     /* Steps of the potential contact grid along the rail and across it, m. */
     double longitudinal_step;
@@ -127,6 +128,22 @@ contact_rs_model* contact_rs_model_create(const contact_rs_settings* settings,
                                           const double* rail_points, size_t rail_point_count,
                                           const double* wheel_points, size_t wheel_point_count,
                                           char* error, size_t error_capacity);
+/* The same model with a friction coefficient that falls with the sliding speed, one for each
+ * patch that is solved and the same over all its elements:
+ *
+ *     mu = friction_coefficient * ((1 - limiting_fraction) * exp(-decay_seconds_per_meter * w)
+ *                                  + limiting_fraction),
+ *
+ * where w, in m/s, is the speed of the patch times the length of its longitudinal and lateral
+ * creepages. The spin creepage does not enter, and w is zero for a wheel that stands.
+ * `limiting_fraction` lies in 0 to 1 and `decay_seconds_per_meter`, in s/m, is not negative.
+ * As with constant friction, friction_coefficient and then mu are raised to 1e-6 where they are
+ * less. A fraction of 1 or a decay of zero gives the constant friction of
+ * contact_rs_model_create. */
+contact_rs_model* contact_rs_model_create_with_exponential_patch_friction(
+    const contact_rs_settings* settings, double limiting_fraction, double decay_seconds_per_meter,
+    const double* rail_points, size_t rail_point_count, const double* wheel_points,
+    size_t wheel_point_count, char* error, size_t error_capacity);
 void contact_rs_model_destroy(contact_rs_model* model);
 
 /* Converged normal solutions for workspaces to share: the `capacity` used last by any of them,

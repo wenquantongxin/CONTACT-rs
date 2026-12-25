@@ -26,13 +26,13 @@
 | `contact_rs_normal_cache` | 供若干工作区合用的已收敛法向解 | 不同线程的工作区可以合用一个 |
 | `contact_rs_device` | 成批求解法向与切向问题的设备 | 由建立它的线程使用和销毁 |
 
-**模型。** `contact_rs_model_create` 由设置和两条型面建立模型，型面数据在调用返回后不再需要。设置 `contact_rs_settings` 的各成员：
+**模型。** `contact_rs_model_create` 由设置和两条型面建立模型，型面数据在调用返回后不再需要。`contact_rs_model_create_with_exponential_patch_friction` 另取 `limiting_fraction` 与 `decay_seconds_per_meter`（s/m）两个参数，建立取整斑下降摩擦律的模型：每个接触斑各取一个随滑动速度下降的摩擦系数，规则见 [WHEEL_RAIL_MARKERS.md](WHEEL_RAIL_MARKERS.md) 第 4 节，所用的滑动速度等于交回的 `speed` 乘前两个蠕滑率的模长。两个函数建立的模型用法相同，由同一个 `contact_rs_model_destroy` 销毁。设置 `contact_rs_settings` 的各成员：
 
 | 成员 | 含义 |
 |---|---|
 | `nominal_radius` | 车轮型面原点到车轴的距离（m） |
 | `youngs_modulus`、`poisson_ratio` | 两体共用的弹性模量（Pa）与泊松比 |
-| `friction_coefficient` | 常数摩擦系数 |
+| `friction_coefficient` | 摩擦系数；取整斑下降律时，是滑动速度为零时的系数 |
 | `longitudinal_step`、`lateral_step` | 潜在接触网格沿钢轨与横过钢轨的步长（m） |
 | `tolerance` | 法向与切向迭代的相对容差 |
 | `inner_iteration_limit` | 一次法向迭代或一轮切向内层迭代的步数上限 |

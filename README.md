@@ -26,7 +26,7 @@ The following stands on the kernels of the table above and leaves them unchanged
 
 | Item | What it does | Checked against |
 |---|---|---|
-| One wheel from profile markers | A multibody program gives the position and orientation of the rail and wheel profiles in space and the rigid motion of the wheel, and gets back the force and moment of every contact patch on the wheel; the ported contact search and patch solves are reused | The module 1 entry for a given position |
+| One wheel from profile markers | A multibody program gives the position and orientation of the rail and wheel profiles in space and the rigid motion of the wheel, and gets back the force and moment of every contact patch on the wheel; the ported contact search and patch solves are reused. The friction coefficient is constant, or one for each patch that falls with its sliding speed | The module 1 entry for a given position; with falling friction, the same model at the constant coefficient of each patch, bit for bit |
 | C interface | A header and a shared library for that entry, with observations and the pressure and tractions over the patches | The direct call into the library, bit for bit |
 | Batched solves | The normal and tangential problems of a set of wheels go to a device in batches | Solving wheel by wheel, bit for bit, where the device solves on the host with the same tangential algorithm |
 | Solvers on CUDA | NormCG and GDsteady on a GPU, solving in batches; optional | GDsteady against the Fortran library; both against the same method on the host; whole wheels against SteadyGS |

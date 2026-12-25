@@ -114,7 +114,16 @@ pub fn solve_at_position_loads(
     let mut loads = Loads::default();
     let mut patches = Vec::with_capacity(result.patches.len());
     for patch in result.patches {
-        let solved = solve_patch(p, &p.state, &m, patch, None, None, work)?;
+        let solved = solve_patch(
+            p,
+            &p.state,
+            &m,
+            patch,
+            None,
+            None,
+            PatchFriction::Constant,
+            work,
+        )?;
         loads.add(&solved.loads);
         if solved.grid.counts.contact > 0 || solved.contact_forces[0] > 0. {
             patches.push(PatchLoads {
@@ -177,7 +186,16 @@ pub(super) fn evaluate(
         };
         if mode != SearchMode::ForceStart {
             let old = initial::match_previous(&patch, previous);
-            let solved = solve_patch(p, &state, &m, patch, old, forces.map(|f| f[i]), work)?;
+            let solved = solve_patch(
+                p,
+                &state,
+                &m,
+                patch,
+                old,
+                forces.map(|f| f[i]),
+                PatchFriction::Constant,
+                work,
+            )?;
             loads.add(&solved.loads);
             let fs_rel = solved.local_sign * solved.grid.sums.fs_rel;
             let sol = solved.into_solution(&m, p.side)?;
@@ -234,6 +252,22 @@ pub(super) struct SolvedPatch<'w> {
     pub contact_forces: [f64; 4],
 }
 
+/// 一个求解斑的摩擦系数怎样取。取定后，该斑是常数摩擦的问题。
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PatchFriction {
+    /// [`Module1Params::fstat`]。
+    Constant,
+    /// μ₀·[(1 − A)·e^(−B·w) + A]。μ₀ 是 [`Module1Params::fstat`]；w 是该斑的参考速度乘纵向、横向
+    /// 蠕滑率的模长（m/s）。自旋蠕滑率不计入。
+    Exponential {
+        /// A：w 无限大时上式与 μ₀ 之比。
+        limiting_fraction: f64,
+        /// B（s/m）。
+        decay_seconds_per_meter: f64,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn solve_patch<'w>(
     p: &WheelRailProblem<'_>,
     state: &WheelsetState,
@@ -241,6 +275,7 @@ pub(super) fn solve_patch<'w>(
     patch: ContactPatch,
     old: Option<&PatchSolution>,
     force: Option<f64>,
+    friction: PatchFriction,
     work: &'w mut ContactWorkspace,
 ) -> Result<SolvedPatch<'w>, WheelRailError> {
     let f = patch.frame;
@@ -276,7 +311,18 @@ pub(super) fn solve_patch<'w>(
         },
         h: std::mem::take(&mut geom.h),
     };
-    let settings = p.params.settings()?;
+    let mut params = p.params;
+    if let PatchFriction::Exponential {
+        limiting_fraction: a,
+        decay_seconds_per_meter: b,
+    } = friction
+    {
+        let w = (0.001 * geom.veloc) * geom.cksi.hypot(geom.ceta);
+        let mu = params.fstat * ((1. - a) * (-b * w).exp() + a);
+        params.fstat = mu;
+        params.fkin = mu;
+    }
+    let settings = params.settings()?;
     let control = force.map_or(NormalControl::Penetration(geom.pen), NormalControl::Force);
     let seed = initial::seed(p, &patch, &mesh.estimate(control, &settings), old)?;
     let labels = patch
