@@ -6,6 +6,8 @@
 //! 判据与容差依据见 `docs/migration/specs/steady_rolling.md` 第 6 节。
 //! 运行 `cargo test --release --test rolling_acceptance -- --nocapture` 查看统计结果。
 
+#[path = "support/rolling.rs"]
+mod rolling;
 mod support;
 
 use contact_rs::influence::{
@@ -18,9 +20,10 @@ use contact_rs::tangential::{
     solve_steady_rolling, solve_steady_rolling_from, Creepage, ElementState, SteadyRollingProblem,
     SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
+use rolling::{check_warm_started_sliding, state_code};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use support::{assert_full, check_warm_started_sliding, difference, exceeds, gap, largest, worst};
+use support::{assert_full, difference, exceeds, gap, largest, worst};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -364,14 +367,6 @@ fn solve(
         .unwrap_or_else(|e| panic!("{}: solve_steady_rolling 失败: {e}", c.name));
     assert_full(&sol, p.mx * p.my);
     sol
-}
-
-fn state_code(s: ElementState) -> u8 {
-    match s {
-        ElementState::Exterior => 0,
-        ElementState::Adhesion => 1,
-        ElementState::Slip => 2,
-    }
 }
 
 /// 测试内独立按 dp 定义计算的相对滑移 s/dq：s = W + (1/G)·Σ cs(i−j)·dp_j，

@@ -7,14 +7,20 @@
 //! 判据与容差依据见 `docs/migration/specs/convexgs.md` 第 6 节。
 //! 运行 `cargo test --release --test convexgs_acceptance -- --nocapture` 查看统计结果。
 
+#[path = "support/patch.rs"]
+mod patch;
+#[path = "support/random.rs"]
+mod random;
+#[path = "support/reference.rs"]
+mod reference;
+#[path = "support/rolling.rs"]
+mod rolling;
 mod support;
 
 use contact_rs::influence::{
     elastic_piecewise_constant, Convolution, ElasticParams, GridSpec, InfluenceMatrix,
 };
-use contact_rs::module3::{
-    solve_patch, HertzGeometry, NormalControl, PatchProblem, PotentialContact, UniformGrid,
-};
+use contact_rs::module3::{solve_patch, UniformGrid};
 use contact_rs::profile::{read_simpack_file, ProfileOptions};
 use contact_rs::tangential::{
     solve_steady_rolling, solve_steady_rolling_from, solve_steady_rolling_with_algorithm, Creepage,
@@ -25,10 +31,12 @@ use contact_rs::wheelrail::{
     solve_at_position_with_patch_forces, Module1Params, SearchParams, Side, TrackParams,
     WheelRailProblem, WheelsetParams, WheelsetState,
 };
-use std::collections::HashMap;
+use random::Random;
+use reference::{f, read_runs, u, Run};
+use rolling::{check_warm_started_sliding, elastic, state_code};
 use std::f64::consts::PI;
 use std::path::PathBuf;
-use support::{assert_full, check_warm_started_sliding, difference, gap, largest, worst};
+use support::{assert_full, difference, gap, largest, worst};
 
 fn repo(parts: &[&str]) -> PathBuf {
     let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -36,119 +44,8 @@ fn repo(parts: &[&str]) -> PathBuf {
     path
 }
 
-type Row = HashMap<String, String>;
-
-fn table(name: &str) -> Vec<Row> {
-    let path = repo(&["tests", "data", "convexgs", name]);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("无法读取 {}: {e}", path.display()));
-    let mut lines = text
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
-    let cols: Vec<_> = lines.next().expect("表头").split(',').collect();
-    lines
-        .map(|l| {
-            cols.iter()
-                .map(|c| c.to_string())
-                .zip(l.split(',').map(str::to_string))
-                .collect()
-        })
-        .collect()
-}
-
-fn f(r: &Row, c: &str) -> f64 {
-    r[c].parse()
-        .unwrap_or_else(|e| panic!("列 {c} = {:?}: {e}", r[c]))
-}
-
-fn u(r: &Row, c: &str) -> usize {
-    r[c].parse()
-        .unwrap_or_else(|e| panic!("列 {c} = {:?}: {e}", r[c]))
-}
-
-/// 一次运行的全部参照量。场按全网格展开。
-struct Run {
-    case: Row,
-    tag: String,
-    eps: f64,
-    result: Row,
-    grid: UniformGrid,
-    el: Vec<u8>,
-    /// 依次为 pn、px、py、sx、sy。
-    fields: [Vec<f64>; 5],
-    history: Vec<Row>,
-}
-
 fn runs() -> Vec<Run> {
-    let cases: HashMap<String, Row> = table("cases.csv")
-        .into_iter()
-        .map(|r| (r["case"].clone(), r))
-        .collect();
-    let mut runs: Vec<Run> = table("results.csv")
-        .into_iter()
-        .map(|result| {
-            let case = cases[&result["case"]].clone();
-            let grid = UniformGrid {
-                mx: u(&case, "mx"),
-                my: u(&case, "my"),
-                dx: f(&case, "dx"),
-                dy: f(&case, "dy"),
-            };
-            let n = grid.mx * grid.my;
-            Run {
-                tag: format!("{}/{}", result["case"], result["run"]),
-                eps: f(&result, "eps"),
-                case,
-                result,
-                grid,
-                el: vec![0; n],
-                fields: std::array::from_fn(|_| vec![0.; n]),
-                history: vec![],
-            }
-        })
-        .collect();
-    let index: HashMap<String, usize> = runs
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.tag.clone(), i))
-        .collect();
-    for row in table("fields.csv") {
-        let run = &mut runs[index[&format!("{}/{}", row["case"], row["run"])]];
-        let i = u(&row, "ix") + run.grid.mx * u(&row, "iy");
-        run.el[i] = u(&row, "el") as u8;
-        for (field, name) in run.fields.iter_mut().zip(["pn", "px", "py", "sx", "sy"]) {
-            field[i] = f(&row, name);
-        }
-    }
-    for row in table("history.csv") {
-        runs[index[&format!("{}/{}", row["case"], row["run"])]]
-            .history
-            .push(row);
-    }
-    runs
-}
-
-fn elastic(g: UniformGrid, nu: f64) -> InfluenceMatrix {
-    elastic_piecewise_constant(
-        ElasticParams { ak: 0., nu },
-        GridSpec {
-            mx: g.mx,
-            my: g.my,
-            dx: g.dx,
-            dy: g.dy,
-            xshift: 0.,
-            yshift: 0.,
-        },
-    )
-    .expect("影响系数")
-}
-
-fn creepage(r: &Row) -> Creepage {
-    Creepage {
-        cksi: f(r, "cksi"),
-        ceta: f(r, "ceta"),
-        cphi: f(r, "cphi"),
-    }
+    read_runs("convexgs")
 }
 
 impl Run {
@@ -177,7 +74,7 @@ impl Run {
             normal_pressure: &self.fields[0],
             in_contact: mask,
             friction: f(&self.case, "mu"),
-            creepage: creepage(&self.case),
+            creepage: self.creepage(),
             chi: f(&self.case, "chi"),
             solver: SteadyRollingSolverParams {
                 maxgs: u(&self.case, "maxgs"),
@@ -199,14 +96,6 @@ fn solve(p: &SteadyRollingProblem<'_>, algorithm: Option<RollingAlgorithm>) -> T
     sol
 }
 
-fn code(s: ElementState) -> u8 {
-    match s {
-        ElementState::Exterior => 0,
-        ElementState::Adhesion => 1,
-        ElementState::Slip => 2,
-    }
-}
-
 /// 网格的半对角线，力矩的长度尺度。
 fn reach(g: UniformGrid) -> f64 {
     0.5 * (g.mx as f64 * g.dx).hypot(g.my as f64 * g.dy)
@@ -225,7 +114,7 @@ fn deviations(
     forces: [f64; 3],
 ) -> [(&'static str, f64); 5] {
     let [px, py, sx, sy] = fields;
-    let c = creepage(&run.case);
+    let c = run.creepage();
     let reach = reach(run.grid);
     let rigid = c.cksi.abs().max(c.ceta.abs()) + reach * c.cphi.abs();
     let qmax = largest(px.iter().chain(py));
@@ -253,13 +142,13 @@ fn assert_same_history(run: &Run, sol: &TangentialSolution) {
     assert!(sol.history.len() >= run.history.len(), "{tag}：扫描数");
     for (h, row) in sol.history.iter().zip(&run.history) {
         assert_eq!(
-            (h.iteration, h.adhesion, h.slip),
-            (u(row, "itgs"), u(row, "nadh"), u(row, "nslip")),
+            (h.call, h.iteration, h.adhesion, h.slip),
+            (row.call, row.iteration, row.adhesion, row.slip),
             "{tag}：第 {} 次扫描",
             h.iteration
         );
         // 日志只有三位有效数字
-        for (value, logged) in [(h.dif, f(row, "dif")), (h.difid, f(row, "difid"))] {
+        for (value, logged) in [(h.dif, row.dif), (h.difid, row.difid)] {
             assert!(
                 (value - logged).abs() <= 6e-3 * logged + LIMIT * qmax,
                 "{tag}：第 {} 次扫描的收敛量 {value} 与日志 {logged}",
@@ -291,7 +180,7 @@ fn t_v1_solution_matches_library() {
         let cs = elastic(run.grid, f(&run.case, "nu"));
         let mask = run.mask();
         let sol = solve(&run.problem(&cs, &mask), run.requested());
-        let el: Vec<_> = sol.state.iter().map(|&s| code(s)).collect();
+        let el: Vec<_> = sol.state.iter().map(|&s| state_code(s)).collect();
         assert_eq!(el, run.el, "{tag}：单元状态");
         assert_eq!(sol.tang_iterations, u(&run.result, "ittang"), "{tag}：TANG");
         assert_eq!(sol.history.len(), run.history.len(), "{tag}：扫描数");
@@ -339,7 +228,7 @@ fn t_v1_slow_case_continues_to_convergence() {
     assert_eq!(run.history.len(), 1939);
     assert!(sol.history.len() > 1939);
     assert_same_history(run, &sol);
-    let el: Vec<_> = sol.state.iter().map(|&s| code(s)).collect();
+    let el: Vec<_> = sol.state.iter().map(|&s| state_code(s)).collect();
     assert_eq!(el, run.el, "单元状态");
     let [_, px, py, sx, sy] = &run.fields;
     let library = deviations(run, &sol, [px, py, sx, sy], library_forces(run));
@@ -378,14 +267,14 @@ fn t_v2_divergence_is_reported() {
     assert_eq!(sol.history.len(), run.history.len());
     for (h, row) in sol.history.iter().zip(&run.history) {
         assert_eq!(
-            (h.iteration, h.adhesion, h.slip),
-            (u(row, "itgs"), u(row, "nadh"), u(row, "nslip")),
+            (h.call, h.iteration, h.adhesion, h.slip),
+            (row.call, row.iteration, row.adhesion, row.slip),
             "第 {} 轮第 {} 次扫描",
             h.call,
             h.iteration
         );
     }
-    let el: Vec<_> = sol.state.iter().map(|&s| code(s)).collect();
+    let el: Vec<_> = sol.state.iter().map(|&s| state_code(s)).collect();
     assert_eq!(el, run.el, "单元状态");
     let [_, px, py, _, _] = &run.fields;
     let qmax = worst(largest(px), largest(py));
@@ -400,31 +289,6 @@ fn t_v2_divergence_is_reported() {
 
 // ---------------------------------------------------------------------------------------------
 // T-V3、T-V4：与 SteadyGS 互校
-
-struct Random(u64);
-
-impl Random {
-    /// 小的种子要先空转几次，否则最初几个数都接近零。
-    fn new(seed: u64) -> Self {
-        let mut r = Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5DEE_CE66_D1CE_4E5B);
-        for _ in 0..8 {
-            r.unit();
-        }
-        r
-    }
-    fn unit(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-    fn range(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * self.unit()
-    }
-    fn int(&mut self, a: usize, b: usize) -> usize {
-        a + (self.unit() * (b - a + 1) as f64) as usize
-    }
-}
 
 /// 随机接触区：一到三个椭圆压力分布之和，去掉零散单元。`free` 列留在接触区外。
 fn contact(r: &mut Random, g: UniformGrid, free: &[usize]) -> (Vec<f64>, Vec<bool>) {
@@ -607,81 +471,17 @@ fn t_v4_agrees_with_steady_gs_on_padded_grid() {
 // ---------------------------------------------------------------------------------------------
 // T-V5：module 3 全路径
 
-fn undeformed(run: &Run) -> Vec<f64> {
-    let (c, g) = (&run.case, run.grid);
-    let bumps: Vec<[f64; 5]> = [
-        ["a1", "b1", "xc1", "yc1", "d1"],
-        ["a2", "b2", "xc2", "yc2", "d2"],
-    ]
-    .iter()
-    .filter(|names| !c[names[0]].is_empty())
-    .map(|names| names.map(|n| f(c, n)))
-    .collect();
-    (0..g.mx * g.my)
-        .map(|i| {
-            let x = f(c, "x0") + (i % g.mx) as f64 * g.dx;
-            let y = f(c, "y0") + (i / g.mx) as f64 * g.dy;
-            bumps
-                .iter()
-                .map(|[a, b, xc, yc, d]| d + a * (x - xc) * (x - xc) + b * (y - yc) * (y - yc))
-                .fold(f64::INFINITY, f64::min)
-        })
-        .collect()
-}
-
 #[test]
 fn t_v5_module3_matches_library() {
     let mut count = 0;
     for run in runs().iter().filter(|r| r.case["g_digit"] == "0") {
         let (c, tag) = (&run.case, &run.tag);
-        let h = undeformed(run);
-        let potential = if c["geometry"] == "hertz" {
-            PotentialContact::Hertz {
-                geometry: HertzGeometry::SemiAxes {
-                    aa: f(c, "aa"),
-                    bb: f(c, "bb"),
-                },
-                mx: run.grid.mx,
-                my: run.grid.my,
-                scale: f(c, "scale"),
-            }
-        } else {
-            PotentialContact::Grid {
-                grid: run.grid,
-                xc1: f(c, "x0"),
-                yc1: f(c, "y0"),
-                h: &h,
-            }
-        };
-        let control = if c["control"] == "fn" {
-            NormalControl::Force(f(c, "value"))
-        } else {
-            NormalControl::Penetration(f(c, "value"))
-        };
-        let mu = f(c, "mu");
-        let out = solve_patch(&PatchProblem {
-            potential,
-            control,
-            creepage: creepage(c),
-            veloc: 30_000.,
-            chi: f(c, "chi"),
-            shear_modulus: 82_000.,
-            poisson: 0.28,
-            fstat: mu,
-            fkin: mu,
-            maxgs: u(c, "maxgs"),
-            maxin: u(c, "maxin"),
-            maxout: 1,
-            eps: run.eps,
-        })
-        .unwrap_or_else(|e| panic!("{tag}：{e:?}"));
-        assert_eq!(out.eldiv, run.el, "{tag}：单元状态");
+        let out = patch::solve(run, f(c, "chi"), solve_patch);
         assert_eq!(
             out.counts.edge_contacts,
             u(&run.result, "ierror"),
             "{tag}：边界上的接触单元数"
         );
-        let [pn, px, py, _, _] = &run.fields;
         // 上限 10 也限制 NormCG 的步数
         let converged = c["case"] != "B9_maxgs10";
         assert_eq!(
@@ -689,43 +489,11 @@ fn t_v5_module3_matches_library() {
             (converged, converged),
             "{tag}：收敛标志"
         );
-        let (pmax, qmax) = (largest(pn), worst(largest(px), largest(py)));
-        let dpn = difference(&out.pn, pn);
-        let dq = worst(difference(&out.px, px), difference(&out.py, py));
+        let (dpn, dq) = patch::check(run, &out, LIMIT);
         println!(
-            "T-V5 {tag}：|Δpn| {:.1e}·pmax，|Δq| {:.1e}·qmax，边界 {}",
-            dpn / pmax,
-            dq / qmax,
+            "T-V5 {tag}：|Δpn| {dpn:.1e}·pmax，|Δq| {dq:.1e}·qmax，边界 {}",
             out.counts.edge_contacts
         );
-        assert!(dpn <= 1e-9 * pmax, "{tag}：压力相差 {dpn:e}");
-        // 压力差经 q = μ·pn 传入面力
-        assert!(dq <= LIMIT * qmax + 2. * mu * dpn, "{tag}：面力相差 {dq:e}");
-        let friction = mu * f(&run.result, "fn");
-        let limit = LIMIT * friction;
-        let mz = f(&run.result, "mz");
-        let zeroed = if mz == 0. {
-            0.5 * run.eps * friction
-        } else {
-            0.
-        };
-        for (name, value, tolerance) in [
-            ("fn", out.contact_forces[0], 1e-9 * friction / mu),
-            ("fx", out.contact_forces[1], limit),
-            ("fy", out.contact_forces[2], limit),
-            (
-                "mz",
-                out.contact_forces[3],
-                limit * reach(run.grid) + zeroed,
-            ),
-            ("pen", out.pen, 1e-9 * f(&run.result, "pen")),
-        ] {
-            let d = gap(value, f(&run.result, name));
-            assert!(
-                d <= tolerance,
-                "{tag}：{name} 相差 {d:e}，容差 {tolerance:e}"
-            );
-        }
         count += 1;
     }
     assert_eq!(count, 14, "运行数");

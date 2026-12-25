@@ -5,23 +5,32 @@
 //! 运行 `cargo test --release --test gdsteady_acceptance -- --nocapture` 查看统计结果。
 
 mod gdsteady;
+#[path = "support/patch.rs"]
+mod patch;
+#[path = "support/random.rs"]
+mod random;
+#[path = "support/reference.rs"]
+mod reference;
+#[path = "support/rolling.rs"]
+mod rolling;
+mod support;
 
 use contact_rs::influence::Convolution;
-use contact_rs::module3::{
-    solve_patch_with_workspace, ContactWorkspace, NormalControl, PatchProblem, PotentialContact,
-    TangentialRequest,
-};
+use contact_rs::module3::{solve_patch_with_workspace, ContactWorkspace, TangentialRequest};
 use contact_rs::tangential::{
     solve_steady_rolling, solve_steady_rolling_from, solve_steady_rolling_with_algorithm, GdStats,
     RollingAlgorithm, SteadyRollingInitial, TangentialSolution,
 };
 use gdsteady::{
-    assert_balance, assert_full, assert_still, creeping, difference, error, errors, f, gap,
-    largest, problem, random_request, runs, shapes, sliding, u, within_limits, worst, Kind, Random,
-    Run, HARD,
+    assert_still, creeping, error, errors, problem, random_request, rectangles, runs, shapes,
+    sliding, Kind, HARD,
 };
+use random::Random;
+use reference::{f, u, Run};
+use rolling::{assert_balance, sliding_limits};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use support::{assert_full, worst};
 
 const CONVOLUTIONS: [Convolution; 2] = [Convolution::Direct, Convolution::Fft];
 
@@ -92,18 +101,22 @@ fn compare_history(run: &Run, sol: &TangentialSolution) -> usize {
     assert_eq!(sol.history.len(), sol.inner_iterations, "{tag}：记录数");
     let mut compared = 0;
     for row in &run.history {
-        let (step, dif, difid) = (u(row, "itgd"), f(row, "dif"), f(row, "difid"));
+        let (step, dif, difid) = (row.iteration, row.dif, row.difid);
         if dif < 1e-9 * difid / run.eps {
             continue;
         }
         let h = sol
             .history
-            .iter()
-            .find(|h| (h.call, h.iteration) == (1, step))
+            .get(step - 1)
             .unwrap_or_else(|| panic!("{tag}：没有第 {step} 步的记录"));
         assert_eq!(
+            (h.call, h.iteration),
+            (row.call, step),
+            "{tag}：第 {step} 步"
+        );
+        assert_eq!(
             (h.adhesion, h.slip),
-            (u(row, "nadh"), u(row, "nslip")),
+            (row.adhesion, row.slip),
             "{tag}：第 {step} 步的粘滑单元数"
         );
         // 日志只有三位有效数字
@@ -121,10 +134,11 @@ fn compare_history(run: &Run, sol: &TangentialSolution) -> usize {
 
 #[test]
 fn t_d1_iterations_match_library() {
-    let (mut count, mut steps, mut most) = (0, 0, 0f64);
+    let (mut count, mut most) = (0, 0f64);
+    let mut histories = [(0, 0); CONVOLUTIONS.len()];
     for run in runs().iter().filter(|r| "ACW".contains(r.group())) {
         let request = run.request();
-        for convolution in CONVOLUTIONS {
+        for (convolution, (stable_runs, steps)) in CONVOLUTIONS.into_iter().zip(&mut histories) {
             let tag = &run.tag;
             let (sol, stats) = solve(&request, convolution);
             let dq = run.compare(&sol, run.tolerance());
@@ -134,6 +148,7 @@ fn t_d1_iterations_match_library() {
             assert_eq!(sol.converged, run.case["case"] != "C3_limit", "{tag}");
             let stable = run.spread() <= 1e-11 && stats.fallbacks == 0;
             let compared = if stable {
+                *stable_runs += 1;
                 compare_history(run, &sol)
             } else {
                 0
@@ -143,12 +158,16 @@ fn t_d1_iterations_match_library() {
                  库 {} 次，|Δq| {dq:.1e}",
                 stats.iterations, run.result["steps"], stats.line_trials, run.result["trials"]
             );
-            steps += compared;
+            *steps += compared;
             most = worst(most, dq / run.tolerance());
         }
         count += 1;
     }
     assert_eq!(count, 43, "运行数");
+    for (convolution, totals) in CONVOLUTIONS.into_iter().zip(histories) {
+        assert_eq!(totals, (38, 2634), "{convolution:?}：稳定运行数与对照步数");
+    }
+    let steps: usize = histories.iter().map(|&(_, steps)| steps).sum();
     println!("T-D1：{count} 次运行，逐步对照 {steps} 步，面力差最多为容差的 {most:.2}");
 }
 
@@ -226,109 +245,19 @@ fn t_d4_silent_errors_of_the_library() {
 // ---------------------------------------------------------------------------------------------
 // T-D5：module 3 全路径
 
-fn undeformed(run: &Run) -> Vec<f64> {
-    let (c, g) = (&run.case, run.grid);
-    let bumps: Vec<[f64; 5]> = [
-        ["a1", "b1", "xc1", "yc1", "d1"],
-        ["a2", "b2", "xc2", "yc2", "d2"],
-    ]
-    .iter()
-    .filter(|names| !c[names[0]].is_empty())
-    .map(|names| names.map(|n| f(c, n)))
-    .collect();
-    (0..g.mx * g.my)
-        .map(|i| {
-            let x = f(c, "x0") + (i % g.mx) as f64 * g.dx;
-            let y = f(c, "y0") + (i / g.mx) as f64 * g.dy;
-            bumps
-                .iter()
-                .map(|[a, b, xc, yc, d]| d + a * (x - xc) * (x - xc) + b * (y - yc) * (y - yc))
-                .fold(f64::INFINITY, f64::min)
-        })
-        .collect()
-}
-
 #[test]
 fn t_d5_module3_matches_library() {
     let mut count = 0;
     for run in runs().iter().filter(|r| r.group() == 'A') {
-        let (c, tag) = (&run.case, &run.tag);
-        let h = undeformed(run);
-        let mu = f(c, "mu");
-        let value = f(c, "value");
+        let tag = &run.tag;
         let mut work = ContactWorkspace::default();
         work.algorithm = RollingAlgorithm::GdSteady(Convolution::Fft);
-        let out = solve_patch_with_workspace(
-            &PatchProblem {
-                potential: PotentialContact::Grid {
-                    grid: run.grid,
-                    xc1: f(c, "x0"),
-                    yc1: f(c, "y0"),
-                    h: &h,
-                },
-                control: if c["control"] == "fn" {
-                    NormalControl::Force(value)
-                } else {
-                    NormalControl::Penetration(value)
-                },
-                creepage: run.creepage(),
-                veloc: 30_000.,
-                chi: 0.,
-                shear_modulus: 82_000.,
-                poisson: 0.28,
-                fstat: mu,
-                fkin: mu,
-                maxgs: u(c, "maxgs"),
-                maxin: u(c, "maxin"),
-                maxout: 1,
-                eps: run.eps,
-            },
-            &mut work,
-        )
-        .unwrap_or_else(|e| panic!("{tag}：{e:?}"));
-        assert_eq!(out.eldiv, run.el, "{tag}：单元状态");
+        let out = patch::solve(run, 0., |p| solve_patch_with_workspace(p, &mut work));
         let gd = work.stats().gd;
         assert_eq!((gd.calls, gd.fallbacks), (1, 0), "{tag}");
         assert!(out.normal_converged && out.tangential_converged, "{tag}");
-        let [pn, px, py, _, _] = &run.fields;
-        let (pmax, qmax) = (largest(pn), largest(px.iter().chain(py)));
-        let dpn = difference(&out.pn, pn);
-        let dq = worst(difference(&out.px, px), difference(&out.py, py));
-        println!(
-            "T-D5 {tag}：|Δpn| {:.1e}·pmax，|Δq| {:.1e}·qmax",
-            dpn / pmax,
-            dq / qmax
-        );
-        assert!(dpn <= 1e-9 * pmax, "{tag}：压力相差 {dpn:e}");
-        // 压力差经 q = μ·pn 传入面力
-        assert!(
-            dq <= run.tolerance() * qmax + 2. * mu * dpn,
-            "{tag}：面力相差 {dq:e}"
-        );
-        let friction = mu * f(&run.result, "fn");
-        let g = run.grid;
-        let reach = 0.5 * (g.mx as f64 * g.dx).hypot(g.my as f64 * g.dy);
-        let limit = run.tolerance() * friction;
-        let mz = f(&run.result, "mz");
-        // 库把小于 0.5·eps·μFn 的力矩输出为零
-        let zeroed = if mz == 0. {
-            0.5 * run.eps * friction
-        } else {
-            0.
-        };
-        for (name, value, tolerance) in [
-            ("fn", out.contact_forces[0], 1e-9 * friction / mu),
-            ("fx", out.contact_forces[1], limit),
-            ("fy", out.contact_forces[2], limit),
-            ("mz", out.contact_forces[3], limit * reach + zeroed),
-            ("pen", out.pen, 1e-9 * f(&run.result, "pen")),
-        ] {
-            let d = gap(value, f(&run.result, name));
-            assert!(
-                d <= tolerance,
-                "{tag}：{name} 相差 {d:e}，容差 {tolerance:e}"
-            );
-        }
+        let (dpn, dq) = patch::check(run, &out, run.tolerance());
+        println!("T-D5 {tag}：|Δpn| {dpn:.1e}·pmax，|Δq| {dq:.1e}·qmax");
         count += 1;
     }
     assert_eq!(count, 29, "运行数");
@@ -418,6 +347,12 @@ fn assert_restarted(tag: &str, request: &TangentialRequest, sol: &TangentialSolu
     );
 }
 
+/// 面力误差与合力误差都在全滑移长条的验收标准之内。
+fn within_limits(r: &TangentialRequest, (field, load): (f64, f64)) -> bool {
+    let limits = sliding_limits(r.solver.eps);
+    field <= limits.0 && load <= limits.1
+}
+
 /// 整行刚好都在滑移、横向蠕滑率很小时，滑移方向还没有收敛就停止的解由 SteadyGS 重新求解。
 #[test]
 fn t_d12_sliding_direction_is_checked() {
@@ -427,6 +362,7 @@ fn t_d12_sliding_direction_is_checked() {
             let (sol, stats) = solve(&request, convolution);
             assert!(sol.converged, "{tag}");
             assert_eq!((stats.calls, stats.stagnations), (1, 1), "{tag}");
+            assert_balance(&problem(&request), &sol);
             let (field, load) = errors(&request, &sol);
             println!("T-D12 {tag}：面力误差 {field:.1e}·qmax，合力误差 {load:.1e}·μFn");
             assert!(within_limits(&request, (field, load)), "{tag}");
@@ -457,9 +393,15 @@ fn t_d13_tiny_creepage_is_solved() {
 /// GDsteady 总从零面力开始，不用给出的初值，停滞后也不用。改由 SteadyGS 求解时，初值照常使用。
 #[test]
 fn t_d11_gdsteady_starts_from_zero() {
-    let leading = runs().into_iter().filter(|r| r.group() == 'E');
-    let leading = leading.map(|r| (r.tag.clone(), true, r.request()));
-    let others = shapes().into_iter().map(|(name, _, r)| (name, false, r));
+    // 停滞后重算、普通矩形、单行、单格。全部形状的收敛检查见 T-D9。
+    let selected = rectangles(|x, y| matches!((x, y), (250, 6) | (20, 60) | (40, 1) | (1, 1)));
+    assert_eq!(selected.len(), 4);
+    let others = selected.into_iter().map(|(name, _, r)| (name, false, r));
+    let leading: Vec<_> = runs().into_iter().filter(|r| r.group() == 'E').collect();
+    assert_eq!(leading.len(), 2);
+    let leading = leading
+        .into_iter()
+        .map(|r| (r.tag.clone(), true, r.request()));
     for (name, unsupported, request) in others.chain(leading) {
         let mut other = request.clone();
         other.creepage.ceta = -3e-4;
@@ -475,7 +417,9 @@ fn t_d11_gdsteady_starts_from_zero() {
             let expected = if unsupported {
                 solve_steady_rolling_from(&problem(&request), &initial).unwrap()
             } else {
-                solve(&request, convolution).0
+                let (cold, cold_stats) = solve(&request, convolution);
+                assert_eq!(stats, cold_stats, "{tag}：冷热启动的求解统计");
+                cold
             };
             assert_eq!(stats.unsupported, usize::from(unsupported), "{tag}");
             assert_eq!(bits(&warm), bits(&expected), "{tag}");

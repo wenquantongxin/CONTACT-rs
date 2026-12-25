@@ -746,19 +746,25 @@ fn convex_all_slip_cannot_converge_by_skipping_the_whole_strip() {
 }
 
 #[test]
-fn sliding_strip_warm_started_at_zero_creepage_stays_finite() {
-    for mx in [1, 2, 4] {
+fn sliding_strip_restarted_with_zero_or_tiny_creepage_returns_to_adhesion() {
+    for (mx, ceta, eps, maxin) in [
+        (1, 0., 1e-5, 100),
+        (2, 0., 1e-5, 100),
+        (4, 0., 1e-5, 100),
+        (1, 1e-200, 1e-12, 20),
+    ] {
         let m = strip_matrix(mx, 1., 1.);
         let pn = vec![900.; mx];
         let mask = vec![true; mx];
         let mut p = rolling(&m, &pn, &mask);
         p.shear_modulus = 82000.;
-        p.solver.eps = 1e-5;
-        p.solver.maxin = 100;
+        p.solver.eps = eps;
+        p.solver.maxin = maxin;
         p.creepage.cksi = -0.1;
         let start = solve_steady_rolling(&p).unwrap();
-        assert!(start.state.iter().all(|s| *s == ElementState::Slip));
+        assert_eq!(start.state, vec![ElementState::Slip; mx]);
         p.creepage.cksi = 0.;
+        p.creepage.ceta = ceta;
         let seed = SteadyRollingInitial {
             px: &start.px,
             py: &start.py,
@@ -767,14 +773,56 @@ fn sliding_strip_warm_started_at_zero_creepage_stays_finite() {
         let sol = solve_steady_rolling_from(&p, &seed).unwrap();
         assert!(sol.converged);
         assert!(sol.fx.is_finite() && sol.fy.is_finite() && sol.mz.is_finite());
-        assert!(sol
-            .px
-            .iter()
-            .chain(&sol.py)
-            .chain(&sol.sx)
-            .chain(&sol.sy)
-            .all(|v| v.is_finite()));
-        assert!(sol.state.iter().all(|s| *s == ElementState::Adhesion));
+        for field in [&sol.px, &sol.py, &sol.sx, &sol.sy] {
+            assert_eq!(field.len(), mx);
+            assert!(field.iter().all(|v| v.is_finite()));
+        }
+        assert_eq!(sol.state, vec![ElementState::Adhesion; mx]);
+        if ceta != 0. {
+            assert!(sol.fx.abs() < 1e-25 && sol.fy < 0. && sol.fy.abs() < 1e-190);
+            let gd = RollingAlgorithm::GdSteady(Convolution::Direct);
+            let tail =
+                solve_steady_rolling_with_algorithm(&p, Some(&seed), gd, &mut GdStats::default())
+                    .unwrap();
+            assert_eq!(tail, sol);
+            assert_ne!(sol.history, solve_steady_rolling(&p).unwrap().history);
+        }
+    }
+}
+
+#[test]
+fn convex_small_relaxation_rejects_a_small_update_even_when_skipped() {
+    let m = strip_matrix(1, 1., 1.);
+    let mut p = rolling(&m, &[900.], &[true]);
+    p.shear_modulus = 82000.;
+    p.creepage.cksi = -0.01;
+    let seed = SteadyRollingInitial {
+        px: &[270.],
+        py: &[0.],
+        state: &[ElementState::Slip],
+    };
+    // 分别在首扫和首次跳扫用尽预算。最后一次实际更新只满足未收紧的门槛。
+    for (omega, ceta, maxgs) in [(0.05, -1.5e-6, 1), (0.001, -4e-6, 1001)] {
+        p.creepage.ceta = ceta;
+        p.solver = SteadyRollingSolverParams {
+            maxgs,
+            maxin: 1,
+            eps: 1e-5,
+        };
+        let sol = solve_steady_rolling_with_algorithm(
+            &p,
+            Some(&seed),
+            convex_gs(omega),
+            &mut GdStats::default(),
+        )
+        .unwrap();
+        assert_eq!(sol.inner_iterations, maxgs);
+        let update = &sol.history[if maxgs == 1 { 0 } else { 999 }];
+        assert!(update.dif >= update.difid * (omega / 0.1) && update.dif < update.difid);
+        if maxgs == 1001 {
+            assert_eq!(sol.history[1000].dif, 0.);
+        }
+        assert!(!sol.converged, "第 {maxgs} 扫");
     }
 }
 
@@ -819,33 +867,6 @@ fn convex_small_relaxation_scales_both_stopping_checks_but_not_history() {
         assert!((end.difid - p.solver.eps * 270. / 2_f64.sqrt()).abs() < 1e-15);
         assert!((sol.fx - reference.fx).hypot(sol.fy - reference.fy) < 10. * p.solver.eps * 270.);
     }
-}
-
-#[test]
-fn convex_tiny_creepage_after_slip_has_a_finite_adhesion_solution() {
-    let m = strip_matrix(1, 1., 1.);
-    let mut p = rolling(&m, &[900.], &[true]);
-    p.shear_modulus = 82000.;
-    p.creepage.cksi = -0.1;
-    let start = solve_steady_rolling(&p).unwrap();
-    assert_eq!(start.state, [ElementState::Slip]);
-    let seed = SteadyRollingInitial {
-        px: &start.px,
-        py: &start.py,
-        state: &start.state,
-    };
-    p.creepage.cksi = 0.;
-    p.creepage.ceta = 1e-200;
-    let sol = solve_steady_rolling_from(&p, &seed).unwrap();
-    assert!(sol.converged);
-    assert_eq!(sol.state, [ElementState::Adhesion]);
-    assert!(sol.fx.abs() < 1e-25 && sol.fy < 0. && sol.fy.abs() < 1e-190);
-    assert!(sol.sx[0].is_finite() && sol.sy[0].is_finite());
-    let gd = RollingAlgorithm::GdSteady(Convolution::Direct);
-    let tail =
-        solve_steady_rolling_with_algorithm(&p, Some(&seed), gd, &mut GdStats::default()).unwrap();
-    assert_eq!(tail, sol);
-    assert_ne!(sol.history, solve_steady_rolling(&p).unwrap().history);
 }
 
 #[test]

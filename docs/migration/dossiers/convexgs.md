@@ -5,7 +5,7 @@
 - **Rust**：`contact_rs::tangential`（`src/tangential/` 中的 `convex.rs`；求解器选择在 `rolling.rs` 的 `RollingChoice`），边界上的接触单元数在 `src/module3/counts.rs`。
 - **Fortran**：`m_solvpt.f90:1947-2322`（`cnvxgs`），求解器选择与松弛参数 `m_stang.f90:128-217`，影响系数 csv `m_visc.f90:205-360`，边界计数 `m_gridfunc.f90:437-490`。适用配置为 T=3、F=0、P=2、I=0、L=0、M=0、K=0，χ 取 0 或 π，dq = dx。
 - **规格**：[specs/convexgs.md](../specs/convexgs.md)
-- **验收**：`tests/convexgs_acceptance.rs`，共 9 项
+- **验收**：`tests/convexgs_acceptance.rs`，9 项验收由 14 个测试函数覆盖
 - **数据**：`tests/data/convexgs/`，由 `tools/fortran_ref/gen_convexgs_golden.py` 通过 CONTACT 库接口生成
 - **独立参照**：`tools/oracle/convexgs_oracle.py`，按规格另写的 numpy 实现，影响系数也另行推导
 
@@ -87,7 +87,7 @@ Fortran 在两种情形下使用 ConvexGS：调用方指定（G = 2），以及�
   - χ = π 时行号改为递增：四个三维算例的扫描次数差 2 至 10；
   - 第 1000 次扫描后仍访问滑移单元：扫描次数由 1939 变为 1822；
   - 用 cs 的下标平移代替 cv：χ = 0 且接触区占满整行时，面力差 3.7e-4·qmax。
-- **修正的检出**：在 Rust 代码中逐一去掉第 2.4 节的修正。零蠕滑的保护、松弛参数的范围、很长接触区的门槛与累积修正的核对，去掉任何一项都有测试不通过。跳过的扫描与很小的松弛参数两条，单独去掉时累积修正的核对仍能发现问题，结果不变。
+- **主机变异检查**逐一改动 7 处。验收测试检出自由滑移为零或平方下溢时的处理、松弛参数上下界和跳扫时机共 5 处。另两处由单格热启动的模块测试检出。ω = 0.05 时首扫的改变量只满足未收紧的门槛。ω = 0.001 时第 1001 扫跳过唯一的滑移单元，上一次实际更新仍未达到收紧后的门槛。分别去掉小松弛参数的收紧和跳扫时的改变量核对，会使相应算例误报收敛。长接触段与累积修正的变异另见 [GDsteady 档案第 2.4 节](gdsteady.md#24-独立核查运行)。
 - **线程数**：基线库以 1 个与 8 个线程求解同一算例，结果逐位相同。
 - **G = 2 的滚动步长**：库在 G = 2 时采用调用方给定的 dq，在其他设置下强制取 dx。48×48 的 Hertz 算例中，dq = 1.0 mm 的 Fx 与 dq = dx = 0.2625 mm 相差 4%；dq = dx 时与 Rust 一致到 10 位有效数字。
 

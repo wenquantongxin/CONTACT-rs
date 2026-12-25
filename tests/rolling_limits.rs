@@ -1,14 +1,18 @@
 //! 稳态滚动的四个精度边界（LEDGER L-065 至 L-068）。参照解用冷启动的 SteadyGS。
 //! 每例同时检查已记录的误差和改用 SteadyGS 或收紧容差后的误差。
+#[allow(dead_code)] // 此处只用影响系数与面力积分
+#[path = "support/rolling.rs"]
+mod rolling;
 mod support;
 
-use contact_rs::influence::{elastic_piecewise_constant, Convolution, ElasticParams, GridSpec};
+use contact_rs::influence::Convolution;
 use contact_rs::normal::UniformGrid;
 use contact_rs::tangential::{
     solve_steady_rolling_with_algorithm, Creepage, GdStats, RollingAlgorithm, SteadyRollingInitial,
     SteadyRollingProblem, SteadyRollingSolverParams,
 };
-use support::{assert_balance, difference, largest, worst};
+use rolling::{assert_balance, elastic};
+use support::{difference, largest, worst};
 
 struct Case {
     name: &'static str,
@@ -101,21 +105,7 @@ fn rolling_accuracy_and_remedies() {
 fn check(case: Case) {
     let grid = case.grid;
     let UniformGrid { mx, my, dx, dy } = grid;
-    let influence = elastic_piecewise_constant(
-        ElasticParams {
-            ak: 0.,
-            nu: case.nu,
-        },
-        GridSpec {
-            mx,
-            my,
-            dx,
-            dy,
-            xshift: 0.,
-            yshift: 0.,
-        },
-    )
-    .unwrap();
+    let influence = elastic(grid, case.nu);
     let pn: Vec<_> = (0..mx * my)
         .map(|i| match i % mx {
             ix if ix > 0 && ix < mx - 1 => (case.pressure)(ix),

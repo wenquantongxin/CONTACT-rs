@@ -3,71 +3,17 @@
 //!
 //! 数据来源：`tests/data/gdsteady/*.csv`，由 `tools/fortran_ref/gen_gdsteady_golden.py` 通过 CONTACT
 //! 库接口生成。E、S 两组以库的 SteadyGS 为参照，其余以库的 GDsteady 为参照。
-#![allow(dead_code)] // 两处验收各用其中一部分
 
-#[path = "../support/mod.rs"]
-mod support;
-
-use contact_rs::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceMatrix};
+use crate::random::Random;
+use crate::reference::{f, read_runs, u, Run};
+use crate::rolling::{assert_balance, elastic, load_error, state_code};
+use crate::support::{assert_full, difference, gap, largest, worst};
 use contact_rs::module3::{TangentialRequest, UniformGrid};
 use contact_rs::tangential::{
     solve_steady_rolling, Creepage, ElementState, SteadyRollingProblem, SteadyRollingSolverParams,
     TangentialSolution,
 };
-use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
-pub use support::{assert_balance, assert_full, difference, gap, largest, worst};
-use support::{load_error, sliding_limits};
-
-pub type Row = HashMap<String, String>;
-
-fn table(name: &str) -> Vec<Row> {
-    // 设备验收在 `cuda/` 下编译，数据都在主库里
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = [root, &root.join("..")]
-        .map(|r| r.join("tests/data/gdsteady").join(name))
-        .into_iter()
-        .find(|p| p.exists())
-        .expect("参照数据");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("无法读取 {}: {e}", path.display()));
-    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
-    let cols: Vec<_> = lines.next().expect("表头").split(',').collect();
-    lines
-        .map(|l| {
-            cols.iter()
-                .map(|c| c.to_string())
-                .zip(l.split(',').map(str::to_string))
-                .collect()
-        })
-        .collect()
-}
-
-pub fn f(r: &Row, c: &str) -> f64 {
-    r[c].parse()
-        .unwrap_or_else(|e| panic!("列 {c} = {:?}: {e}", r[c]))
-}
-
-pub fn u(r: &Row, c: &str) -> usize {
-    r[c].parse()
-        .unwrap_or_else(|e| panic!("列 {c} = {:?}: {e}", r[c]))
-}
-
-fn elastic(g: UniformGrid, nu: f64) -> InfluenceMatrix {
-    elastic_piecewise_constant(
-        ElasticParams { ak: 0., nu },
-        GridSpec {
-            mx: g.mx,
-            my: g.my,
-            dx: g.dx,
-            dy: g.dy,
-            xshift: 0.,
-            yshift: 0.,
-        },
-    )
-    .expect("影响系数")
-}
 
 pub fn problem(r: &TangentialRequest) -> SteadyRollingProblem<'_> {
     SteadyRollingProblem {
@@ -85,80 +31,14 @@ pub fn problem(r: &TangentialRequest) -> SteadyRollingProblem<'_> {
     }
 }
 
-/// 一次运行的全部参照量。场按全网格展开。
-pub struct Run {
-    pub case: Row,
-    pub tag: String,
-    pub eps: f64,
-    pub result: Row,
-    pub grid: UniformGrid,
-    pub el: Vec<u8>,
-    /// 依次为 pn、px、py、sx、sy。
-    pub fields: [Vec<f64>; 5],
-    pub history: Vec<Row>,
-}
-
 pub fn runs() -> Vec<Run> {
-    let cases: HashMap<String, Row> = table("cases.csv")
-        .into_iter()
-        .map(|r| (r["case"].clone(), r))
-        .collect();
-    let mut runs: Vec<Run> = table("results.csv")
-        .into_iter()
-        .map(|result| {
-            let case = cases[&result["case"]].clone();
-            let grid = UniformGrid {
-                mx: u(&case, "mx"),
-                my: u(&case, "my"),
-                dx: f(&case, "dx"),
-                dy: f(&case, "dy"),
-            };
-            let n = grid.mx * grid.my;
-            Run {
-                tag: format!("{}/{}", result["case"], result["run"]),
-                eps: f(&result, "eps"),
-                case,
-                result,
-                grid,
-                el: vec![0; n],
-                fields: std::array::from_fn(|_| vec![0.; n]),
-                history: vec![],
-            }
-        })
-        .collect();
-    let index: HashMap<String, usize> = runs
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.tag.clone(), i))
-        .collect();
-    for row in table("fields.csv") {
-        let run = &mut runs[index[&format!("{}/{}", row["case"], row["run"])]];
-        let i = u(&row, "ix") + run.grid.mx * u(&row, "iy");
-        run.el[i] = u(&row, "el") as u8;
-        for (field, name) in run.fields.iter_mut().zip(["pn", "px", "py", "sx", "sy"]) {
-            field[i] = f(&row, name);
-        }
-    }
-    for row in table("history.csv") {
-        runs[index[&format!("{}/{}", row["case"], row["run"])]]
-            .history
-            .push(row);
-    }
-    runs
+    read_runs("gdsteady")
 }
 
 impl Run {
     /// 算例的组别，即名称的首字母。
     pub fn group(&self) -> char {
         self.tag.chars().next().expect("算例名")
-    }
-
-    pub fn creepage(&self) -> Creepage {
-        Creepage {
-            cksi: f(&self.case, "cksi"),
-            ceta: f(&self.case, "ceta"),
-            cphi: f(&self.case, "cphi"),
-        }
     }
 
     /// 以库的正压力与接触集为输入的切向问题。
@@ -209,7 +89,7 @@ impl Run {
     pub fn compare(&self, sol: &TangentialSolution, limit: f64) -> f64 {
         let tag = &self.tag;
         assert_full(sol, self.el.len());
-        let state: Vec<_> = sol.state.iter().map(|&s| code(s)).collect();
+        let state: Vec<_> = sol.state.iter().map(|&s| state_code(s)).collect();
         let changed = state.iter().zip(&self.el).filter(|(a, b)| a != b).count();
         assert_eq!(changed, 0, "{tag}：{changed} 个单元的状态不同");
         let [_, px, py, sx, sy] = &self.fields;
@@ -242,40 +122,8 @@ impl Run {
     }
 }
 
-pub fn code(s: ElementState) -> u8 {
-    match s {
-        ElementState::Exterior => 0,
-        ElementState::Adhesion => 1,
-        ElementState::Slip => 2,
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // 随机问题
-
-pub struct Random(u64);
-
-impl Random {
-    pub fn new(seed: u64) -> Self {
-        let mut r = Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5DEE_CE66_D1CE_4E5B);
-        for _ in 0..8 {
-            r.unit();
-        }
-        r
-    }
-    pub fn unit(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-    pub fn range(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * self.unit()
-    }
-    pub fn int(&mut self, a: usize, b: usize) -> usize {
-        a + (self.unit() * (b - a + 1) as f64) as usize
-    }
-}
 
 /// 问题的种类。对称问题的面力方向恰好沿坐标轴，滑移单元的缩放系数可以几乎为零。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -434,9 +282,7 @@ fn shaped(
     }
 }
 
-/// 列数多、行数少的接触区，由几条窄带或细长尾巴组成的接触区，以及作对照的普通形状。依次为名称、
-/// 残余滑移是否沿行累积到门槛以上（这时停滞）、问题。
-pub fn shapes() -> Vec<(String, bool, TangentialRequest)> {
+pub fn rectangles(select: impl Fn(usize, usize) -> bool) -> Vec<(String, bool, TangentialRequest)> {
     let mut all = vec![];
     for (nx, ny, dy, creepage, stalls) in [
         (253, 5, 0.27, [3e-5, 1e-4, -8e-5], true),
@@ -447,9 +293,19 @@ pub fn shapes() -> Vec<(String, bool, TangentialRequest)> {
         (40, 1, 0.1, [-2e-4, 1e-4, 0.], false),
         (1, 1, 0.1, [-2e-4, 1e-4, 0.], false),
     ] {
+        if !select(nx, ny) {
+            continue;
+        }
         let request = shaped((nx, ny), dy, creepage, |_, _| true);
         all.push((format!("{nx} × {ny}"), stalls, request));
     }
+    all
+}
+
+/// 列数多、行数少的接触区，由几条窄带或细长尾巴组成的接触区，以及作对照的普通形状。依次为名称、
+/// 残余滑移是否沿行累积到门槛以上（这时停滞）、问题。
+pub fn shapes() -> Vec<(String, bool, TangentialRequest)> {
+    let mut all = rectangles(|_, _| true);
     let tail = |ix: usize, iy: usize| ix < 30 || (8..12).contains(&iy);
     let request = shaped((200, 20), 0.1, [-4e-5, -1e-5, -1e-5], tail);
     all.push(("带尾巴的矩形".into(), true, request));
@@ -506,12 +362,6 @@ pub fn assert_still(r: &TangentialRequest, sol: &TangentialSolution) {
         assert!(field.iter().all(|&x| x == 0.));
     }
     assert!(!sol.state.contains(&ElementState::Slip));
-}
-
-/// 面力误差与合力误差都在全滑移长条的验收标准之内。
-pub fn within_limits(r: &TangentialRequest, (field, load): (f64, f64)) -> bool {
-    let limits = sliding_limits(r.solver.eps);
-    field <= limits.0 && load <= limits.1
 }
 
 /// 解的误差，以 SteadyGS 在 eps = 1e-12 下的解为准，相对于最大面力。

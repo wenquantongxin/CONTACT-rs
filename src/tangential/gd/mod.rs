@@ -659,6 +659,13 @@ mod tests {
         c.scale = 1.;
         residual(std::slice::from_mut(&mut c), neg);
         assert_eq!(c.scale, 3.);
+
+        // 缩放尚小，只有局部解判为粘着才允许切换状态。
+        let mut c = Cell::new(1, true, 1., [0.; 2], Slip, [1., 0.]);
+        c.scale = 1e-4;
+        c.s = [0.5, 0.];
+        assert!(c.update_state(identity));
+        assert_eq!(c.state, Adhesion);
     }
 
     #[test]
@@ -678,5 +685,13 @@ mod tests {
         assert_eq!(trial.map(|v| v[0]), [1., 2., 3., 5.]);
         cells[0].state = Slip;
         assert!(clip(&cells, &[[0.; 2]; 7], &dv, 0., &mut trial).is_none());
+
+        // 滑移方向的修正保留符号，模长至多为摩擦界的 1000 倍。
+        let mut c = Cell::new(1, true, 1., [0.; 2], Slip, [1., 0.]);
+        for (r, expected) in [(500., 500.), (2000., 1000.), (-2000., -1000.)] {
+            c.r = [0., r];
+            project(std::slice::from_mut(&mut c), &mut dv, false);
+            assert_eq!(dv[1], [0., expected]);
+        }
     }
 }

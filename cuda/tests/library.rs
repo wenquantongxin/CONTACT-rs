@@ -6,13 +6,21 @@
 
 #[path = "../../tests/gdsteady/mod.rs"]
 mod gdsteady;
+#[path = "../../tests/support/random.rs"]
+mod random;
+#[path = "../../tests/support/reference.rs"]
+mod reference;
+#[path = "../../tests/support/rolling.rs"]
+mod rolling;
+#[path = "../../tests/support/mod.rs"]
+mod support;
 
 use contact_rs::module3::{BatchDevice, TangentialRequest};
 use contact_rs_cuda::CudaDevice;
-use gdsteady::{
-    assert_still, creeping, error, random_request, runs, shapes, sliding, worst, Kind, Random, Run,
-    HARD,
-};
+use gdsteady::{assert_still, creeping, error, random_request, runs, shapes, sliding, Kind, HARD};
+use random::Random;
+use reference::Run;
+use support::worst;
 
 /// T-D7：给定库的法向解，设备与库的单元状态相同，步数与面力之差同主机的验收。库报告停滞的
 /// 问题，设备交回主机。
@@ -102,16 +110,20 @@ fn unfinished_solutions_are_returned() {
     still.creepage.ceta = 0.;
     requests.push(still);
     assert_eq!(requests.len(), 4);
-    let mut solutions = CudaDevice::new().unwrap().tangential(&requests);
-    assert_eq!(solutions.len(), requests.len(), "设备响应数");
-    let still = solutions.pop().unwrap();
-    for i in 0..requests.len() - 1 {
-        assert!(
-            matches!(solutions.get(i), Some(None)),
-            "第 {i} 项应交回主机"
-        );
+    // 唯一由设备直接完成的请求先放在末尾，再换到中间，逐槽核对响应。
+    let mut device = CudaDevice::new().unwrap();
+    for slot in [3, 1] {
+        requests.swap(3, slot);
+        let solutions = device.tangential(&requests);
+        assert_eq!(solutions.len(), requests.len(), "设备响应数");
+        for (i, response) in solutions.into_iter().enumerate() {
+            if i == slot {
+                let (sol, work) = response.expect("零蠕滑").unwrap();
+                assert_still(&requests[i], &sol);
+                assert_eq!(work, 0.);
+            } else {
+                assert!(response.is_none(), "第 {i} 项应交回主机");
+            }
+        }
     }
-    let (sol, work) = still.expect("零蠕滑").unwrap();
-    assert_still(requests.last().unwrap(), &sol);
-    assert_eq!(work, 0.);
 }
