@@ -29,6 +29,7 @@ import os
 import random
 import sys
 import time
+from functools import partial
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -37,30 +38,19 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "oracle"))
 
 from cntc_module3 import parse_log, run_isolated  # noqa: E402
 from gen_tang_golden import diff_stats, fmt, library_identity  # noqa: E402
+from steady_cases import (CELL_FIELDS, FIELDS, FIELD_HEADER, R920, STRIP, build_h, centred, grid,  # noqa: E402
+                          grid_input, write_table)
 
 ULP = 2.0 ** -52  # relative change; the nearest double or the one after it
 RUNS = (("r1", 1e-8), ("r2", 1e-12))
 MAXGS, MAXIN = 999, 100
 GD = [1, 1.0, 0.1, 1.0, 1.0, 1.0, 1.0, 0.9]
-R920 = 1.0 / 920.0
-
-
-def grid(mx, my, dx, dy, x0, y0, bumps, nu=0.28):
-    """Explicit grid; h = min over the bumps (a, b, xc, yc, d) of d + a*(x-xc)^2 + b*(y-yc)^2."""
-    return dict(kind="grid", mx=mx, my=my, dx=dx, dy=dy, x0=x0, y0=y0, bumps=bumps, nu=nu)
 
 
 def hertz(mx, my, aa, bb, scale, nu=0.28):
     return dict(kind="hertz", mx=mx, my=my, aa=aa, bb=bb, scale=scale, nu=nu)
 
 
-def centred(mx, my, d, cut=0, tail_left=True):
-    """Circle R = 460 mm on a square grid of size d; cut removes columns on the trailing side."""
-    x0 = -(mx / 2 - 0.5) * d + (cut * d if tail_left else 0.0)
-    return grid(mx - cut, my, d, d, x0, -(my / 2 - 0.5) * d, [(R920, R920, 0.0, 0.0, 0.0)])
-
-
-STRIP = [(0.001, 0.0, 0.0, 0.0, 0.0)]
 TWO = [(R920, 1.0 / 300.0, -0.6, -4.2, 0.0), (1.0 / 500.0, R920, 2.1, 1.9, 0.004)]
 
 # name, geometry, control, mu, (cksi, ceta, cphi), chi, G=2 omegas or None (G=0), maxgs, runs, note
@@ -108,17 +98,7 @@ CASES = [
 ]
 
 
-def build_h(g):
-    out = []
-    for iy in range(g["my"]):
-        y = g["y0"] + iy * g["dy"]
-        for ix in range(g["mx"]):
-            x = g["x0"] + ix * g["dx"]
-            out.append(min(d + a * (x - xc) * (x - xc) + b * (y - yc) * (y - yc) for a, b, xc, yc, d in g["bumps"]))
-    return out
-
-
-def library_case(c, eps, flow=6, **over):
+def library_case(c, eps, flow=6, h=None, **over):
     name, g, ctl, mu, creep, chi, omega, maxgs, runs, note = c
     d = dict(g=82000.0, nu=g["nu"], fstat=mu, fkin=mu, tang=3, force=0, cksi=creep[0], ceta=creep[1], cphi=creep[2],
              chi=chi, veloc=30000.0, g_digit=0, maxgs=maxgs, maxin=MAXIN, maxnr=30, maxout=1, eps=eps, flow=flow)
@@ -127,7 +107,7 @@ def library_case(c, eps, flow=6, **over):
     else:
         d.update(norm=0, pen=ctl[1])
     if g["kind"] == "grid":
-        d.update(mx=g["mx"], my=g["my"], xc1=g["x0"], yc1=g["y0"], dx=g["dx"], dy=g["dy"], dq=g["dx"], h=build_h(g))
+        d.update(grid_input(g, h))
     else:
         d.update(hertz=[-3, [g["mx"], g["my"], g["aa"], g["bb"], g["scale"]]], mx=g["mx"], my=g["my"],
                  dq=2.0 * g["scale"] * g["aa"] / g["mx"])
@@ -135,9 +115,6 @@ def library_case(c, eps, flow=6, **over):
         d.update(g_digit=2, omegah=omega[0], omegas=omega[1])
     d.update(over)
     return d
-
-
-FIELDS = ("fx", "fy", "mz", "fn", "pen", "pn", "px", "py", "sx", "sy", "eldiv", "ierror")
 
 
 def at_boundary(el, mx, my):
@@ -170,10 +147,12 @@ def main() -> None:
     for c in cases:
         name, g, ctl, mu, creep, chi, omega, maxgs, runs, note = c
         mx, my = g["mx"], g["my"]
+        h = build_h(g) if g["kind"] == "grid" else None
         for run, eps in RUNS:
             if run not in runs:
                 continue
-            res = run_isolated(library_case(c, eps))
+            problem = library_case(c, eps, h=h)
+            res = run_isolated(problem)
             log = parse_log(res["log"])
             replaced = "Using solver ConvexGS instead of" in res["log"]
             relax = [ln for ln in res["log"].splitlines() if "CnvxGS: Using omegah" in ln]
@@ -184,28 +163,30 @@ def main() -> None:
             assert relax[0].split("Using ")[1] == f"omegah={used[0]:7.3f}, omegas={used[1]:7.3f}", relax[0]
             # negative when the last call diverged (CNTC_err_tang), else the count of eldiv_count_atbnd
             assert res["ierror"] < 0 or res["ierror"] == at_boundary(res["eldiv"], mx, my), name
-            same = all(run_isolated(library_case(c, eps, flow=0))[key] == res[key] for key in FIELDS)
+            quiet = dict(problem, flow=0)
+            without_log = run_isolated(quiet)
+            same = all(without_log[key] == res[key] for key in FIELDS)
             variants = {}
             if omega is None:
                 for tag, over in (("G2", dict(g_digit=2, omegah=used[0], omegas=used[1])), ("G5", dict(g_digit=5, gd=GD))):
-                    r = run_isolated(library_case(c, eps, flow=0, **over))
+                    r = run_isolated(quiet | over)
                     variants[tag] = all(r[key] == res[key] for key in FIELDS)
             pert = {}
-            if g["kind"] == "grid":
+            if h is not None:
                 for seed in (1, 2):
                     rng = random.Random(seed)
-                    hp = [v * (1.0 + ULP * rng.choice((-1.0, 1.0))) for v in build_h(g)]
-                    pert[f"h_seed{seed}"] = diff_stats(res, run_isolated(library_case(c, eps, flow=0, h=hp)))
+                    hp = [v * (1.0 + ULP * rng.choice((-1.0, 1.0))) for v in h]
+                    pert[f"h_seed{seed}"] = diff_stats(res, run_isolated(dict(quiet, h=hp)))
             sh = dict(cksi=creep[0] * (1 + ULP), ceta=creep[1] * (1 - ULP), cphi=creep[2] * (1 + ULP))
-            pert["creep"] = diff_stats(res, run_isolated(library_case(c, eps, flow=0, **sh)))
+            pert["creep"] = diff_stats(res, run_isolated(quiet | sh))
             nadh, nslip = res["eldiv"].count(1), res["eldiv"].count(2)
             results.append([name, run, fmt(eps), fmt(res["fn"]), fmt(res["fx"]), fmt(res["fy"]), fmt(res["mz"]),
                             fmt(res["pen"]), str(res["ierror"]), str(sum(log["normcg"])), str(len(log["tang_history"])),
                             str(len(log["tang_outer"])), str(nadh), str(nslip)])
             for i, e in enumerate(res["eldiv"]):
                 if e >= 1:
-                    fields.append([name, run, str(i % mx), str(i // mx), str(e), fmt(res["pn"][i]), fmt(res["px"][i]),
-                                   fmt(res["py"][i]), fmt(res["sx"][i]), fmt(res["sy"][i])])
+                    fields.append([name, run, str(i % mx), str(i // mx), str(e)]
+                                  + [fmt(res[k][i]) for k in CELL_FIELDS])
             history += [[name, run, str(r[0]), str(r[1]), str(r[2]), repr(r[3]), repr(r[4])] for r in log["tang_history"]]
             grid_out = res["grid"]
             report[f"{name}/{run}"] = {
@@ -224,11 +205,7 @@ def main() -> None:
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)
 
-    def write(fname, notes, cols, rows):
-        with open(os.path.join(args.out_dir, fname), "w") as fh:
-            fh.write("".join(f"# {ln}\n" for ln in notes) + "\n".join(head) + "\n" + cols + "\n")
-            fh.writelines(",".join(r) + "\n" for r in rows)
-
+    write = partial(write_table, args.out_dir, head)
     rows = []
     for c in cases:
         name, g, ctl, mu, creep, chi, omega, maxgs, runs, note = c
@@ -255,7 +232,7 @@ def main() -> None:
         "case,run,eps,fn,fx,fy,mz,pen,ierror,itnorm,nhist,ittang,nadh,nslip", results)
     write("fields.csv", [
         "library solution for the elements in contact; el: 1 adhesion, 2 slip; sx, sy: the library output ss/dq",
-        "(relative slip), zero outside the slip area"], "case,run,ix,iy,el,pn,px,py,sx,sy", fields)
+        "(relative slip), zero outside the slip area"], FIELD_HEADER, fields)
     write("history.csv", [
         "ConvexGS per-sweep log (flow=6): element counts after the sweep and |dPt(k)|, Eps|Pt| with 3 significant digits"],
         "case,run,itgs,nadh,nslip,dif,difid", history)

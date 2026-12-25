@@ -21,12 +21,14 @@ them, which are the only ones in the Rust port:
       with the wheelset height found for 10 kN; one case per contact patch
 
 For the E and S cases the solution of the default solver SteadyGS (G=0) is the reference, and the generator
-checks that GDsteady differs from it; for the others it checks that they agree.
+checks that the peak component difference exceeds 0.02 times the largest SteadyGS traction magnitude.
+For the other cases the G=5 run supplies the reference. Its element states must match G=0 and the same
+relative difference must be below 1000 times eps.
 
 Set-up as gen_convexgs_golden.py: I=0, P=2, F=0, L=0, M=0, maxout=1, chi=0, dq=dx, flow=6 logs, one process
-per run; runs r0: eps=1e-5, r1: eps=1e-8, r2: eps=1e-12. Five runs in which the input changes by 2^-52 of its value (h per
-element; for W the height and the pitch velocity of the wheelset) measure how far the library's own solution
-and iteration count depend on rounding.
+per run. Runs r0, r1 and r2 use eps=1e-5, 1e-8 and 1e-12 respectively. Runs s1 through s5 each use the eps
+drawn by symmetric() for that case. Five perturbations of 2^-52 relative to the input (h per element, or
+wheelset height and pitch velocity for W) measure the sensitivity of the solution and iteration count.
 
 Usage (repository root):
   python3 -B tools/fortran_ref/gen_gdsteady_golden.py [--out-dir DIR] [--report DIR] [--cases A5,C]
@@ -40,6 +42,7 @@ import random
 import re
 import sys
 import time
+from functools import partial
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -48,8 +51,9 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "oracle"))
 
 import cntc_module1  # noqa: E402
 from cntc_module3 import _num, run_isolated  # noqa: E402
-from gen_convexgs_golden import R920, STRIP, build_h, centred, grid  # noqa: E402
 from gen_tang_golden import diff_stats, fmt, library_identity  # noqa: E402
+from steady_cases import (CELL_FIELDS, FIELDS, FIELD_HEADER, R920, STRIP, build_h, centred, grid,  # noqa: E402
+                          grid_input, write_table)
 from gen_wr_patch_golden import PROFILES, VPITCH  # noqa: E402
 
 ULP = 2.0 ** -52  # relative change; the nearest double or the one after it
@@ -158,11 +162,11 @@ CASES += [
 ]
 
 
-def library_case(c, eps, flow=6, **over):
+def library_case(c, eps, flow=6, h=None, **over):
     name, g, ctl, mu, creep, maxgs, runs, note = c
     d = dict(g=82000.0, nu=g["nu"], fstat=mu, fkin=mu, tang=3, force=0, cksi=creep[0], ceta=creep[1], cphi=creep[2],
-             chi=0.0, veloc=30000.0, g_digit=5, gd=PERF, maxgs=maxgs, maxin=MAXIN, maxnr=30, maxout=1, eps=eps, flow=flow,
-             mx=g["mx"], my=g["my"], xc1=g["x0"], yc1=g["y0"], dx=g["dx"], dy=g["dy"], dq=g["dx"], h=build_h(g))
+             chi=0.0, veloc=30000.0, g_digit=5, gd=PERF, maxgs=maxgs, maxin=MAXIN, maxnr=30, maxout=1, eps=eps, flow=flow)
+    d.update(grid_input(g, h))
     d.update(dict(norm=1, fn=ctl[1]) if ctl[0] == "fn" else dict(norm=0, pen=ctl[1]))
     d.update(over)
     return d
@@ -173,7 +177,7 @@ def height(state):
     return cntc_module1.run_isolated(dict(state, eps=1e-5))["ws_position"][2]
 
 
-def solve(c, eps, flow=6, seed=0, **over):
+def solve(c, eps, flow=6, seed=0, h=None, **over):
     """One library run. Returns the result, the solver's log, and the grid and creepages as in cases.csv."""
     name, g, ctl, mu, creep, maxgs, runs, note = c
     r = random.Random(seed)
@@ -182,7 +186,10 @@ def solve(c, eps, flow=6, seed=0, **over):
         return v * (1.0 + ULP * r.choice((-1.0, 1.0))) if seed else v
 
     if ctl[0] != "wheel":
-        res = run_isolated(library_case(c, eps, flow, h=[move(v) for v in build_h(g)], **over))
+        problem = library_case(c, eps, flow, h=h, **over)
+        if seed:
+            problem["h"] = [move(v) for v in problem["h"]]
+        res = run_isolated(problem)
         return res, res.get("log", ""), g, creep
     st = g["state"]
     if "z_ws" not in st:
@@ -233,9 +240,6 @@ def parse(text: str) -> dict:
     return dict(calls=calls, steadygs=gs, rows=rows, down=down, trials=trials, tang=tang)
 
 
-FIELDS = ("fx", "fy", "mz", "fn", "pen", "pn", "px", "py", "sx", "sy", "eldiv", "ierror")
-
-
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "tests", "data", "gdsteady"))
@@ -254,15 +258,17 @@ def main() -> None:
     results, fields, history, report = [], [], [], {}
     t0 = time.time()
     for c in cases:
-        name, runs = c[0], c[6]
+        name, geometry, control, _, _, _, runs, _ = c
+        h = None if control[0] == "wheel" else build_h(geometry)
+        solve_case = partial(solve, c, h=h)
         for run in runs:
             eps = EPS[run]
-            res, text, g, creep = solve(c, eps)
+            res, text, g, creep = solve_case(eps)
             log = parse(text)
-            quiet = solve(c, eps, flow=0)[0]
+            quiet = solve_case(eps, flow=0)[0]
             assert all(quiet[k] == res[k] for k in FIELDS), f"{name}: the log level changes the result"
             assert res["ierror"] >= 0 and log["calls"] and log["rows"], name
-            ref = solve(c, eps, flow=0, g_digit=0)[0]
+            ref = solve_case(eps, flow=0, g_digit=0)[0]
             other = diff_stats(ref, res)
             if name[0] in "ES":
                 assert other["dq_rel_qmax"] > 0.02, f"{name}: GDsteady agrees with SteadyGS"
@@ -270,7 +276,7 @@ def main() -> None:
                 assert other["same_states"] and other["dq_rel_qmax"] < 1e3 * eps, f"{name}: {other}"
             pert, steps, trials = [], [], []
             for seed in range(1, 6):
-                r, text = solve(c, eps, seed=seed)[:2]
+                r, text = solve_case(eps, seed=seed)[:2]
                 pert.append(diff_stats(res, r))
                 pl = parse(text)
                 steps.append(sum(v[0] for v in pl["calls"]))
@@ -287,7 +293,7 @@ def main() -> None:
             for i, e in enumerate(sol["eldiv"]):
                 if e >= 1:
                     fields.append([name, run, str(i % g["mx"]), str(i // g["mx"]), str(e)]
-                                  + [fmt(sol[k][i]) for k in ("pn", "px", "py", "sx", "sy")])
+                                  + [fmt(sol[k][i]) for k in CELL_FIELDS])
             history += [[name, run] + [str(v) for v in r] for r in log.pop("rows")]
             report[f"{name}/{run}"] = {"ga": res["ga"], "nu": res["nu"], "grid": g, "creep": creep, "log": log,
                                        "perturbation": pert, "steps": steps, "trials": trials, "against_steadygs": other}
@@ -299,11 +305,7 @@ def main() -> None:
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(args.report, exist_ok=True)
 
-    def write(fname, notes, cols, rows):
-        with open(os.path.join(args.out_dir, fname), "w") as fh:
-            fh.write("".join(f"# {ln}\n" for ln in notes) + "\n".join(head) + "\n" + cols + "\n")
-            fh.writelines(",".join(r) + "\n" for r in rows)
-
+    write = partial(write_table, args.out_dir, head)
     rows = []
     for name, _, ctl, mu, _, maxgs, runs, note in cases:
         rep = report[f"{name}/{runs[0]}"]
@@ -330,7 +332,7 @@ def main() -> None:
         "nadh,nslip,pert", results)
     write("fields.csv", [
         "reference solution (see results.csv) for the elements in contact; el: 1 adhesion, 2 slip; sx, sy: ss/dq in the slip area"],
-        "case,run,ix,iy,el,pn,px,py,sx,sy", fields)
+        FIELD_HEADER, fields)
     write("history.csv", [
         "GDsteady log (flow=6): element counts after the iteration, |dPt(k)| and Eps|Pt| with 3 significant digits, beta with 6",
         "decimals, line search trials"], "case,run,itgd,nadh,nslip,dif,difid,beta,trials", history)

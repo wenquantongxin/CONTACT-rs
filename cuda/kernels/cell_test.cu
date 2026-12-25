@@ -1,4 +1,4 @@
-// 单独用 nvcc --fmad=false 编译运行，直接检验局部求解与收敛核对，不经全场迭代。
+// 由 tests/cell.rs 编译运行，直接检验局部求解与收敛核对，不经全场迭代。
 #include "iteration.cuh"
 #include <cstdio>
 

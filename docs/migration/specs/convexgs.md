@@ -21,7 +21,7 @@ ConvexGS 与 SteadyGS 求解同一个稳态滚动问题。Fortran 在两种情�
 
 | 情形 | 条件 | (omegah, omegas) |
 |---|---|---|
-| 指定使用 | 调用方选择 ConvexGS | 调用方给定，在 0.001 与 1.9 之间 |
+| 指定使用 | 调用方选择 ConvexGS | 调用方给定，均为有限值且在闭区间 [0.001, 1.9] 内 |
 | 尾缘接触 | `SteadyGs` 或 `GdSteady`，且尾缘列有接触单元 | ncon ≤ 25 为 (1.0, 1.0)，否则 (0.5, 0.5) |
 
 **不包括**：
@@ -36,7 +36,7 @@ ConvexGS 与 SteadyGS 求解同一个稳态滚动问题。Fortran 在两种情�
 pub mod tangential {
     pub enum RollingAlgorithm {
         // 已有：SteadyGs（缺省）、GdSteady(Convolution)
-        /// 全程使用 ConvexGS（G = 2）。松弛参数须在 0.001 与 1.9 之间
+        /// 全程使用 ConvexGS（G = 2）。松弛参数须为有限值且在闭区间 [0.001, 1.9] 内。
         ConvexGs { omegah: f64, omegas: f64 },
     }
 
@@ -139,9 +139,9 @@ csv(ix, iy, k, l) = cs(ix, iy, k, l) − cv(ix, iy, k, l)，k, l ∈ {1, 2}
 
 **有意偏离：很小的松弛参数**。dif 是松弛之后的改变量，与松弛参数成正比，停止时的误差约为 eps 的 10/ω 倍。ω 很小时，离解还很远 dif 就小于 difid，Fortran 照样报告收敛（LEDGER L-060）。Rust 在判断是否收敛的各处（主循环的条件、上一条的 dif_S 与 `converged`）都以 difid·min(1, ω/0.1) 作门槛，ω = min(omegah, omegas)。两个参数都不小于 0.1 时与 Fortran 相同，`history` 仍记录 difid。松弛参数更小时，角度的增量会在加法中舍入为零，任何门槛都不起作用，所以小于 0.001 的值不接受。松弛参数接近 2 时，与局部解方向相反的面力转过将近一整圈，几乎回到原处，改变量同样很小，所以大于 1.9 的值也不接受。
 
-**有意偏离：很长的接触区**。门槛另乘 min(1, 512/N)，N 见 steady_rolling.md 3.4 节。不超过 512 列时与 Fortran 相同。
+**有意偏离：很长的接触区**。门槛再乘[稳态滚动规格第 3.4 节](steady_rolling.md#34-steadygs2326-2755)定义的长接触段系数。
 
-**有意偏离：收敛时核对累积修正**。与 steady_rolling.md 3.4 节末相同，c 仍取 cs 的自身系数。上述各项都满足时作核对，不通过就继续扫描，到 maxgs 仍不通过时 converged = false。第 1000 次之后跳过的单元沿用上一次更新前的 p_i、s_i。合力项限制的是估计量。在 8×1 的全滑移热启动算例上，核对通过时实测合力差仍有 31.34·eps·μFn（L-067）。
+**有意偏离：收敛时核对累积修正**。上述条件全部满足后按[稳态滚动规格第 3.4 节](steady_rolling.md#收敛时核对累积修正)核对，c 仍取 cs 的自身系数。第 1000 次之后跳过的单元沿用上一次更新前的 p_i、s_i。未通过就继续扫描，到 maxgs 仍未通过则 converged = false。
 
 ### 3.4 TANG 循环与输出
 
@@ -164,11 +164,11 @@ mx < 3 时中间各行、my < 3 时中间各列不在检查之列，因此窄网
 | 情况 | 结果 |
 |---|---|
 | 尾缘列有接触单元 | 由 ConvexGS 求解，不再是错误 |
-| omegah、omegas 不在 0.001 与 1.9 之间 | `InvalidSolverParams` |
+| omegah、omegas 任一非有限或在闭区间 [0.001, 1.9] 外 | `InvalidSolverParams` |
 | K≠0，即 (1,3)、(2,3) 平面不全为零 | `CouplingNotSupported`，与所用求解器无关 |
 | 使用 ConvexGS 而影响系数带平移，或不是弹性核 | `InfluenceNotPlain` |
 
-有意偏离：Fortran 把 omegah、omegas 的下限静默取为 1e-20（contact_addon.f90:1176-1177），Rust 对非正值返回错误。
+**有意偏离**。Fortran 把 omegah、omegas 的下限静默取为 1e-20（contact_addon.f90:1178-1179）。Rust 按上表拒绝非法输入，原因见第 3.3 节。
 
 ## 5 测试与质量要求
 
@@ -191,7 +191,7 @@ mx < 3 时中间各行、my < 3 时中间各列不在检查之列，因此窄网
 
 ## 6 验收（`tests/convexgs_acceptance.rs`）
 
-以下各项按所列算例验收。另见 [稳态滚动规格](steady_rolling.md)第 6.1 节的四例回归。扁单元的局部面力误差见 L-065（GDsteady）与 L-066（ConvexGS 显式与尾缘自动选择），全滑移合力估计的偏差见 L-067。参照面力峰值低于 1e-6 MPa 时按绝对误差验收（L-068）。
+以下各项按所列算例验收。全滑移长条的误差口径、极小面力的绝对误差限和 L-065 至 L-068 的四例回归见[稳态滚动规格第 6.1 节](steady_rolling.md#61-稳态滚动的精度边界)。
 
 数据在 `tests/data/convexgs/`，由 `tools/fortran_ref/gen_convexgs_golden.py` 生成，共 20 个算例、25 次运行：
 
@@ -206,9 +206,11 @@ B、C 两组中，生成器还核对了 G = 2（松弛参数取缺省值）与 G
 
 **容差依据**：输入有 2⁻⁵² 的相对扰动（一到两个 ulp）时，Fortran 自身的解最多变化 3.4e-14·qmax，单元状态从未改变（发散的 D2 除外，为 4.9e-12·qmax）。
 
+参考尺度 qmax 取库面力各分量绝对值的最大值。smax 取库滑移各分量绝对值的最大值与 max(|cksi|, |ceta|) + L·|cphi| 中的较大者，L 为网格半对角线。
+
 | 编号 | 内容 | 判据 |
 |---|---|---|
-| T-V1 | 用 Fortran 的 pn 与接触集作输入（A、B、C 组） | 单元状态逐个相同；扫描次数与每次扫描的 (nadh, nslip) 同日志；dif 的比较同 T-R1；\|Δq\| ≤ 1e-11·qmax；滑移单元的 sx、sy \|Δ\| ≤ 1e-11·smax；力 \|ΔF\| ≤ 1e-11·μFn，力矩 \|ΔMz\| ≤ 1e-11·μFn·L，L 为网格的半对角线；库把小于 0.5·eps·μFn 的力矩输出为零，参照为零时按 0.5·eps·μFn 比较 |
+| T-V1 | 用 Fortran 的 pn 与接触集作输入（A、B、C 组） | 单元状态、TANG 轮数、扫描次数与每次扫描的 (nadh, nslip) 相同。逐扫比较 dif 与 difid，各允许日志值的 0.6% 加 1e-11·qmax。面力、滑移的分量差分别 ≤ 1e-11·qmax、1e-11·smax。力分量差 ≤ 1e-11·μFn，\|ΔMz\| ≤ 1e-11·μFn·L。库把小于 0.5·eps·μFn 的力矩输出为零，参照为零时力矩容差另加 0.5·eps·μFn |
 | T-V2 | 发散算例 D2：每次调用都达到扫描上限，TANG 循环多轮重新求解 | 8 轮共 96 次扫描，轮次、轮内序号和粘滑计数逐条与日志相同，converged = false，\|Δq\| ≤ 1e-9·qmax |
 | T-V3 | 与 SteadyGS 互校，不依赖 Fortran：随机接触集，5 至 34 列，尾缘有护带，两种方向，eps = 1e-12 | 单元状态相同，\|Δq\| ≤ 1e-9·qmax |
 | T-V4 | 尾缘有接触的问题在尾缘外补一列空单元后用 SteadyGS 求解 | 同 T-V3 |
@@ -216,6 +218,6 @@ B、C 两组中，生成器还核对了 G = 2（松弛参数取缺省值）与 G
 | T-V6 | 入口与算法选择 | `GdSteady` 与缺省算法逐位相同；`ConvexGs { 0.5, 0.5 }` 在 ncon > 25 时与缺省算法逐位相同；非法松弛参数返回 InvalidSolverParams，带平移的影响系数返回 InfluenceNotPlain，K≠0 返回 CouplingNotSupported |
 | T-V7 | module 1 按接触斑给定法向力，使接触区触及尾缘 | 两个收敛标志为真，法向力等于给定值，切向力不超过 μN，`edge_contacts` > 0；迭代上限取 40 与 3 时，未收敛的状态传到 `PatchSolution` |
 | T-V8 | 库不加提示就出错的情形（L-058 至 L-060、L-062）：全部单元滑移时跳过扫描；滑移的解作初值而自由滑移为零或平方下溢；松弛参数很小；2,048 列的接触从反向蠕滑的解热启动 | 第一种不报告收敛，松弛参数为 1 时与库的正确解相同；第二种收敛到零面力；第三种收敛的解与松弛参数为 1 时相差不超过 300·eps·qmax；第四种不在离解很远时报告收敛 |
-| T-V9 | T-R7 的问题：接触区触及尾缘，由缺省入口自动改用 ConvexGS；首尾留空列，指定使用 ConvexGS（L-063） | 两种入口分别按 T-R7 验收，包括热启动首扫、Fx、Fy、Mz 的独立参照、接触集和面力积分 |
+| T-V9 | T-R7 的问题：接触区触及尾缘，由缺省入口自动改用 ConvexGS；首尾留空列，指定使用 ConvexGS（L-063） | 两种入口分别按 [T-R7](steady_rolling.md#61-稳态滚动的精度边界) 验收，包括热启动首扫、Fx、Fy、Mz 的独立参照、接触集和面力积分 |
 
 **D1**：松弛参数为 0.015。库在第 1939 次扫描后停止，这次扫描跳过了滑移单元，而它们上一次的改变量还是 difid 的 52 倍。Rust 按 3.3 节继续到收敛。T-V1 对 D1 核对前 1939 次扫描；面力、滑移与库相差不超过 1e-8，合力与力矩不超过 5e-11；与 SteadyGS 相差分别不超过 5e-10 与 5e-12。

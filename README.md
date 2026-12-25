@@ -40,7 +40,7 @@ Every kernel listed under “What is ported” has a specification, an independe
 - **Elliptic integrals** agree with the Fortran library to 4 ulp and with 50-digit mpmath values to 1 ulp.
 - **Influence coefficients** agree with the Fortran library to 1.3e-13 of the coefficient peak (32,112 coefficients on 13 grids).
 - **NormCG, TangCG, SteadyGS and ConvexGS** reproduce the library's contact and slip areas element by element in the reference cases used for comparison. Relative differences in pressures and tractions are typically around 1e-13. The larger differences in these cases stay below 1e-8. They occur on ill-conditioned inputs and in a ConvexGS case where the library stops before the slipping elements have converged.
-- **GDsteady** on the host ends with the library's stick and slip areas in all 43 runs and takes the same number of iterations in 42 of them. In the 38 runs that need no other solver and do not depend on rounding (one of them stops at its iteration limit), every iteration whose update the library's log resolves was compared, 2,634 in all: the numbers of sticking and slipping elements are the same. The version for GPUs is compared through its solutions and iteration counts. In a few kinds of problems the Fortran solver stops at a wrong solution without a message. The port adds a check at convergence and solves the problems that fail it with SteadyGS; all seven such problems of the reference data are solved correctly.
+- **GDsteady** on the host ends with the library's stick and slip areas in all 43 runs and takes the same number of iterations in 42 of them. In 38 runs, GDsteady needed no other solver and input perturbations had little effect on tractions. One run reached its iteration limit. The counts of sticking and slipping elements matched in all 2,634 steps with updates large enough to compare against the library log. The version for GPUs is compared through its solutions and iteration counts. In a few kinds of problems the Fortran solver stops at a wrong solution without a message. The port adds a check at convergence and solves the problems that fail it with SteadyGS; all seven such problems of the reference data are solved correctly.
 - **Wheel–rail module 1**, on 166 wheelset states:
   - the contact patches, element partitions, solver iteration counts and all 737 iterates of the wheelset height iteration are the same as the library's;
   - the final wheelset height agrees to 7.4e-13 mm;
@@ -55,8 +55,8 @@ The tests run on small data subsets in `tests/data`. The full reference data set
 
 - **FFT convolution**: on a 96 × 96 grid, the normal and shift solvers are 23 and 17 times faster than with direct summation.
 - **Shift problems**: end to end they take 0.9 to 2.4 times as long as the Fortran library on 24 × 24 to 192 × 192 grids.
-- **Steady rolling**: about twice as fast as the Fortran library or better, for example 24 s against 62 s on a 192 × 192 grid (one thread).
-- **GDsteady**: for steady rolling with 24,000 contact elements (192 × 192 grid, tolerance 1e-5), it takes 2.3 s on one host thread with FFT convolution and 0.46 s on an RTX 4090 D, against 13.6 s with SteadyGS.
+- **Steady rolling**: SteadyGS is about twice as fast as the Fortran library or better, for example 24 s against 62 s on a 192 × 192 grid at a tolerance of 1e-8 (one thread, [timings](docs/migration/dossiers/fft_convolution.md#23-计时运行)).
+- **GDsteady**: for steady rolling with 24,000 contact elements (192 × 192 grid, tolerance 1e-5), it takes 2.3 s on one host thread with FFT convolution, against 13.6 s with SteadyGS; on an RTX 4090 D one patch takes 0.46 s, and 0.092 s per patch in a batch of 64 ([timings](docs/migration/dossiers/gdsteady.md#性能)).
 
 ## Example: the IAVSD 2011 paper, test case 2
 

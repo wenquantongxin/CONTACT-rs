@@ -151,7 +151,9 @@ $$
 
 ### 4.5 收敛与外层检查
 
-内层迭代在划分没有变化、且面力的更新量足够小时结束：
+冷启动时，设备先检查[零步条件](../migration/specs/gdsteady.md#32-初始化139-237)。残差和逐单元的投影残差达标后，还要通过[累积修正核对](../migration/specs/steady_rolling.md#收敛时核对累积修正)才能直接返回。未通过就进入内层迭代。
+
+迭代中，划分没有变化且面力更新量满足下式时，设备按[第 7 节](#7-状态与失败)检查停滞。
 
 $$
 c\,\operatorname{rms}(\Delta\mathbf p)\,f_\beta\ \le\ \varepsilon\,\max\!\bigl(10^{-6},\ c\,\operatorname{rms}(\mathbf p)\bigr).
@@ -159,7 +161,7 @@ $$
 
 向量场的均方根按整个潜在接触区的单元数 $n_{\text{pot}}$ 和两个分量计，$\operatorname{rms}(\mathbf p)=\sqrt{\sum_I(p_{x,I}^2+p_{y,I}^2)/(2n_{\text{pot}})}$，$\operatorname{rms}(\Delta\mathbf p)$ 同样；$c=\sqrt{n_{\text{pot}}/n_C}$ 把它换算到接触集上，这个比值和平方根沿用 CONTACT 的做法，用单精度计算，再转成双精度。$f_\beta$ 在步子很短时放大更新量，免得把停滞当成收敛：$\beta\ge0.1$ 时为 1，$0.001\le\beta<0.1$ 时为 $0.1/\beta$，更小时为 100。面力的单位随核，是 N/mm²。下文把不等式的左端记作 $\Delta_p$。
 
-内层结束后做两项检查，都针对划分。两项的阈值都由结束时实际的更新量 $\Delta_p$ 构成，不直接用输入的相对容差：
+通过内层收敛检查后，外层对划分作两项检查，阈值都由结束时实际的更新量 $\Delta_p$ 决定。
 
 - 黏着单元的面力满足 $\lvert\mathbf p_I\rvert\ge g_I+\sqrt2\,\Delta_p$ 的，转为滑动，面力沿原方向拉回界上；
 - 没有这样的单元时，滑动单元满足 $\mathbf s_I\cdot\mathbf p_I>\Delta_p\bigl[2\,(u_x\lvert p_{x}\rvert+u_y\lvert p_{y}\rvert)+\lvert s_{x}\rvert+\lvert s_{y}\rvert\bigr]$ 的，即滑移与面力同向超出这个量的，转回黏着。$u_x$、$u_y$ 这样求：逐行取首末正压单元之间的连续区间，两端各向外扩一个单元；分别在这些区间上施加纵向和横向的单位面力，取网格的中心单元处同向位移的绝对值。它们用来把面力的误差折算成滑移的误差。
@@ -172,7 +174,7 @@ GPU 上的核与主机上 FFT 卷积的 GDsteady 走同一种迭代，参数相�
 
 - 线搜索里的面力方向在核里用向量归一化得到，主机用三角函数；别处用到的三角函数，两边的末位也可以不同。两者数学上等价，舍入不同，迭代步数因此可以差几步。
 - 一个斑收敛之后退出 FFT 的批次，其余的斑继续。批次只缩短长度，FFT 的大小和各斑的迭代次序不变。
-- 主机上的 GDsteady 触发 CONTACT 原有的停滞判据时，SteadyGS 沿用当前面力与粘滑划分。若累积修正未通过核对、线搜索失败或出现非有限值，SteadyGS 改从本轮外层迭代的初值重算。设备遇到上述情形都把切向问题交回主机，见第 7 节。
+- 设备遇到停滞或数值失败时把切向问题交回主机。主机直接运行 GDsteady 时由 SteadyGS 接手，初值的选择见[第 7 节](#7-状态与失败)。
 
 ## 5. 结果与同批的其他问题无关
 
@@ -241,21 +243,19 @@ $$
 r=\frac{\sqrt{\dfrac{1}{2n_C}\displaystyle\sum_{I\in C}\lVert\mathbf r_I\rVert^2}}{\max\{A_{xx}(0),\,A_{yy}(0)\}},
 $$
 
-其中 $\mathbf r_I$ 是第 4.3 节的残差，已经过缩放，滑动单元的还经过切向投影；分母是单元对自身的影响系数的纵向、横向两个对角项，记作 $a$。令 $T=5\tau/(1-\rho)$，$\rho\ge1-10^{-12}$ 时取 $T=5\tau$。下面三种情形判为停滞：
+其中 $\mathbf r_I$ 是第 4.3 节的残差，已经过缩放，滑动单元的还经过切向投影；分母取单元自身影响系数的纵向、横向两个对角项中的较大者。令 $T=5\tau/(1-\rho)$，$\rho\ge1-10^{-12}$ 时取 $T=5\tau$。下面三种情形判为停滞：
 
 - 步数用尽，而划分仍在变化，或者 $\Delta_p>\tau$ 且 $\rho>1$；
 - $\rho<1-10^{-12}$ 且 $r>T$；
-- 迭代以收敛结束，但累积修正没有通过核对。对每个接触单元求投影残差 $\boldsymbol\delta_I=\mathbf p_I-\Pi_{g_I}(\mathbf p_I-\mathbf s_I/a)$，满足条件时它为零；再沿滚动方向自前缘向后累加，得到 $\mathbf A_I$，遇到空隙时重新开始。明显滑动的单元面力停在摩擦界上，只能转向，所以只接受前一单元 $\mathbf A$ 的切向分量，并乘以 $g_I/(g_I+\lVert\mathbf s_I\rVert/a)$。要求
-  $$\max_{I\in C}\lVert\mathbf A_I\rVert\le150\,\varepsilon'\max(10^{-6},q),\qquad \sqrt{\frac{1}{2n_C}\sum_{I\in C}\lVert\mathbf A_I\rVert^2}\le40\,\varepsilon'\max\bigl(10^{-6},\,c\operatorname{rms}(\mathbf p)\bigr),\qquad \Bigl\lVert\sum_{I\in C}\mathbf A_I\Bigr\rVert\le25\,\varepsilon'\sum_{I\in C}g_I,$$
-  其中 $q$ 是各单元面力两个分量的最大绝对值，$\varepsilon'=\min(\varepsilon,\,2\times10^{-5})$；状态为滑动且 $\lVert\mathbf s_I\rVert/a$ 超过第一个门槛的，算作明显滑动。最后一条限制用累积修正估计的合力误差与摩擦力上限之比。实际偏差可以更大（[台账 L-067](../migration/LEDGER.md)）。
+- 迭代满足收敛条件，但未通过[累积修正核对](../migration/specs/steady_rolling.md#收敛时核对累积修正)。
 
-第三种是主机与设备在 CONTACT 的判据之外增加的，用来找出 CONTACT 会当作收敛而返回的错误的解。残差 $\mathbf r_I$ 带有缩放系数，缩放系数接近零的单元即使面力是错的，残差也接近零，所以这里用没有缩放的滑移。累加则针对逐个单元看不出来的误差：接触区有几百列而只有几行时，每个单元的残余滑移都很小，沿一行同号累积起来却可以使面力相差百分之几；整行刚好都在滑动时，方向上的小偏差也这样累积。
+第三种检查用未缩放的滑移，能发现逐格的缩放残差很小、沿整行累积的误差却很大的情形。合力项限制的是误差估计，实际偏差可能更大（[台账 L-067](../migration/LEDGER.md)）。
 
 内层结束时先判停滞。未停滞且 $\Delta_p>\tau$ 时判为达到内层迭代上限，否则进入第 4.5 节的外层检查。外层检查要求重新迭代而轮数已经用尽时，判为达到外层迭代上限。
 
 设备交回切向问题时，主机保留该斑的法向压力与接触集，用工作区选定的算法从零面力开始。C 接口建立的工作区用 SteadyGS。
 
-直接在主机上运行 GDsteady 时，上述前两种停滞对应[规格第 3.7 节](../migration/specs/gdsteady.md)的第 1 至 3 条，SteadyGS 保留当时的面力与划分。第三种对应第 4 条，和线搜索失败、出现非有限值一样，丢弃本轮迭代结果，从本轮初值重算。首轮初值是零面力、接触单元全粘着。两种算法采用相同的收敛容差，载荷差异见第 6 节。设备是否交回某一问题只取决于该问题本身，符合第 5 节的批处理约定。
+直接在主机上运行 GDsteady 时，上述前两种停滞对应[规格第 3.7 节](../migration/specs/gdsteady.md#37-停止与停滞524-585)的第 1 至 3 条，SteadyGS 保留当时的面力与划分。第三种对应第 4 条，和线搜索失败、出现非有限值一样，丢弃本轮迭代结果，从本轮初值重算。首轮初值是零面力、接触单元全粘着。两种算法采用相同的收敛容差，载荷差异见第 6 节。设备是否交回某一问题只取决于该问题本身，符合第 5 节的批处理约定。
 
 一个车轮失败不影响同批的其他车轮。
 
@@ -266,15 +266,11 @@ $$
 `cuda/` 的核在特性 `kernels` 打开时由 nvcc 编译，需要 cuFFT。这个特性缺省关闭：没有 CUDA 的机器照常构建和测试整个工作区。
 
 ```sh
-CUDAFLAGS="…" cargo test -p contact-rs-cuda --features kernels --release
+cargo test -p contact-rs-cuda --features kernels --release
 ```
 
-`NVCC` 指定编译器，`CUDAFLAGS` 给出随机器而定的参数（例如目标架构和宿主编译器），`CUDA_HOME` 指出 CUDA 的安装位置。带设备的 C 库用 `make -C ffi install CUDA=1` 构建，见 [C_INTERFACE.md](C_INTERFACE.md) 第 6 节。
+设备库与局部测试共用[编译选项](../../cuda/build_support.rs)。`NVCC` 指定编译器，缺省为 `nvcc`。`CUDAFLAGS` 按空白拆分，可指定目标架构和宿主编译器。设置 `CUDA_HOME` 后，还会在其 `lib64` 目录查找库。带设备的 C 库用 `make -C ffi install CUDA=1` 构建，见 [C_INTERFACE.md](C_INTERFACE.md) 第 6 节。
 
 验收在 [`cuda/tests/`](../../cuda/tests/)，需要一块 GPU。`library.rs` 直接对照 Fortran 库的参照数据；`device.rs` 覆盖第 1、5、6、7 节所述的各项：接与不接的边界，与主机的对照，同批无关，迭代上限处的结局，停滞的问题交回主机，没有接触的斑，以及频谱随步长和材料更新。
 
-局部求解在自由滑移为零或极小时的结果由 [`cuda/kernels/cell_test.cu`](../../cuda/kernels/cell_test.cu) 核对。它不经 Cargo，单独编译运行，返回 0 为通过：
-
-```sh
-nvcc $CUDAFLAGS -O3 --fmad=false -std=c++17 cuda/kernels/cell_test.cu -o cell_test && ./cell_test
-```
+上述命令还会通过 [`cell.rs`](../../cuda/tests/cell.rs) 编译运行 [`cell_test.cu`](../../cuda/kernels/cell_test.cu)，编译或运行返回非零即失败。局部求解覆盖自由滑移恰为零和分量为 1e-200、平方下溢两种输入。累积修正分别用 128 和 256 个线程核对四个小场，一个应通过，其余三个分别只超过合力、均方根、峰值中的一项。仅运行 `--lib` 会跳过这些集成测试。
