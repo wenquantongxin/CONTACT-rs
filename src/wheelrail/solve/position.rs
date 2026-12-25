@@ -120,7 +120,7 @@ pub fn solve_at_position_loads(
             patches.push(PatchLoads {
                 contact_forces: solved.contact_forces,
                 counts: solved.grid.counts,
-                edge_contacts: solved.grid.edge_contacts(),
+                edge_contacts: solved.grid.counts.edge_contacts,
                 normal_converged: solved.grid.normal_converged(),
                 tangential_converged: solved.grid.tangential_converged(),
             });

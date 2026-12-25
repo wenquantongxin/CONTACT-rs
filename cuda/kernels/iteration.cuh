@@ -4,6 +4,14 @@
 #pragma once
 #include "search.cuh"
 
+// steady_rolling.md §3.4：与主机 audit.rs 相同的累积修正门槛和核对容差上限。
+constexpr double peak_factor = 150.;
+constexpr double rms_factor = 40.;
+constexpr double force_factor = 25.;
+constexpr double max_audit_eps = 2.e-5;
+// gdsteady.md §3.2–3.3：零步与迭代判据共用的面力尺度下限（MPa）。
+constexpr double traction_floor = 1.e-6;
+
 __device__ inline void residual(Cell &c, Coef self, bool prior,
                                 bool reuse = false, localcell::Update current = {}) {
     double f = c.slip ? slip_fraction(c.p, c.s, c.bound, self, reuse, current) : -1.;
@@ -37,8 +45,8 @@ __device__ inline bool projection_failed(const Patch &p, const Cell *cells, doub
 // 每个线程从前缘向后扫描一行。明显滑移时只传递沿摩擦圆切线的方向变化。
 __device__ inline bool corrections_failed(const Patch &p, const Cell *cells, double peak,
                                           double rms) {
-    double eps = fmin(p.eps, 2.e-5);
-    double limit = 150. * eps * peak;
+    double eps = fmin(p.eps, max_audit_eps);
+    double limit = peak_factor * eps * peak;
     double diagonal = fmax(p.self.a, p.self.d);
     bool failed = !isfinite(p.eps) || !isfinite(rms) || !isfinite(peak) ||
                   !isfinite(diagonal) || diagonal <= 0.;
@@ -82,8 +90,8 @@ __device__ inline bool corrections_failed(const Patch &p, const Cell *cells, dou
     totals = reduce(totals);
     if (!threadIdx.x) {
         Vec total = {totals.x[1], totals.x[2]};
-        failed |= !(sqrt(totals.x[0] / (2 * p.nc)) <= 40. * eps * fmax(1.e-6, rms));
-        failed |= !isfinite(totals.x[3]) || !(sqrt(sq(total)) <= 25. * eps * totals.x[3]);
+        failed |= !(sqrt(totals.x[0] / (2 * p.nc)) <= rms_factor * eps * fmax(traction_floor, rms));
+        failed |= !isfinite(totals.x[3]) || !(sqrt(sq(total)) <= force_factor * eps * totals.x[3]);
     }
     return __syncthreads_or(failed);
 }
@@ -123,13 +131,13 @@ __global__ void project(const Patch *patches, Cell *all, State *states, Shape g,
         return;
     Patch p = patches[k];
     Cell *c = all + k * (g.n / 4);
-    // 冷启动时 p = 0，投影缺陷门槛中 max(1e−6, facnel·rms(p)) 取下限。
+    // 冷启动时 p = 0，投影缺陷门槛中 max(traction_floor, facnel·rms(p)) 取下限。
     if (st.calls == 1 && st.it == 0) {
         bool nonzero = false;
         for (int i = y; i < p.w * p.h; i += blockDim.x)
             nonzero |= !(fabs(c[i].r.x) < tiny && fabs(c[i].r.y) < tiny);
-        if (!__syncthreads_or(nonzero) && !projection_failed(p, c, 5. * p.eps * 1.e-6) &&
-            !corrections_failed(p, c, 1.e-6, 0.)) {
+        if (!__syncthreads_or(nonzero) && !projection_failed(p, c, 5. * p.eps * traction_floor) &&
+            !corrections_failed(p, c, traction_floor, 0.)) {
             if (!y) {
                 st.status = Converged;
                 st.difid = 1.;
@@ -246,7 +254,7 @@ __global__ void scale_cells(const Patch *patches, Cell *all, const State *states
 // 仅在收敛候选上归约面力最大分量，不增加每步四项求和的开销。
 __device__ inline double peak_traction(const Cell *cells, int n) {
     int t = threadIdx.x;
-    double q = 1.e-6;
+    double q = traction_floor;
     for (int i = t; i < n; i += threads) {
         const Cell &v = cells[i];
         if (v.bound)
@@ -294,7 +302,7 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
         double fac = st.beta >= 0.1 ? 1. : (st.beta >= 0.001 ? 0.1 / st.beta : 100.);
         st.dif = p.facnel * sqrt(sums.x[0] / (2 * p.pot)) * fac;
         double rms = p.facnel * sqrt(sums.x[1] / (2 * p.pot));
-        st.difid = p.eps * fmax(1.e-6, rms);
+        st.difid = p.eps * fmax(traction_floor, rms);
         if (st.it == 1)
             st.first = st.dif;
         stop = (sums.x[3] == 0 && st.dif <= st.difid) || st.it >= p.maxgs;
@@ -308,10 +316,8 @@ __global__ void finish_step(const Patch *patches, Cell *all, State *states, Shap
                 conv = exp(log(st.dif / st.first) / (st.it - 1));
             double diagonal = fmax(p.self.a, p.self.d);
             double res = sqrt(sums.x[2] / (2 * p.nc)) / diagonal;
-            bool shrinking = conv < 1. - tiny;
-            double tau = shrinking ? 5 * st.difid / (1. - conv) : 5 * st.difid;
             if (((sums.x[3] > 0 || (st.dif > st.difid && conv > 1.)) && st.it >= p.maxgs) ||
-                (shrinking && res > tau))
+                (conv < 1. - tiny && res > 5 * st.difid / (1. - conv)))
                 st.status = Stalled;
             else if (st.dif > st.difid)
                 st.status = Limit;

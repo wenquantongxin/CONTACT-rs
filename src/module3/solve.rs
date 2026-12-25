@@ -383,10 +383,6 @@ impl SolvedGrid<'_> {
         }
     }
 
-    pub fn edge_contacts(&self) -> usize {
-        self.counts.edge_contacts
-    }
-
     pub fn into_patch(self) -> Result<PatchResult, PatchError> {
         let Self {
             mesh,

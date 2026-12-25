@@ -275,8 +275,8 @@ impl<'a> Kernel<'a> {
     }
     // 滚动的 AijPj（m_aijpj.f90:157–201,235–237）。两个输出分量各自按 jy、l、jx 累加；
     // dp 取自完整网格，尾缘外的单元也可能有非零面力差。
-    pub fn difference_displacement(&self, target: &Site, dp: &[Pair]) -> Pair {
-        self.rolling_displacement(target, dp, self.rolling_planes())
+    pub fn difference_displacement(&self, target: &Site, field: &[Pair]) -> Pair {
+        self.rolling_displacement(target, field, self.rolling_planes())
     }
 
     pub fn rolling_planes(&self) -> Planes<'a> {

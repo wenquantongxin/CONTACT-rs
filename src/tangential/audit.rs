@@ -2,6 +2,15 @@
 use super::operators::{length, scalar, Kernel};
 use super::{ElementState, Pair};
 
+// steady_rolling.md §3.4：沿行累积修正的三项门槛和核对容差上限。
+const PEAK_FACTOR: f64 = 150.;
+const RMS_FACTOR: f64 = 40.;
+const FORCE_FACTOR: f64 = 25.;
+const MAX_AUDIT_EPS: f64 = 2e-5;
+// 面力尺度下限（MPa），也用于两种 GS 的 difid 和 GDsteady 的零步与迭代判据
+// （convexgs.md §3.3、gdsteady.md §3.2–3.3）。
+pub(super) const TRACTION_FLOOR: f64 = 1e-6;
+
 /// δ = p − Π(p − s/c)。非有限的投影不能当成零修正。
 pub(super) fn correction(p: Pair, s: Pair, bound: f64, diagonal: f64) -> Pair {
     let v = [p[0] - s[0] / diagonal, p[1] - s[1] / diagonal];
@@ -73,7 +82,7 @@ impl Audit {
         {
             return false;
         }
-        let mut peak = 1e-6_f64;
+        let mut peak = TRACTION_FLOOR;
         for cell in cells.clone() {
             for p in cell.updated {
                 if !p.is_finite() {
@@ -82,9 +91,9 @@ impl Audit {
                 peak = peak.max(p.abs());
             }
         }
-        let eps = self.eps.min(2e-5);
-        let limit = 150. * eps * peak;
-        let rms_limit = 40. * eps * self.rms.max(1e-6);
+        let eps = self.eps.min(MAX_AUDIT_EPS);
+        let limit = PEAK_FACTOR * eps * peak;
+        let rms_limit = RMS_FACTOR * eps * self.rms.max(TRACTION_FLOOR);
         let n = cells.len();
         let mut sum = [0.; 2];
         let mut squares = 0.;
@@ -138,7 +147,7 @@ impl Audit {
         }
         capacity.is_finite()
             && (squares / (2 * n) as f64).sqrt() <= rms_limit
-            && length(total) <= 25. * eps * capacity
+            && length(total) <= FORCE_FACTOR * eps * capacity
     }
 }
 

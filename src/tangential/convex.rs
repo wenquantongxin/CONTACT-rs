@@ -1,11 +1,11 @@
 //! ConvexGS（`m_solvpt.f90:1947–2322`）。逐个更新面力，尾缘不需要额外的外部单元。
 //! dq = dx 时前缘单元的 facdt = 1，无须修正滑移（`m_leadedge.f90:92–394`）。
-use super::audit::Audit;
+use super::audit::{Audit, TRACTION_FLOOR};
 use super::element::{solve_element, Coefficients};
 use super::operators::{rms, Kernel, Planes, RollingRows};
 use super::rolling::{RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
 use super::solve::Fields;
-use super::sweep::{length_factor, Direction, Stop};
+use super::sweep::{length_factor, record_sweep, Direction, Stop};
 use super::{ElementState, Pair, TangentialError, TangentialIteration};
 use crate::influence::{elastic_piecewise_constant, ElasticParams, GridSpec, InfluenceError};
 
@@ -58,6 +58,11 @@ impl ConvexMatrix {
     }
 }
 
+// convexgs.md §3.3：前 FULL_SWEEPS 次扫描更新全部单元，此后奇数次跳过滑移单元。
+// 两个松弛参数中较小的一个低于基准值时，按比例收紧停止门槛。
+const FULL_SWEEPS: usize = 1000;
+const OMEGA_REFERENCE: f64 = 0.1;
+
 pub(super) struct ConvexSweep<'a> {
     planes: Planes<'a>,
     coef: Coefficients,
@@ -109,23 +114,24 @@ impl<'a> ConvexSweep<'a> {
         call: usize,
         history: &mut Vec<TangentialIteration>,
     ) -> (Stop, bool) {
+        let ncon = self.visits.len();
         let mut p = vec![[0.; 2]; kernel.npot];
         for (j, site) in kernel.sites.iter().enumerate() {
             p[site.index] = fields.traction[j];
         }
         let mut rows = RollingRows::with_planes(kernel, self.reverse, self.planes);
         // 小松弛量会按比例缩小更新量。停止判据同步收紧，history 仍记录原始 difid。
-        let factor = (self.omega[0].min(self.omega[1]) / 0.1).min(1.);
+        let factor = (self.omega[0].min(self.omega[1]) / OMEGA_REFERENCE).min(1.);
         let (mut dif, mut threshold, mut first) = (2., 1., 0.);
         let mut iteration = 0;
         let mut slip_dif = 0.;
-        let mut before = vec![([0.; 2], [0.; 2]); self.visits.len()];
+        let mut before = vec![([0.; 2], [0.; 2]); ncon];
         let mut passed = true;
         while (dif >= threshold || !passed) && iteration < params.maxgs {
             iteration += 1;
-            let skip = iteration > 1000 && iteration % 2 == 1;
+            let skip = iteration > FULL_SWEEPS && iteration % 2 == 1;
             // 下一次跳过的恰好是本次完整扫描结束时的滑移单元，只需保留一个均方根。
-            let track_slip = iteration >= 1000 && !skip;
+            let track_slip = iteration >= FULL_SWEEPS && !skip;
             let mut slip_sum = 0.;
             dif = 0.;
             let mut adhesion = 0;
@@ -163,12 +169,12 @@ impl<'a> ConvexSweep<'a> {
                 fields.state[j] = update.state;
                 fields.slip[j] = update.slip;
             }
-            dif = (dif / (2 * self.visits.len()) as f64).sqrt();
+            dif = (dif / (2 * ncon) as f64).sqrt();
             let scale = self.facnel * rms(&p, kernel.npot);
-            let difid = params.eps * scale.max(1e-6);
+            let difid = params.eps * scale.max(TRACTION_FLOOR);
             threshold = difid * self.length_factor * factor;
             if track_slip {
-                slip_dif = (slip_sum / (2 * self.visits.len()) as f64).sqrt();
+                slip_dif = (slip_sum / (2 * ncon) as f64).sqrt();
             }
             passed = !skip || slip_dif < threshold;
             if passed && dif < threshold {
@@ -185,14 +191,7 @@ impl<'a> ConvexSweep<'a> {
             if iteration == 1 {
                 first = dif;
             }
-            history.push(TangentialIteration {
-                call,
-                iteration,
-                adhesion,
-                slip: self.visits.len() - adhesion,
-                dif,
-                difid,
-            });
+            record_sweep(history, call, iteration, ncon, adhesion, dif, difid);
         }
         for (j, site) in kernel.sites.iter().enumerate() {
             fields.traction[j] = p[site.index];

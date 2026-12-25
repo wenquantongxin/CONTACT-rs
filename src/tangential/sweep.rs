@@ -1,4 +1,4 @@
-use super::audit::Audit;
+use super::audit::{Audit, TRACTION_FLOOR};
 use super::element::{solve_element, Coefficients};
 use super::operators::{length, rms, Kernel, RollingRows};
 use super::rolling::{relaxation, RollingRhs, SteadyRollingProblem, SteadyRollingSolverParams};
@@ -54,10 +54,13 @@ impl Direction {
     }
 }
 
+// steady_rolling.md §3.4、convexgs.md §3.3：不收紧门槛的最长连续接触段（单元数）。
+const FULL_TOLERANCE_LENGTH: usize = 512;
+
 // GS 在长接触段中只靠单元自身的改变量容易过早停止。按最长的连续接触段收紧门槛，
 // 不跨空隙或行界。接触集在 TANG 各轮间不变，构造扫描器时只算一次。
 pub(super) fn length_factor(mx: usize, in_contact: &[bool]) -> f64 {
-    if mx <= 512 {
+    if mx <= FULL_TOLERANCE_LENGTH {
         return 1.;
     }
     let longest = in_contact
@@ -66,7 +69,27 @@ pub(super) fn length_factor(mx: usize, in_contact: &[bool]) -> f64 {
         .map(<[bool]>::len)
         .max()
         .unwrap_or(0);
-    512. / longest.max(512) as f64
+    FULL_TOLERANCE_LENGTH as f64 / longest.max(FULL_TOLERANCE_LENGTH) as f64
+}
+
+// 两种 GS 都记录收紧前的 difid。跳过更新的滑移单元仍计入总数。
+pub(super) fn record_sweep(
+    history: &mut Vec<TangentialIteration>,
+    call: usize,
+    iteration: usize,
+    ncon: usize,
+    adhesion: usize,
+    dif: f64,
+    difid: f64,
+) {
+    history.push(TangentialIteration {
+        call,
+        iteration,
+        adhesion,
+        slip: ncon - adhesion,
+        dif,
+        difid,
+    });
 }
 
 struct Visit {
@@ -209,11 +232,12 @@ impl Sweep {
         call: usize,
         history: &mut Vec<TangentialIteration>,
     ) -> (Stop, bool) {
+        let ncon = self.visits.len();
         let mut work = SweepFields::new(kernel, fields, self.mx, self.dir);
         let mut rows = RollingRows::new(kernel, self.dir == Direction::Reverse);
         let (mut dif, mut threshold, mut first) = (2.0, 1.0, 0.0);
         let mut iteration = 0;
-        let mut before = vec![([0.; 2], [0.; 2]); self.visits.len()];
+        let mut before = vec![([0.; 2], [0.; 2]); ncon];
         let mut passed = true;
         while (dif >= threshold || !passed) && iteration < params.maxgs {
             iteration += 1;
@@ -248,9 +272,9 @@ impl Sweep {
                 fields.slip[visit.site] = update.slip;
                 work.propagate(i, visit.tail, self.dir, &self.bounds);
             }
-            dif = (dif / (2 * self.visits.len()) as f64).sqrt();
+            dif = (dif / (2 * ncon) as f64).sqrt();
             let scale = self.facnel * rms(&work.p, kernel.npot);
-            let difid = params.eps * scale.max(1e-6);
+            let difid = params.eps * scale.max(TRACTION_FLOOR);
             threshold = difid * self.length_factor;
             if dif < threshold {
                 passed = Audit::sweep(
@@ -266,14 +290,7 @@ impl Sweep {
             if iteration == 1 {
                 first = dif;
             }
-            history.push(TangentialIteration {
-                call,
-                iteration,
-                adhesion,
-                slip: self.visits.len() - adhesion,
-                dif,
-                difid,
-            });
+            record_sweep(history, call, iteration, ncon, adhesion, dif, difid);
         }
         for (j, site) in kernel.sites.iter().enumerate() {
             fields.traction[j] = work.p[site.index];

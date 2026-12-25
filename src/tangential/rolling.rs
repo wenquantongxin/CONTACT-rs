@@ -160,6 +160,12 @@ pub(crate) struct RollingWorkspace {
     csv: Option<ConvexMatrix>,
 }
 
+// convexgs.md §2：显式指定的两种松弛参数共用闭区间。
+const MIN_CONVEX_OMEGA: f64 = 0.001;
+const MAX_CONVEX_OMEGA: f64 = 1.9;
+// steady_rolling.md §3.2、convexgs.md §1：小接触区自动选用单位松弛参数。
+const SMALL_CONTACT_LIMIT: usize = 25;
+
 /// 主机求解和批设备分派共用的选择（`m_stang.f90:128–184`）。
 pub(crate) struct RollingChoice {
     dir: Direction,
@@ -180,7 +186,7 @@ impl RollingChoice {
             ConvexGs { omegah, omegas } => {
                 if [omegah, omegas]
                     .into_iter()
-                    .any(|v| !(0.001..=1.9).contains(&v))
+                    .any(|v| !(MIN_CONVEX_OMEGA..=MAX_CONVEX_OMEGA).contains(&v))
                 {
                     return Err(TangentialError::InvalidSolverParams);
                 }
@@ -188,7 +194,7 @@ impl RollingChoice {
             }
             _ if touches(dir.tail(grid.mx)) => {
                 let ncon = p.in_contact.iter().filter(|&&v| v).count();
-                let omega = if ncon <= 25 { 1. } else { 0.5 };
+                let omega = if ncon <= SMALL_CONTACT_LIMIT { 1. } else { 0.5 };
                 ConvexGs {
                     omegah: omega,
                     omegas: omega,
@@ -303,6 +309,7 @@ pub(crate) fn steady_rolling_algorithm(
         let gd_stop = gradient
             .as_mut()
             .and_then(|g| g.run(&mut fields, call, &mut sol.history));
+        // 仅当本轮最终采用 GDsteady 的结果时才允许 dif == difid。退回 GS 后仍用严格小于。
         let used_gd = gd_stop.is_some();
         let (stop, checks_passed) = if let Some(convex) = &convex {
             convex.run(&kernel, &mut fields, params, call, &mut sol.history)
@@ -337,7 +344,7 @@ pub(crate) fn steady_rolling_algorithm(
 }
 
 pub(super) fn relaxation(ncon: usize, aspect: f64) -> Pair {
-    if ncon <= 25 {
+    if ncon <= SMALL_CONTACT_LIMIT {
         [1.0, 1.0]
     } else if aspect <= 5.0 {
         [0.9, 1.0]

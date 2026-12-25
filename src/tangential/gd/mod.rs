@@ -2,7 +2,7 @@
 //! 面力与状态只存接触单元，差分场保留外部单元紧邻尾缘的贡献。
 //! Adapted from CONTACT gdsteady.f90, Copyright 2020-2023 Vtech CMCC, Apache-2.0.
 
-use super::audit::{correction, Audit, Sample};
+use super::audit::{correction, Audit, Sample, TRACTION_FLOOR};
 use super::element::{solve_element, Coefficients};
 use super::operators::{length, scalar, Kernel};
 use super::rolling::{RollingRhs, SteadyRollingProblem};
@@ -349,6 +349,7 @@ impl Gradient<'_> {
             std::array::from_fn(|b| inv * p.influence.get(0, 0, a + 1, b + 1))
         });
         let rhs = RollingRhs::new(p.chi, p.grid.dx, p.creepage);
+        // 本轮入口场在首轮为零面力、全粘着。TANG 重试时沿用上一轮调整后的场。
         let mut cells: Vec<_> = k
             .sites
             .iter()
@@ -391,7 +392,7 @@ impl Gradient<'_> {
             .all(|c| c.r[0].abs() < TINY && c.r[1].abs() < TINY)
             && {
                 let rms = facnel * (sum_squares(&cells, |c| c.p) / (2 * k.npot) as f64).sqrt();
-                let tol = 5. * p.solver.eps * rms.max(1e-6);
+                let tol = 5. * p.solver.eps * rms.max(TRACTION_FLOOR);
                 cells.iter().all(|c| c.projection_defect(diagonal) <= tol)
                     && corrections_pass(&cells, &audit(rms))
             } {
@@ -476,7 +477,7 @@ impl Gradient<'_> {
             let rms = |a: Pair| facnel * ((a[0] + a[1]) / (2 * k.npot) as f64).sqrt();
             dif = rms(delta) * facdif;
             traction_rms = rms(total);
-            difid = p.solver.eps * traction_rms.max(1e-6);
+            difid = p.solver.eps * traction_rms.max(TRACTION_FLOOR);
             if !dif.is_finite() || !difid.is_finite() {
                 return None;
             }
@@ -492,7 +493,7 @@ impl Gradient<'_> {
                 difid,
             });
         }
-        // 初始残差已为零时没有执行过投影。传入的滑移初值仍须满足摩擦界。
+        // 零步退出时尚未投影，需检查本轮入口场中滑移单元的面力是否在摩擦界上。
         if it == 0
             && cells
                 .iter()
@@ -547,15 +548,11 @@ fn classify_stop(
     } else {
         1.
     };
-    let shrinking = conv < 1. - TINY;
-    let tau = if shrinking {
-        5. * stop.difid / (1. - conv)
-    } else {
-        5. * stop.difid
-    };
     // 零步退出已按初始面力检查过。达到上限但没有收敛时仍沿用 Fortran 的处理。
     let converged = !changed && dif <= stop.difid;
-    if (it >= maxgs && (changed || (dif > stop.difid && conv > 1.))) || (shrinking && res > tau) {
+    if (it >= maxgs && (changed || (dif > stop.difid && conv > 1.)))
+        || (conv < 1. - TINY && res > 5. * stop.difid / (1. - conv))
+    {
         return Some(GdExit::ContinueGs);
     }
     if it > 0 && converged && !corrections_pass(cells, audit) {

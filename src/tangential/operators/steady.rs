@@ -75,7 +75,7 @@ impl<'a> RollingRows<'a> {
 
     // 随 displacement 内联进扫描循环：前段和留在寄存器里，逐源行不经函数调用。
     #[inline]
-    fn prepare(&mut self, site: &Site, dp: &[Pair]) {
+    fn prepare(&mut self, site: &Site, field: &[Pair]) {
         let mx = self.kernel.mx;
         let x = site.index % mx;
         let y = site.index / mx;
@@ -98,7 +98,7 @@ impl<'a> RollingRows<'a> {
             let planes = self
                 .planes
                 .map(|a| &a[start..start + src.range.len() + WIDTH - 1]);
-            let sums = block(planes, &dp[src.range.clone()]);
+            let sums = block(planes, &field[src.range.clone()]);
             // jy 在本行以前的贡献可依次相加。本行以后的行必须先分别保留，
             // 待本行算完再按 jy、l 顺序逐个加上，不能先把整个后段相加。
             if src.offset < own {
@@ -115,9 +115,9 @@ impl<'a> RollingRows<'a> {
     }
 
     #[inline]
-    pub(in crate::tangential) fn displacement(&mut self, site: &Site, dp: &[Pair]) -> Pair {
+    pub(in crate::tangential) fn displacement(&mut self, site: &Site, field: &[Pair]) -> Pair {
         if !self.active.contains(&site.index) {
-            self.prepare(site, dp);
+            self.prepare(site, field);
         }
         let ix = site.index - self.active.start;
         let row = &self.sources[self.current].range;
@@ -126,7 +126,7 @@ impl<'a> RollingRows<'a> {
         for (k, v) in self.local[start..start + row.len()]
             .iter()
             .rev()
-            .zip(&dp[row.clone()])
+            .zip(&field[row.clone()])
         {
             sums[0] += k[0] * v[0];
             sums[1] += k[1] * v[0];
@@ -149,14 +149,14 @@ impl<'a> RollingRows<'a> {
 
 // 源列 jx 递增时偏移 ix−jx 递减。同一次乘法让各目标列取相邻系数，互不归约。
 #[inline(always)]
-fn block([xx, yx, xy, yy]: Planes<'_>, dp: &[Pair]) -> Block {
+fn block([xx, yx, xy, yy]: Planes<'_>, field: &[Pair]) -> Block {
     let mut r = [[0.; WIDTH]; 4];
-    let n = dp.len();
+    let n = field.len();
     assert_eq!(xx.len(), n + WIDTH - 1);
     assert_eq!(yx.len(), n + WIDTH - 1);
     assert_eq!(xy.len(), n + WIDTH - 1);
     assert_eq!(yy.len(), n + WIDTH - 1);
-    for (j, v) in (0..n).rev().zip(dp) {
+    for (j, v) in (0..n).rev().zip(field) {
         let a = xx[j..].first_chunk::<WIDTH>().unwrap();
         let b = yx[j..].first_chunk::<WIDTH>().unwrap();
         let c = xy[j..].first_chunk::<WIDTH>().unwrap();
