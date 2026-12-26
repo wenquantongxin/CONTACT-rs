@@ -15,18 +15,19 @@
 mod support;
 
 use contact_rs::module3::{
-    BatchDevice, ContactWorkspace, HostDevice, NormalRequest, SharedNormalCache, TangentialOutcome,
-    TangentialRequest,
+    BatchDevice, ContactWorkspace, DeviceWork, HostDevice, NormalRequest, SharedNormalCache,
+    TangentialOutcome, TangentialRequest,
 };
 use contact_rs::normal::{NormalError, NormalSolution};
 use contact_rs::profile::{read_simpack_file, Profile, ProfileOptions};
 use contact_rs::tangential::{ElementState, TangentialError};
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
 use contact_rs::wheelrail::{
-    observe_at_markers, observe_wheels_in_batches, place, solve_at_markers, solve_at_position,
-    solve_wheels_in_batches, MarkerField, MarkerModel, MarkerObservation, MarkerPatch,
-    MarkerSettings, Module1Params, SearchParams, Side, TrackParams, WheelMarkers, WheelRailError,
-    WheelRailProblem, WheelsetParams, WheelsetState,
+    observe_at_markers, observe_wheels_in_batches, place, read_record, seen_before,
+    solve_at_markers, solve_at_position, solve_wheels_in_batches, CallWork, MarkerField,
+    MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings, Module1Params, RecordError,
+    RecordHeader, RecordedCall, Route, SearchParams, Seen, Side, SolveRecorder, TrackParams,
+    WheelMarkers, WheelRailError, WheelRailProblem, WheelsetParams, WheelsetState,
 };
 use std::path::PathBuf;
 use support::worst;
@@ -681,6 +682,15 @@ fn wheels_solved_in_batches_match_wheels_solved_one_by_one() {
         }
         // 带观测和不带观测各调用了一次。
         assert_eq!((device.batches, device.problems), ([4; 2], [20; 2]));
+        // 后一次调用的各工作区数着交出去的问题，和其中设备给出解的：不接的每隔一个。
+        let total = |count: fn(&ContactWorkspace) -> usize| works.iter().map(count).sum::<usize>();
+        assert_eq!(total(|w| w.stats().device_normal_offers), 10);
+        assert_eq!(
+            total(|w| w.stats().device_normal_solved),
+            if declines { 5 } else { 10 }
+        );
+        assert_eq!(total(|w| w.stats().device_tangential_offers), 10);
+        assert_eq!(total(|w| w.stats().device_tangential_solved), 10);
     }
 }
 
@@ -899,4 +909,240 @@ fn the_coefficient_follows_the_speed_through_the_cache_and_the_batches() {
         }
         assert_eq!(device.frictions, frictions);
     }
+}
+
+/// 记录用的型面点列（m）：验收型面处理后的点。
+fn points(p: &Profile) -> Vec<[f64; 2]> {
+    p.y.iter()
+        .zip(&p.z)
+        .map(|(y, z)| [0.001 * y, 0.001 * z])
+        .collect()
+}
+
+fn record_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "contact_rs_solve_record_{}_{name}.txt",
+        std::process::id()
+    ))
+}
+
+/// 一个车轮全部输入的位模式。
+fn input_bits(w: &WheelMarkers) -> Vec<u64> {
+    let columns = |m: &Marker| [m.origin].into_iter().chain(m.rotation.columns);
+    columns(&w.rail)
+        .chain(columns(&w.wheel))
+        .chain([w.velocity, w.angular_velocity])
+        .flat_map(|v| [v.x, v.y, v.z])
+        .map(f64::to_bits)
+        .chain([u64::from(w.side == Side::Right)])
+        .collect()
+}
+
+/// 一份求解记录读回来与写下的逐位相同，由它重建的模型把各次调用重放成同样的斑。记下的工作量
+/// 是每次调用自己的：同一工作区里再解同一车轮时，法向解取自缓存，切向重新求解。
+#[test]
+fn a_solve_record_reads_back_to_the_last_bit_and_replays_to_the_same_patches() {
+    let (rail, wheel) = profiles();
+    let header = RecordHeader {
+        settings: settings(),
+        friction_law: Some([LIMITING_FRACTION, DECAY]),
+        rail: points(&rail),
+        wheel: points(&wheel),
+        grid_capacity: 6,
+        normal_solution_capacity: 144,
+        loads_on_device: true,
+    };
+    let model = header.model().unwrap();
+    let mut inputs: Vec<WheelMarkers> = states()
+        .iter()
+        .map(|(_, side, state)| markers(&rail, &wheel, *side, state).0)
+        .collect();
+    // 负零、极小的数和不能写成有限小数的数都要原样回来。
+    inputs[0].velocity.y = -0.0;
+    inputs[0].velocity.z = f64::MIN_POSITIVE;
+    inputs[0].angular_velocity.x = 0.1 + 0.2;
+
+    let path = record_path("round_trip");
+    let recorder = SolveRecorder::create(&path, &header).unwrap();
+    let mut work = ContactWorkspace::default();
+    let mut solved = Vec::new();
+    let mut written = Vec::new();
+    // 第一个车轮紧接着再解一次。
+    for (i, input) in [&inputs[0]].into_iter().chain(&inputs).enumerate() {
+        work.reset_stats();
+        solved.push(solve_at_markers(&model, input, &mut work).unwrap());
+        let call = RecordedCall {
+            kind: if i % 2 == 0 { "loads" } else { "columns" }.to_string(),
+            route: Route::Host,
+            wheels: vec![*input],
+            work: CallWork::of([work.stats()], DeviceWork::default()),
+        };
+        recorder.append(&call).unwrap();
+        written.push(call);
+    }
+    // 只有输入的一项。
+    let inputs_only = RecordedCall {
+        kind: "fields:7:left".to_string(),
+        route: Route::InputsOnly,
+        wheels: inputs[..2].to_vec(),
+        work: CallWork::default(),
+    };
+    recorder.append(&inputs_only).unwrap();
+    written.push(inputs_only);
+    // 一次调用可以有几个车轮，工作量是各工作区之和连同设备的处置。
+    let batch = RecordedCall {
+        kind: "loads".to_string(),
+        route: Route::Device,
+        wheels: inputs[..3].to_vec(),
+        work: CallWork::of(
+            [written[0].work.workspace, written[1].work.workspace],
+            DeviceWork {
+                tangential_returned: 2,
+                tangential_returned_iterations: 31,
+                ..DeviceWork::default()
+            },
+        ),
+    };
+    recorder.append(&batch).unwrap();
+    for kind in ["", "two words"] {
+        let unnamed = RecordedCall {
+            kind: kind.to_string(),
+            ..batch.clone()
+        };
+        assert!(recorder.append(&unnamed).is_err());
+    }
+    written.push(batch);
+    recorder.finish().unwrap();
+
+    let (read, calls) = read_record(&path).unwrap();
+    let floats = |h: &RecordHeader| -> Vec<u64> {
+        let s = &h.settings;
+        [
+            s.nominal_radius,
+            s.youngs_modulus,
+            s.poisson,
+            s.friction,
+            s.dx,
+            s.ds,
+            s.eps,
+        ]
+        .into_iter()
+        .chain(h.friction_law.unwrap())
+        .chain(h.rail.iter().chain(&h.wheel).flatten().copied())
+        .map(f64::to_bits)
+        .collect()
+    };
+    assert_eq!(read, header);
+    assert_eq!(floats(&read), floats(&header));
+    assert_eq!(calls.len(), written.len());
+    for (got, want) in calls.iter().zip(&written) {
+        assert_eq!(
+            (&got.kind, got.route, got.work),
+            (&want.kind, want.route, want.work)
+        );
+        let bits = |c: &RecordedCall| c.wheels.iter().map(input_bits).collect::<Vec<_>>();
+        assert_eq!(bits(got), bits(want));
+    }
+
+    let replayed = read.model().unwrap();
+    for (call, want) in calls.iter().zip(&solved) {
+        let got = solve_at_markers(&replayed, &call.wheels[0], &mut ContactWorkspace::default());
+        assert_eq!(bits(&got.unwrap()), bits(want));
+    }
+
+    // 承载的车轮各解了切向问题并数了扫描；第二次与第一次同输入，法向解来自工作区的缓存。
+    let first = &calls[0].work.workspace;
+    let again = &calls[1].work.workspace;
+    assert!(!solved[0].is_empty() && first.normal_solves > 0 && first.normal_hits == 0);
+    assert_eq!(
+        (again.normal_solves, again.normal_hits),
+        (0, first.normal_solves)
+    );
+    for work in [first, again] {
+        assert!(work.tangential_solves > 0);
+        assert!(work.steady_gs_sweeps + work.convex_gs_sweeps > 0);
+    }
+    assert_eq!(
+        (
+            again.tangential_solves,
+            again.steady_gs_sweeps,
+            again.convex_gs_sweeps
+        ),
+        (
+            first.tangential_solves,
+            first.steady_gs_sweeps,
+            first.convex_gs_sweeps
+        )
+    );
+    let sum = &calls.last().unwrap().work;
+    assert_eq!(
+        sum.workspace.tangential_solves,
+        first.tangential_solves + again.tangential_solves
+    );
+    assert_eq!(sum.device.tangential_returned_iterations, 31);
+
+    // 常数摩擦的记录，以及不合格式的文件。
+    let constant = RecordHeader {
+        friction_law: None,
+        loads_on_device: false,
+        ..header
+    };
+    SolveRecorder::create(&path, &constant)
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert_eq!(read_record(&path).unwrap(), (constant, Vec::new()));
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replacen("record 1", "record 0", 1)).unwrap();
+    assert!(matches!(
+        read_record(&path),
+        Err(RecordError::Format { line: 1, .. })
+    ));
+    std::fs::write(&path, text + "call loads host 1 0\n").unwrap();
+    assert!(matches!(
+        read_record(&path),
+        Err(RecordError::Format { line: 9, .. })
+    ));
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// 一个车轮的输入与此前各次调用的车轮相比：全同，只有速度不同，或标记是新的。同一次调用里的
+/// 车轮互不相比。
+#[test]
+fn recorded_inputs_are_told_from_those_of_earlier_calls() {
+    let (rail, wheel) = profiles();
+    let all = states();
+    let (_, side, state) = &all[0];
+    let base = markers(&rail, &wheel, *side, state).0;
+    let mut faster = base;
+    faster.angular_velocity.y += 1e-6;
+    let mut moved = base;
+    moved.wheel.origin.y += 1e-9;
+    let mut other_side = base;
+    other_side.side = if base.side == Side::Left {
+        Side::Right
+    } else {
+        Side::Left
+    };
+    let call = |wheels: &[WheelMarkers]| RecordedCall {
+        kind: "differences".to_string(),
+        route: Route::Host,
+        wheels: wheels.to_vec(),
+        work: CallWork::default(),
+    };
+    let seen = seen_before(&[
+        call(&[base, base]),
+        call(&[faster]),
+        call(&[base, moved]),
+        call(&[faster, other_side]),
+    ]);
+    assert_eq!(
+        seen,
+        [
+            vec![Seen::New, Seen::New],
+            vec![Seen::SameMarkers],
+            vec![Seen::Same, Seen::New],
+            vec![Seen::Same, Seen::New],
+        ]
+    );
 }

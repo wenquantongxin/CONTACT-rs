@@ -10,7 +10,7 @@ use crate::normal::{
     solve_normal, InitialState, NormalError, NormalProblem, NormalSolution, SolverParams,
 };
 use crate::tangential::{
-    steady_rolling_algorithm, ElementState, GdStats, RollingAlgorithm, RollingWorkspace,
+    steady_rolling_algorithm, ElementState, GdStats, GsSweeps, RollingAlgorithm, RollingWorkspace,
     SteadyRollingProblem, SteadyRollingSolverParams, TangentialError, TangentialSolution,
 };
 use std::borrow::BorrowMut;
@@ -71,6 +71,27 @@ impl TangentialRequest {
     }
 }
 
+/// 批设备自建立或上次清零以来怎样处置交来的问题。留给主机的问题随后在主机上的求解不在其内。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceWork {
+    /// 没有接下的法向问题数。
+    pub normal_declined: usize,
+    /// 给出解的法向问题数。
+    pub normal_solved: usize,
+    /// 这些解的迭代总数。
+    pub normal_iterations: usize,
+    /// 没有接下的切向问题数。
+    pub tangential_declined: usize,
+    /// 给出解的切向问题数。
+    pub tangential_solved: usize,
+    /// 这些解的内层迭代总数。
+    pub tangential_iterations: usize,
+    /// 接下之后解不下去、交回主机的切向问题数。
+    pub tangential_returned: usize,
+    /// 交回之前已用的内层迭代总数。
+    pub tangential_returned_iterations: usize,
+}
+
 /// 成批求解的设备。每个请求各得一个结果，次序与请求相同；`None` 表示设备把这个问题留给主机：
 /// 它不接，或者接下之后解不下去。这个问题随后照常在主机上求解。
 pub trait BatchDevice {
@@ -83,6 +104,14 @@ pub trait BatchDevice {
         &mut self,
         requests: &[TangentialRequest],
     ) -> Vec<Option<Result<TangentialOutcome, TangentialError>>>;
+
+    /// 自建立或上次 [`Self::reset_work`] 以来的处置计数。不计数的设备给出全零。
+    fn work(&self) -> DeviceWork {
+        DeviceWork::default()
+    }
+
+    /// 清零处置计数。
+    fn reset_work(&mut self) {}
 }
 
 /// 在主机上逐个求解的批设备。切向算法与主机工作区的相同时，它的解与不经设备的求解逐位相同。
@@ -140,6 +169,7 @@ impl BatchDevice for HostDevice {
                     None,
                     self.algorithm,
                     &mut GdStats::default(),
+                    &mut GsSweeps::default(),
                     &mut RollingWorkspace::default(),
                 ))
             })

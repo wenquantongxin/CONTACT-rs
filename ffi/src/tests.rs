@@ -1,12 +1,17 @@
 //! C 接口与主库的直接调用逐位相同，失败时带回原因。成批的两个入口配上在主机上求解的批设备，与
-//! 逐轮的两个入口逐位相同。带整斑下降摩擦律的构造入口同样与主库逐位相同。
+//! 逐轮的两个入口逐位相同。带整斑下降摩擦律的构造入口同样与主库逐位相同。经 C 接口记下的调用，
+//! 读回后重放，与当时返回的逐位相同。
 use super::*;
 use contact_rs::module3::{HostDevice, NormalRequest, TangentialOutcome, TangentialRequest};
 use contact_rs::normal::{NormalError, NormalSolution};
-use contact_rs::profile::{gauge_point, read_simpack_file};
+use contact_rs::profile::{
+    from_points, gauge_point, read_simpack_file, Profile, ProfileKind, ProfileOptions,
+};
 use contact_rs::tangential::TangentialError;
+use contact_rs::wheelrail::read_record;
 use std::cell::Cell;
 use std::ffi::CStr;
+use std::ffi::CString;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -698,6 +703,242 @@ fn a_library_without_cuda_makes_no_device() {
     assert_eq!(reason, "this library was built without CUDA");
 }
 
+/// 经 C 接口记下的调用，读回后由记录重建的模型重放，与当时返回的各斑逐位相同。每次调用的工作量
+/// 从清零算起：同一工作区再解同一车轮，法向解取自缓存。成批的调用连同它的各工作区和设备一起记，
+/// 不给工作区和设备的只记输入。
+#[test]
+fn calls_recorded_through_the_c_interface_replay_to_the_bits_returned() {
+    let (rail, wheel, origin) = profiles();
+    let wheels = wheels(origin);
+    let path = std::env::temp_dir().join(format!("contact_rs_c_record_{}.txt", std::process::id()));
+    let name = CString::new(path.to_str().unwrap()).unwrap();
+    let kind = |text: &str| CString::new(text).unwrap();
+    let mut error = [0; 200];
+    let mut returned: Vec<Vec<Vec<u64>>> = Vec::new();
+    // SAFETY: 各指针指向上面的局部对象或由本接口建立的句柄，长度相符；句柄各释放一次。
+    unsafe {
+        let create = |name: &CString, fraction: f64, error: &mut [c_char; 200]| {
+            contact_rs_record_create(
+                name.as_ptr(),
+                &settings(),
+                fraction,
+                0.55,
+                rail.as_ptr().cast(),
+                rail.len(),
+                wheel.as_ptr().cast(),
+                wheel.len(),
+                6,
+                144,
+                1,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        let record = create(&name, 0.4, &mut error);
+        assert!(!record.is_null());
+        let model = contact_rs_model_create_with_exponential_patch_friction(
+            &settings(),
+            0.4,
+            0.55,
+            rail.as_ptr().cast(),
+            rail.len(),
+            wheel.as_ptr().cast(),
+            wheel.len(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        let workspace = contact_rs_workspace_create();
+        let (device, _) = host_device();
+        let mut patches = [Patch::default(); 8];
+        let mut counts = [0; 2];
+        let mut keep = |patches: &[Patch], counts: &[usize]| {
+            for (i, &count) in counts.iter().enumerate() {
+                returned.push(patches[4 * i..4 * i + count].iter().map(bits).collect());
+            }
+        };
+        for wheel in [&wheels[0], &wheels[0], &wheels[1]] {
+            contact_rs_work_clear(&workspace, 1, std::ptr::null_mut());
+            let status = contact_rs_solve(
+                model,
+                workspace,
+                wheel,
+                1,
+                patches.as_mut_ptr(),
+                4,
+                counts.as_mut_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            );
+            let appended = contact_rs_record_append(
+                record,
+                kind("loads").as_ptr(),
+                wheel,
+                1,
+                &workspace,
+                1,
+                std::ptr::null(),
+                error.as_mut_ptr(),
+                error.len(),
+            );
+            assert_eq!((status, appended), (0, 0));
+            keep(&patches, &counts[..1]);
+        }
+        with_workspaces(workspace, 2, |workspaces| {
+            contact_rs_work_clear(workspaces, 2, device);
+            let status = contact_rs_solve_on_device(
+                model,
+                device,
+                workspaces,
+                wheels.as_ptr(),
+                2,
+                patches.as_mut_ptr(),
+                4,
+                counts.as_mut_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            );
+            let appended = contact_rs_record_append(
+                record,
+                kind("batch").as_ptr(),
+                wheels.as_ptr(),
+                2,
+                workspaces,
+                2,
+                device,
+                error.as_mut_ptr(),
+                error.len(),
+            );
+            assert_eq!((status, appended), (0, 0));
+        });
+        keep(&patches, &counts);
+        // 同样两个车轮只记输入：重放出的仍是上面返回的斑。
+        let appended = contact_rs_record_append(
+            record,
+            kind("fields:3:left").as_ptr(),
+            wheels.as_ptr(),
+            2,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        assert_eq!(appended, 0);
+        keep(&patches, &counts);
+        // 类别是一个词。
+        let refused = contact_rs_record_append(
+            record,
+            kind("two words").as_ptr(),
+            wheels.as_ptr(),
+            1,
+            &workspace,
+            1,
+            std::ptr::null(),
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        assert_eq!(refused, 1);
+        assert!(!CStr::from_ptr(error.as_ptr()).to_bytes().is_empty());
+        assert_eq!(
+            contact_rs_record_finish(record, error.as_mut_ptr(), error.len()),
+            0
+        );
+        drop(Box::from_raw(device));
+        contact_rs_workspace_destroy(workspace);
+        contact_rs_model_destroy(model);
+
+        // 建不了文件时带回原因。
+        let nowhere = CString::new(path.join("nowhere").to_str().unwrap()).unwrap();
+        error[0] = 0;
+        assert!(create(&nowhere, 0.4, &mut error).is_null());
+        assert!(!CStr::from_ptr(error.as_ptr()).to_bytes().is_empty());
+    }
+
+    let (header, calls) = read_record(&path).unwrap();
+    assert_eq!(header.friction_law, Some([0.4, 0.55]));
+    assert_eq!(
+        (
+            header.grid_capacity,
+            header.normal_solution_capacity,
+            header.loads_on_device
+        ),
+        (6, 144, true)
+    );
+    let kinds: Vec<_> = calls
+        .iter()
+        .map(|c| (c.kind.as_str(), c.route, c.wheels.len()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("loads", Route::Host, 1),
+            ("loads", Route::Host, 1),
+            ("loads", Route::Host, 1),
+            ("batch", Route::Device, 2),
+            ("fields:3:left", Route::InputsOnly, 2)
+        ]
+    );
+    assert_eq!(calls[4].work, Default::default());
+    let model = header.model().unwrap();
+    let replayed: Vec<Vec<Vec<u64>>> = calls
+        .iter()
+        .flat_map(|call| &call.wheels)
+        .map(|wheel| {
+            solve_at_markers(&model, wheel, &mut ContactWorkspace::default())
+                .unwrap()
+                .iter()
+                .map(|p| bits(&patch(p)))
+                .collect()
+        })
+        .collect();
+    assert!(returned.iter().all(|wheel| !wheel.is_empty()));
+    assert_eq!(replayed, returned);
+
+    let work = |i: usize| calls[i].work.workspace;
+    assert!(work(0).normal_solves > 0 && work(0).normal_hits == 0);
+    assert_eq!(
+        (work(1).normal_solves, work(1).normal_hits),
+        (0, work(0).normal_solves)
+    );
+    assert_eq!(work(1).tangential_solves, work(0).tangential_solves);
+    // 在主机上求解的批设备接下了全部问题，它自己不计数。
+    assert!(work(3).device_normal_offers > 0);
+    assert_eq!(work(3).device_normal_solved, work(3).device_normal_offers);
+    assert_eq!(
+        work(3).device_tangential_solved,
+        work(3).device_tangential_offers
+    );
+    assert_eq!(calls[3].work.device, Default::default());
+
+    // 比例为 1 就是常数摩擦，记录里也这样写。
+    let mut error = [0; 200];
+    // SAFETY: 同上。
+    unsafe {
+        let record = contact_rs_record_create(
+            name.as_ptr(),
+            &settings(),
+            1.,
+            0.55,
+            rail.as_ptr().cast(),
+            rail.len(),
+            wheel.as_ptr().cast(),
+            wheel.len(),
+            2,
+            0,
+            0,
+            error.as_mut_ptr(),
+            error.len(),
+        );
+        assert_eq!(
+            contact_rs_record_finish(record, error.as_mut_ptr(), error.len()),
+            0
+        );
+    }
+    let (header, calls) = read_record(&path).unwrap();
+    assert!(header.friction_law.is_none() && !header.loads_on_device && calls.is_empty());
+    std::fs::remove_file(&path).unwrap();
+}
+
 /// 带 CUDA 的库经 C 接口在设备上求解：力与主机的解相差不到万分之一，接触系和蠕滑率不变；带观测
 /// 与不带观测逐位相同。要有 GPU。
 #[cfg(feature = "cuda")]
@@ -727,6 +968,11 @@ fn the_cuda_device_solves_through_the_c_interface() {
         }
     }
     assert!(differing > 0, "至少有一个斑是设备求解的");
+    // 设备数着它给出的解。
+    // SAFETY: 设备句柄有效，没有别的调用在用它。
+    let work = unsafe { (*device).0.work() };
+    assert!(work.normal_solved > 0 && work.tangential_solved > 0);
+    assert!(work.normal_iterations > 0 && work.tangential_iterations > 0);
 
     let observed = observe(&wheels, &[1, 1], device);
     for (seen, plain) in observed.patches.iter().zip(&on_device.patches) {

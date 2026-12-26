@@ -10,6 +10,7 @@ use super::{
     *,
 };
 use crate::module3::{in_batches, BatchDevice, ContactWorkspace};
+use crate::profile::{from_points, ProfileError, ProfileKind, ProfileOptions};
 use crate::tangential::ElementState;
 use std::borrow::BorrowMut;
 
@@ -122,6 +123,26 @@ impl MarkerModel {
         };
         Ok(self)
     }
+}
+
+/// 由钢轨和车轮进入型面处理之前的点列 (y, z)（m）得到两个型面，型面选项取缺省。失败时指出是
+/// 哪一个型面。
+pub fn marker_profiles(
+    rail: &[[f64; 2]],
+    wheel: &[[f64; 2]],
+) -> Result<[Profile; 2], (ProfileKind, ProfileError)> {
+    let profile = |points: &[[f64; 2]], kind| {
+        from_points(
+            points.iter().map(|p| (p[0], p[1])).collect(),
+            kind,
+            &ProfileOptions::default(),
+        )
+        .map_err(|error| (kind, error))
+    };
+    Ok([
+        profile(rail, ProfileKind::Rail)?,
+        profile(wheel, ProfileKind::Wheel)?,
+    ])
 }
 
 /// 一侧车轮和它的钢轨在调用方轨道系里的位置与运动（SI）。钢轨静止。

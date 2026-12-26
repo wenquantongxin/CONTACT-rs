@@ -8,6 +8,7 @@
 | [C_INTERFACE.md](C_INTERFACE.md) | 上述入口的 C 接口：对象与生命周期、数组布局、单位、调用约定、失败、安装与独立链接验证 |
 | [BATCHED_SOLVES.md](BATCHED_SOLVES.md) | 一组车轮的接触问题成批交给一个设备求解：问题怎样交接，设备可以不接哪些，结果与逐轮求解的关系 |
 | [GPU_SOLVERS.md](GPU_SOLVERS.md) | 法向问题与稳态滚动切向问题在 CUDA 设备上的成批求解：离散算子、迭代、FFT、收敛判据，以及与主机解的对照 |
+| [SOLVE_RECORDS.md](SOLVE_RECORDS.md) | 把一次运行里的求解调用连同其工作量记成文件，并独立重放：记录的内容与格式、工作量各数的含义、重放程序 |
 
 ## 与移植核心的关系
 

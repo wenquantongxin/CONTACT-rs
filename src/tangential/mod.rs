@@ -21,7 +21,9 @@ pub use rolling::{
     solve_steady_rolling, solve_steady_rolling_from, solve_steady_rolling_with_algorithm, Creepage,
     SteadyRollingInitial, SteadyRollingProblem, SteadyRollingSolverParams,
 };
-pub(crate) use rolling::{steady_rolling_algorithm, RollingChoice, RollingRhs, RollingWorkspace};
+pub(crate) use rolling::{
+    steady_rolling_algorithm, GsSweeps, RollingChoice, RollingRhs, RollingWorkspace,
+};
 mod solve;
 pub use solve::solve_shift;
 

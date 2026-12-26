@@ -4,14 +4,15 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use contact_rs::module3::{BatchDevice, ContactWorkspace, SharedNormalCache};
-use contact_rs::profile::{from_points, Profile, ProfileKind, ProfileOptions};
 use contact_rs::tangential::ElementState;
 use contact_rs::wheelrail::marker::{Marker, RotMat, Vec3};
 use contact_rs::wheelrail::{
-    observe_at_markers, observe_wheels_in_batches, solve_at_markers, solve_wheels_in_batches,
-    MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings, Side, WheelMarkers,
+    marker_profiles, observe_at_markers, observe_wheels_in_batches, solve_at_markers,
+    solve_wheels_in_batches, CallWork, MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings,
+    RecordHeader, RecordedCall, Route, Side, SolveRecorder, WheelMarkers,
 };
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
+use std::path::Path;
 
 /// `contact_rs_settings`。
 #[repr(C)]
@@ -89,6 +90,8 @@ pub struct NormalCache(SharedNormalCache);
 pub struct Workspace(ContactWorkspace);
 /// `contact_rs_device`。
 pub struct Device(Box<dyn BatchDevice>);
+/// `contact_rs_record`。
+pub struct Record(SolveRecorder);
 
 fn vector(v: [f64; 3]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
@@ -120,6 +123,20 @@ fn markers(w: &Wheel) -> Result<WheelMarkers, String> {
         velocity: vector(w.wheel_velocity),
         angular_velocity: vector(w.wheel_angular_velocity),
     })
+}
+fn marker_settings(s: &Settings) -> MarkerSettings {
+    MarkerSettings {
+        nominal_radius: s.nominal_radius,
+        youngs_modulus: s.youngs_modulus,
+        poisson: s.poisson_ratio,
+        friction: s.friction_coefficient,
+        dx: s.longitudinal_step,
+        ds: s.lateral_step,
+        eps: s.tolerance,
+        maxgs: s.inner_iteration_limit,
+        maxin: s.outer_iteration_limit,
+        npot_max: s.element_limit,
+    }
 }
 fn patch(p: &MarkerPatch) -> Patch {
     let [x, y, z] = p.frame.rotation.columns.map(components);
@@ -217,33 +234,14 @@ pub unsafe extern "C" fn contact_rs_model_create_with_exponential_patch_friction
             array(wheel_points.cast::<[f64; 2]>(), wheel_point_count),
         )
     };
-    let profile = |points: &[[f64; 2]], kind| -> Result<Profile, String> {
-        from_points(
-            points.iter().map(|p| (p[0], p[1])).collect(),
-            kind,
-            &ProfileOptions::default(),
-        )
-        .map_err(|e| format!("{kind:?} profile: {e}"))
-    };
     let model = (|| {
-        MarkerModel::new(
-            &MarkerSettings {
-                nominal_radius: s.nominal_radius,
-                youngs_modulus: s.youngs_modulus,
-                poisson: s.poisson_ratio,
-                friction: s.friction_coefficient,
-                dx: s.longitudinal_step,
-                ds: s.lateral_step,
-                eps: s.tolerance,
-                maxgs: s.inner_iteration_limit,
-                maxin: s.outer_iteration_limit,
-                npot_max: s.element_limit,
-            },
-            profile(rail, ProfileKind::Rail)?,
-            profile(wheel, ProfileKind::Wheel)?,
-        )
-        .and_then(|m| m.with_exponential_patch_friction(limiting_fraction, decay_seconds_per_meter))
-        .map_err(|e| e.to_string())
+        let [rail, wheel] =
+            marker_profiles(rail, wheel).map_err(|(kind, e)| format!("{kind:?} profile: {e}"))?;
+        MarkerModel::new(&marker_settings(s), rail, wheel)
+            .and_then(|m| {
+                m.with_exponential_patch_friction(limiting_fraction, decay_seconds_per_meter)
+            })
+            .map_err(|e| e.to_string())
     })();
     match model {
         Ok(model) => Box::into_raw(Box::new(Model(model))),
@@ -529,6 +527,174 @@ pub unsafe extern "C" fn contact_rs_solve_observed_on_device(
     };
     // SAFETY: 同上。
     unsafe { each_wheel(wheel_count, write, error, error_capacity) }
+}
+
+/// C 的字符串，须是 UTF-8。
+///
+/// # Safety
+/// `text` 须指向以零结尾的字节串，在 `'a` 内有效且不被改写。
+unsafe fn text<'a>(text: *const c_char) -> Result<&'a str, String> {
+    // SAFETY: 由调用方保证。
+    unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .map_err(|_| "a string is not UTF-8".to_string())
+}
+
+/// 新建一份求解记录并写下头部：建立模型的输入同 [`contact_rs_model_create_with_exponential_patch_friction`]，
+/// 另有原运行的两个容量和载荷是否交给设备。
+///
+/// # Safety
+/// 同 [`contact_rs_model_create`]；`path` 是以零结尾的字节串。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn contact_rs_record_create(
+    path: *const c_char,
+    settings: *const Settings,
+    limiting_fraction: f64,
+    decay_seconds_per_meter: f64,
+    rail_points: *const f64,
+    rail_point_count: usize,
+    wheel_points: *const f64,
+    wheel_point_count: usize,
+    grid_capacity: usize,
+    normal_solution_capacity: usize,
+    loads_on_device: i32,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut Record {
+    // SAFETY: 调用方保证各指针与长度相符。
+    let (s, rail, wheel) = unsafe {
+        (
+            &*settings,
+            array(rail_points.cast::<[f64; 2]>(), rail_point_count),
+            array(wheel_points.cast::<[f64; 2]>(), wheel_point_count),
+        )
+    };
+    let header = RecordHeader {
+        settings: marker_settings(s),
+        // 同模型：比例为 1 或衰减为零就是常数摩擦。
+        friction_law: (limiting_fraction != 1. && decay_seconds_per_meter != 0.)
+            .then_some([limiting_fraction, decay_seconds_per_meter]),
+        rail: rail.to_vec(),
+        wheel: wheel.to_vec(),
+        grid_capacity,
+        normal_solution_capacity,
+        loads_on_device: loads_on_device != 0,
+    };
+    // SAFETY: 调用方保证 path 以零结尾。
+    let record = unsafe { text(path) }.and_then(|path| {
+        SolveRecorder::create(Path::new(path), &header).map_err(|e| e.to_string())
+    });
+    match record {
+        Ok(record) => Box::into_raw(Box::new(Record(record))),
+        Err(message) => {
+            // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
+            unsafe { report(&message, error, error_capacity) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// 清零这些工作区和设备的计数，在要记下的调用之前。
+///
+/// # Safety
+/// `workspaces` 指向 `workspace_count` 个互不相同、未释放的工作区，都由本次调用独占；`device` 为空，
+/// 或来自 [`contact_rs_device_create`] 且尚未释放，由建它的线程调用。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_work_clear(
+    workspaces: *const *mut Workspace,
+    workspace_count: usize,
+    device: *mut Device,
+) {
+    // SAFETY: 由调用方保证。
+    for work in unsafe { borrowed(workspaces, workspace_count) } {
+        work.reset_stats();
+    }
+    // SAFETY: 由调用方保证。
+    if let Some(device) = unsafe { device.as_mut() } {
+        device.0.reset_work();
+    }
+}
+
+/// 往记录里追加一次调用：`kind` 是它的类别，各车轮是当时交去求解的，工作量取这些工作区和设备
+/// 眼下的计数。给了设备的是成批交给设备的调用，没给的是主机上的；工作区和设备都不给时只记输入。
+/// 可由多条线程对同一份记录同时调用。
+///
+/// # Safety
+/// `record` 须来自 [`contact_rs_record_create`] 且尚未结束；`kind` 以零结尾；`wheels` 有
+/// `wheel_count` 个；工作区与设备同 [`contact_rs_work_clear`]；`error` 至少 `error_capacity` 个
+/// 可写字节。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn contact_rs_record_append(
+    record: *const Record,
+    kind: *const c_char,
+    wheels: *const Wheel,
+    wheel_count: usize,
+    workspaces: *const *mut Workspace,
+    workspace_count: usize,
+    device: *const Device,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> i32 {
+    // SAFETY: 调用方保证各指针与长度相符。
+    let (record, wheels, works, device) = unsafe {
+        (
+            &(*record).0,
+            array(wheels, wheel_count),
+            borrowed(workspaces, workspace_count),
+            device.as_ref(),
+        )
+    };
+    let route = match device {
+        Some(_) => Route::Device,
+        None if works.is_empty() => Route::InputsOnly,
+        None => Route::Host,
+    };
+    let work = CallWork::of(
+        works.iter().map(|work| work.stats()),
+        device.map(|device| device.0.work()).unwrap_or_default(),
+    );
+    let appended = (|| {
+        let call = RecordedCall {
+            // SAFETY: 调用方保证 kind 以零结尾。
+            kind: unsafe { text(kind) }?.to_string(),
+            route,
+            wheels: wheels.iter().map(markers).collect::<Result<_, _>>()?,
+            work,
+        };
+        record.append(&call).map_err(|e| e.to_string())
+    })();
+    match appended {
+        Ok(()) => 0,
+        Err(message) => {
+            // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
+            unsafe { report(&message, error, error_capacity) };
+            1
+        }
+    }
+}
+
+/// 写出缓冲的各行、关闭文件并释放记录。失败时记录同样已释放。
+///
+/// # Safety
+/// `record` 须来自 [`contact_rs_record_create`] 且尚未结束，没有别的调用正在用它；`error` 至少
+/// `error_capacity` 个可写字节。
+#[no_mangle]
+pub unsafe extern "C" fn contact_rs_record_finish(
+    record: *mut Record,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> i32 {
+    // SAFETY: 调用方保证指针来自 Box::into_raw 且只结束一次。
+    match unsafe { Box::from_raw(record) }.0.finish() {
+        Ok(()) => 0,
+        Err(e) => {
+            // SAFETY: 调用方保证 error 可写 error_capacity 个字节。
+            unsafe { report(&e.to_string(), error, error_capacity) };
+            1
+        }
+    }
 }
 
 /// 各车轮的工作区。

@@ -524,12 +524,29 @@ fn stalled_problems_are_solved_on_the_host() {
     assert!(solved(&on_host[0]).0.converged);
 
     let model = model(STEP, 40);
-    let handed_back = solve_wheels_in_batches(
-        &model,
-        &rolling,
-        &mut [ContactWorkspace::default()],
-        &mut device,
+    let mut work = [ContactWorkspace::default()];
+    device.reset_work();
+    let handed_back = solve_wheels_in_batches(&model, &rolling, &mut work, &mut device);
+    // 设备数下这一次交回和交回前的迭代；主机的扫描照常计入，这个切向问题只算一次。
+    let (device_work, host_work) = (device.work(), work[0].stats());
+    assert_eq!(
+        (
+            device_work.tangential_returned,
+            device_work.tangential_declined,
+            device_work.tangential_solved
+        ),
+        (1, 0, 0)
     );
+    assert!(device_work.tangential_returned_iterations > 0);
+    assert_eq!(
+        (
+            host_work.device_tangential_offers,
+            host_work.device_tangential_solved,
+            host_work.tangential_solves
+        ),
+        (1, 0, 1)
+    );
+    assert!(host_work.steady_gs_sweeps > 0);
     let declined = solve_wheels_in_batches(
         &model,
         &rolling,

@@ -135,6 +135,7 @@ pub fn solve_steady_rolling_with_algorithm(
         initial,
         algorithm,
         stats,
+        &mut GsSweeps::default(),
         &mut RollingWorkspace::default(),
     )?
     .0)
@@ -149,6 +150,7 @@ fn steady_rolling_with_work(
         initial,
         RollingAlgorithm::SteadyGs,
         &mut GdStats::default(),
+        &mut GsSweeps::default(),
         &mut RollingWorkspace::default(),
     )
 }
@@ -158,6 +160,13 @@ fn steady_rolling_with_work(
 pub(crate) struct RollingWorkspace {
     gd: Option<GdFft>,
     csv: Option<ConvexMatrix>,
+}
+
+/// 被采用的 SteadyGS、ConvexGS 扫描数，在调用间累加。GDsteady 一轮停滞后改用 SteadyGS 的扫描也在内。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GsSweeps {
+    pub steady: usize,
+    pub convex: usize,
 }
 
 // convexgs.md §2：显式指定的两种松弛参数共用闭区间。
@@ -216,6 +225,7 @@ pub(crate) fn steady_rolling_algorithm(
     initial: Option<&SteadyRollingInitial<'_>>,
     algorithm: RollingAlgorithm,
     stats: &mut GdStats,
+    sweeps: &mut GsSweeps,
     work: &mut RollingWorkspace,
 ) -> Result<(TangentialSolution, f64), TangentialError> {
     let data = ContactData::from(p);
@@ -311,14 +321,19 @@ pub(crate) fn steady_rolling_algorithm(
             .and_then(|g| g.run(&mut fields, call, &mut sol.history));
         // 仅当本轮最终采用 GDsteady 的结果时才允许 dif == difid。退回 GS 后仍用严格小于。
         let used_gd = gd_stop.is_some();
+        let swept = sol.history.len();
         let (stop, checks_passed) = if let Some(convex) = &convex {
-            convex.run(&kernel, &mut fields, params, call, &mut sol.history)
+            let run = convex.run(&kernel, &mut fields, params, call, &mut sol.history);
+            sweeps.convex += sol.history.len() - swept;
+            run
         } else if let Some(stop) = gd_stop {
             (stop, true)
         } else {
-            sweep
+            let run = sweep
                 .get_or_insert_with(|| Sweep::new(p, &kernel, dir))
-                .run(&kernel, &mut fields, params, call, &mut sol.history)
+                .run(&kernel, &mut fields, params, call, &mut sol.history);
+            sweeps.steady += sol.history.len() - swept;
+            run
         };
         diverged |= stop.info == 3;
         let ready = check_outer(

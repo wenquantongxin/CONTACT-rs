@@ -15,7 +15,7 @@
 
 use contact_rs::influence::{Convolution, InfluenceMatrix};
 use contact_rs::module3::{
-    BatchDevice, NormalRequest, TangentialOutcome, TangentialRequest, UniformGrid,
+    BatchDevice, DeviceWork, NormalRequest, TangentialOutcome, TangentialRequest, UniformGrid,
 };
 use contact_rs::normal::{NormalControl, NormalError, NormalSolution, Preconditioner};
 use contact_rs::tangential::{ElementState, TangentialError};
@@ -108,6 +108,7 @@ const AT_LIMIT: c_int = 2;
 /// 求解都从冷启动开始。一次只供一条线程使用。
 pub struct CudaDevice {
     raw: NonNull<c_void>,
+    work: DeviceWork,
 }
 
 impl CudaDevice {
@@ -117,7 +118,10 @@ impl CudaDevice {
         // SAFETY: error 可写 error.len() 个字节。
         let raw = unsafe { contact_rs_cuda_create(error.as_mut_ptr(), error.len()) };
         NonNull::new(raw)
-            .map(|raw| Self { raw })
+            .map(|raw| Self {
+                raw,
+                work: DeviceWork::default(),
+            })
             .ok_or_else(|| message(&error))
     }
 
@@ -240,12 +244,19 @@ impl BatchDevice for CudaDevice {
             .flatten();
 
         let mut results: Vec<_> = requests.iter().map(|_| None).collect();
+        // 没有成为任务的请求，和核不接的任务，都是没有接下的。
+        self.work.normal_declined += requests.len() - jobs.len();
         for ((job, (pressure, active)), (i, pen)) in jobs.iter().zip(fields).zip(taken) {
             let grid = requests[i].grid;
             results[i] = match (&failure, job.status) {
                 (Some(reason), _) => Some(Err(NormalError::Device(reason.clone()))),
-                (None, DECLINED) => None,
+                (None, DECLINED) => {
+                    self.work.normal_declined += 1;
+                    None
+                }
                 (None, SOLVED | AT_LIMIT) => {
+                    self.work.normal_solved += 1;
+                    self.work.normal_iterations += job.steps as usize;
                     Some(normal_solution(grid, pen, job, pressure, active))
                 }
                 (None, _) => Some(Err(NormalError::Device(format!(
@@ -331,10 +342,13 @@ impl BatchDevice for CudaDevice {
             .flatten();
 
         let mut results: Vec<_> = requests.iter().map(|_| None).collect();
+        self.work.tangential_declined += requests.len() - jobs.len();
         for ((job, (traction, slip, state)), i) in jobs.iter().zip(fields).zip(taken) {
             results[i] = match (&failure, job.status) {
                 (Some(reason), _) => Some(Err(TangentialError::Device(reason.clone()))),
                 (None, SOLVED | AT_LIMIT) => {
+                    self.work.tangential_solved += 1;
+                    self.work.tangential_iterations += job.steps as usize;
                     let state: Vec<_> = state
                         .iter()
                         .map(|&s| match s {
@@ -355,12 +369,28 @@ impl BatchDevice for CudaDevice {
                     solution.converged = job.status == SOLVED;
                     Some(Ok((solution, work)))
                 }
-                // 不接的，以及迭代走不下去的：停滞、线搜索失败或出现非有限值。后者同主机上的
-                // GDsteady（`src/tangential/gd/mod.rs`），改由主机求解。
-                (None, _) => None,
+                (None, DECLINED) => {
+                    self.work.tangential_declined += 1;
+                    None
+                }
+                // 迭代走不下去的：停滞、线搜索失败或出现非有限值。同主机上的 GDsteady
+                // （`src/tangential/gd/mod.rs`），改由主机求解。
+                (None, _) => {
+                    self.work.tangential_returned += 1;
+                    self.work.tangential_returned_iterations += job.steps as usize;
+                    None
+                }
             };
         }
         results
+    }
+
+    fn work(&self) -> DeviceWork {
+        self.work
+    }
+
+    fn reset_work(&mut self) {
+        self.work = DeviceWork::default();
     }
 }
 

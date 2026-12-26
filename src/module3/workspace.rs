@@ -52,7 +52,21 @@ pub struct WorkspaceStats {
     pub normal_unconverged: usize,
     /// 切向求解未收敛次数。
     pub tangential_unconverged: usize,
-    /// GDsteady 的累计工作量与回退。
+    /// 切向求解数，主机上的和批设备给出的都算；接触区为空的不算。
+    pub tangential_solves: usize,
+    /// 主机上 SteadyGS 被采用的扫描总数。
+    pub steady_gs_sweeps: usize,
+    /// 主机上 ConvexGS 被采用的扫描总数。
+    pub convex_gs_sweeps: usize,
+    /// 交给批设备的法向问题数。
+    pub device_normal_offers: usize,
+    /// 其中由设备给出解的个数；其余的留给了主机。
+    pub device_normal_solved: usize,
+    /// 交给批设备的切向问题数。
+    pub device_tangential_offers: usize,
+    /// 其中由设备给出解的个数；其余的留给了主机。
+    pub device_tangential_solved: usize,
+    /// GDsteady 在主机上的累计工作量与回退。
     pub gd: GdStats,
 }
 

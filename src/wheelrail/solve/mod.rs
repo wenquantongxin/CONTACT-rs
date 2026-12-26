@@ -9,14 +9,20 @@ mod forces;
 mod initial;
 mod markers;
 mod position;
+mod record;
 mod vertical;
 pub use markers::{
-    observe_at_markers, observe_wheels_in_batches, solve_at_markers, solve_wheels_in_batches,
-    MarkerField, MarkerModel, MarkerObservation, MarkerPatch, MarkerSettings, WheelMarkers,
+    marker_profiles, observe_at_markers, observe_wheels_in_batches, solve_at_markers,
+    solve_wheels_in_batches, MarkerField, MarkerModel, MarkerObservation, MarkerPatch,
+    MarkerSettings, WheelMarkers,
 };
 pub use position::{
     solve_at_position, solve_at_position_loads, solve_at_position_with_patch_forces,
     solve_at_position_with_workspace, PatchLoads, PositionLoads,
+};
+pub use record::{
+    read_record, seen_before, CallWork, RecordError, RecordHeader, RecordedCall, Route, Seen,
+    SolveRecorder,
 };
 pub use vertical::solve_vertical_force;
 /// 相同弹性半空间、常数摩擦及 Johnson 单轮求解的参数（m_wr_solvecp.f90:291–309、496–501）。

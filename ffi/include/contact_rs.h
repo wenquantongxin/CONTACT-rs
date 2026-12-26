@@ -225,6 +225,40 @@ int32_t contact_rs_solve_observed_on_device(const contact_rs_model* model,
                                             contact_rs_field_sink sink, void* user, char* error,
                                             size_t error_capacity);
 
+/* A record of solve calls in a text file, for solving them again elsewhere: what the model was
+ * created from, and each call with its wheels and the work it took. `path` names the file, which
+ * is replaced where it exists. The model's arguments are those of
+ * contact_rs_model_create_with_exponential_patch_friction. `grid_capacity`,
+ * `normal_solution_capacity` and `loads_on_device`, not zero where the loads go to a device, tell
+ * how the calls were solved. Returns NULL on failure. */
+typedef struct contact_rs_record contact_rs_record;
+contact_rs_record* contact_rs_record_create(
+    const char* path, const contact_rs_settings* settings, double limiting_fraction,
+    double decay_seconds_per_meter, const double* rail_points, size_t rail_point_count,
+    const double* wheel_points, size_t wheel_point_count, size_t grid_capacity,
+    size_t normal_solution_capacity, int32_t loads_on_device, char* error,
+    size_t error_capacity);
+
+/* Sets the counts of work of the workspaces, and of the device where it is not NULL, to zero.
+ * Called before a solve call that is to be recorded, with what that call will use. */
+void contact_rs_work_clear(contact_rs_workspace* const* workspaces, size_t workspace_count,
+                           contact_rs_device* device);
+
+/* Appends a call to the record: `kind`, one word of the caller's choice, the wheels that were
+ * solved, and the work counted in the workspaces and the device since contact_rs_work_clear.
+ * `device` is the one the wheels were solved on in batches, or NULL for a call on the host. With
+ * no workspace and no device, the entry holds the inputs only. Threads may append to one record at
+ * the same time. Returns 0 on success. */
+int32_t contact_rs_record_append(const contact_rs_record* record, const char* kind,
+                                 const contact_rs_wheel* wheels, size_t wheel_count,
+                                 contact_rs_workspace* const* workspaces, size_t workspace_count,
+                                 const contact_rs_device* device, char* error,
+                                 size_t error_capacity);
+
+/* Writes what is left to write, closes the file and frees the record, also where it fails.
+ * Returns 0 on success. */
+int32_t contact_rs_record_finish(contact_rs_record* record, char* error, size_t error_capacity);
+
 #ifdef __cplusplus
 }
 #endif

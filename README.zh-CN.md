@@ -30,6 +30,7 @@ CONTACT-rs 是 [CONTACT](https://github.com/eve70a/CONTACT) 的独立 Rust 移�
 | C 接口 | 上述入口的头文件与共享库，含观测量与接触斑上的压力、面力分布 | 直接调用主库，逐位相同 |
 | 成批求解 | 一组车轮的法向、切向问题成批交给一个设备 | 设备在主机上求解且切向算法相同时，与逐轮求解逐位相同 |
 | CUDA 上的求解器 | GPU 上的 NormCG 与 GDsteady，成批求解，可选 | GDsteady 对照 Fortran 库；两者都对照主机上的同一种方法；整轮结果对照 SteadyGS |
+| 求解记录 | 把一次运行里的求解调用连同各自的工作量写成文本文件，可在别处重放 | 写下的输入，逐位读回；在主机上重放，与 C 接口当时返回的接触斑逐位相同 |
 
 在含轮轨接触斑的 41 次运行上，GPU 上的 GDsteady 得到的粘着区与滑动区与编译好的 Fortran 库相同，其中 39 次的迭代步数也相同，面力的相对差一般在 1e-14 量级，依据见 [GDsteady 的验证档案](docs/migration/dossiers/gdsteady.md)。
 

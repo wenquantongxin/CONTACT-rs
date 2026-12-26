@@ -16,12 +16,14 @@ pub use search::{
     SearchResult,
 };
 pub use solve::{
-    observe_at_markers, observe_wheels_in_batches, solve_at_markers, solve_at_position,
-    solve_at_position_loads, solve_at_position_with_patch_forces, solve_at_position_with_workspace,
-    solve_vertical_force, solve_wheels_in_batches, BrentBranch, MarkerField, MarkerModel,
-    MarkerObservation, MarkerPatch, MarkerSettings, Module1Params, PatchLoads, PatchSolution,
-    PositionLoads, PositionSolution, PowerLawTerm, SolverCounts, VerticalForceSolution,
-    WheelMarkers, WheelRailError, WheelRailProblem, ZIterate, ZStatus, ZStep,
+    marker_profiles, observe_at_markers, observe_wheels_in_batches, read_record, seen_before,
+    solve_at_markers, solve_at_position, solve_at_position_loads,
+    solve_at_position_with_patch_forces, solve_at_position_with_workspace, solve_vertical_force,
+    solve_wheels_in_batches, BrentBranch, CallWork, MarkerField, MarkerModel, MarkerObservation,
+    MarkerPatch, MarkerSettings, Module1Params, PatchLoads, PatchSolution, PositionLoads,
+    PositionSolution, PowerLawTerm, RecordError, RecordHeader, RecordedCall, Route, Seen,
+    SolveRecorder, SolverCounts, VerticalForceSolution, WheelMarkers, WheelRailError,
+    WheelRailProblem, ZIterate, ZStatus, ZStep,
 };
 #[cfg(test)]
 mod tests;

@@ -4,7 +4,7 @@ use crate::normal::{
     SolverParams, SubPatchInteraction,
 };
 use crate::tangential::{
-    steady_rolling_algorithm, ElementState, RollingChoice, SteadyRollingInitial,
+    steady_rolling_algorithm, ElementState, GsSweeps, RollingChoice, SteadyRollingInitial,
     SteadyRollingProblem, SteadyRollingSolverParams,
 };
 use std::sync::Arc;
@@ -206,6 +206,7 @@ pub(crate) fn solve_grid<'w>(
             pressure: &seed.pn,
         }),
     };
+    stats.device_normal_offers += usize::from(batch.is_some());
     let on_device = batch.and_then(|end| {
         end.normal(NormalRequest {
             grid,
@@ -222,6 +223,7 @@ pub(crate) fn solve_grid<'w>(
         // 设备的法向解不进主机的法向解缓存。
         Some(solved) => {
             let n = solved?;
+            stats.device_normal_solved += 1;
             stats.normal_solves += 1;
             stats.normal_iterations += n.iterations;
             stats.normal_unconverged += usize::from(!n.converged);
@@ -272,6 +274,7 @@ pub(crate) fn solve_grid<'w>(
     } else {
         batch
     };
+    stats.device_tangential_offers += usize::from(batch.is_some());
     let on_device = batch.and_then(|end| {
         end.tangential(TangentialRequest {
             grid,
@@ -289,19 +292,31 @@ pub(crate) fn solve_grid<'w>(
         })
     });
     let (t, slip_work) = match on_device {
-        Some(solved) => solved?,
-        None => steady_rolling_algorithm(
-            &roll,
-            Some(&SteadyRollingInitial {
-                state: &initial_state,
-                px: &seed.px,
-                py: &seed.py,
-            }),
-            algorithm,
-            &mut stats.gd,
-            &mut entry.rolling,
-        )?,
+        Some(solved) => {
+            let solved = solved?;
+            stats.device_tangential_solved += 1;
+            solved
+        }
+        None => {
+            let mut sweeps = GsSweeps::default();
+            let solved = steady_rolling_algorithm(
+                &roll,
+                Some(&SteadyRollingInitial {
+                    state: &initial_state,
+                    px: &seed.px,
+                    py: &seed.py,
+                }),
+                algorithm,
+                &mut stats.gd,
+                &mut sweeps,
+                &mut entry.rolling,
+            )?;
+            stats.steady_gs_sweeps += sweeps.steady;
+            stats.convex_gs_sweeps += sweeps.convex;
+            solved
+        }
     };
+    stats.tangential_solves += usize::from(contact > 0);
     stats.tangential_unconverged += usize::from(!t.converged);
     let slip = t.state.iter().filter(|&&s| s == ElementState::Slip).count();
     let npot = mesh.h.len();

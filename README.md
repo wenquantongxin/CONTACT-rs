@@ -30,6 +30,7 @@ The following stands on the kernels of the table above and leaves them unchanged
 | C interface | A header and a shared library for that entry, with observations and the pressure and tractions over the patches | The direct call into the library, bit for bit |
 | Batched solves | The normal and tangential problems of a set of wheels go to a device in batches | Solving wheel by wheel, bit for bit, where the device solves on the host with the same tangential algorithm |
 | Solvers on CUDA | NormCG and GDsteady on a GPU, solving in batches; optional | GDsteady against the Fortran library; both against the same method on the host; whole wheels against SteadyGS |
+| Solve records | The solve calls of a run are written to a text file with the work each took, and can be solved again elsewhere | The inputs written, read back bit for bit; replayed on the host, the patches the C interface returned, bit for bit |
 
 On 41 runs, wheel–rail patches included, GDsteady on the GPU finds the same stick and slip areas as the compiled Fortran library, with the same number of iterations in 39 of them, and the tractions typically agree to 1e-14 relative. The [GDsteady dossier](docs/migration/dossiers/gdsteady.md) (in Chinese) has the evidence.
 

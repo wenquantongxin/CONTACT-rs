@@ -401,15 +401,19 @@ fn accumulated_slip_in_a_long_rectangle_restarts_steady_gs() {
         cphi: 3.2e-5,
     };
     p.solver.eps = 1e-5;
-    let mut stats = GdStats::default();
-    let s = solve_steady_rolling_with_algorithm(
+    let (mut stats, mut sweeps) = (GdStats::default(), GsSweeps::default());
+    let (s, _) = steady_rolling_algorithm(
         &p,
         None,
         RollingAlgorithm::GdSteady(Convolution::Fft),
         &mut stats,
+        &mut sweeps,
+        &mut RollingWorkspace::default(),
     )
     .unwrap();
     assert_eq!((stats.calls, stats.stagnations, stats.fallbacks), (1, 1, 1));
+    // 被丢弃的梯度迭代不在迭代记录里，接手的 SteadyGS 扫描全数计入。
+    assert_eq!((sweeps.steady, sweeps.convex), (s.inner_iterations, 0));
     let reference = solve_steady_rolling(&p).unwrap();
     assert!(s.converged && reference.converged);
     assert_eq!(s, reference);

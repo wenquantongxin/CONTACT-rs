@@ -10,7 +10,9 @@ pub use crate::normal::{NormalControl, UniformGrid};
 pub use crate::tangential::Creepage;
 pub use counts::SolverCounts;
 pub(crate) use device::in_batches;
-pub use device::{BatchDevice, HostDevice, NormalRequest, TangentialOutcome, TangentialRequest};
+pub use device::{
+    BatchDevice, DeviceWork, HostDevice, NormalRequest, TangentialOutcome, TangentialRequest,
+};
 pub(crate) use solve::{solve_grid, Mesh, Motion, Seed, Settings, SolvedGrid};
 pub use solve::{solve_patch, solve_patch_with_workspace};
 pub use workspace::{ContactWorkspace, SharedNormalCache, WorkspaceStats};
